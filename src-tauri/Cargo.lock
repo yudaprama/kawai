@@ -6450,7 +6450,6 @@ dependencies = [
  "base64 0.22.1",
  "binance",
  "browser",
- "check-if-email-exists",
  "chrono",
  "civitai",
  "codegraph",
@@ -6478,6 +6477,7 @@ dependencies = [
  "kawai-desk",
  "kawai-dyntoken",
  "kawai-email",
+ "kawai-email-verify",
  "kawai-embedding",
  "kawai-events",
  "kawai-knowledge",
@@ -6707,6 +6707,16 @@ dependencies = [
  "serde",
  "thiserror 2.0.20",
  "tokio",
+]
+
+[[package]]
+name = "kawai-email-verify"
+version = "0.1.0"
+dependencies = [
+ "check-if-email-exists",
+ "serde",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

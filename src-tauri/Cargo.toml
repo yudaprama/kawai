@@ -52,11 +52,10 @@ jsonwebtoken = "9"
 # the graph; "stream" powers the SSE byte stream.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
 # Email deliverability check (syntax + MX + live SMTP RCPT probe, no mail
-# sent). crates.io dep — MIT, resolves against the reqwest 0.12 / rustls 0.23
-# already in the graph. Its rustls/ring init must run FIRST in the process:
-# logic::email_check::init_crypto_provider is called at both shells' startup;
-# nothing else may install a process-default rustls provider (see module docs).
-check-if-email-exists = "0.11.11"
+# sent) — the shared kawai-email-verify crate owns the probe config and the
+# crypto-provider init contract (called FIRST at both shells' startup; nothing
+# else may install a process-default rustls provider — see the crate docs).
+kawai-email-verify = { path = "../crates/foundation/email-verify" }
 # Lock guards without poison-unwrap boilerplate (repo rule: parking_lot over
 # std::sync::{Mutex, RwLock} whenever a lock result is immediately unwrapped).
 parking_lot = "0.12"
