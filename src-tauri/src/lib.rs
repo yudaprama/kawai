@@ -65,6 +65,13 @@ pub fn run() {
         .manage(auth::new_session())
         .manage(supervisor_pending_state())
         .setup(|app| {
+            // FIRST: install the *ring* rustls crypto provider as the process
+            // default, before any TLS can run (session restore, Loki, remote
+            // LLM). check-if-email-exists re-runs its own
+            // install_default().unwrap() on every first `check_email` — a
+            // no-op once this ran, but a panic if anything installed a
+            // default earlier. Contract details: logic::email_check.
+            logic::email_check::init_crypto_provider();
             // Android: rustls-platform-verifier (reqwest's `rustls` TLS
             // verifier) needs the app's JNI context before ANY TLS call, or
             // it panics ("Expect rustls-platform-verifier to be
@@ -201,6 +208,7 @@ pub fn run() {
         commands::update_open_store,
         commands::logout,
         commands::whoami,
+        commands::check_email_exists,
         commands::create_chat_session,
         commands::list_chat_sessions,
         commands::list_recent_runs,

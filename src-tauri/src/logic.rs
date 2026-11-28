@@ -603,6 +603,9 @@ pub mod risk_guard;
 // always compiled so the command stays registered in generate_handler!.
 pub mod tts;
 pub mod email;
+// Email deliverability check (syntax + MX + SMTP probe via
+// check-if-email-exists). Pure async — shared by both transports.
+pub mod email_check;
 // Local email+password auth (user directory, vault-encoded passwords).
 pub mod local_auth;
 pub mod dyntoken;

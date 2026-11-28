@@ -426,6 +426,20 @@ pub async fn whoami(session: State<'_, Session>) -> Result<UserInfo, String> {
     }
 }
 
+/// Authenticated RPC: check whether an email address exists (syntax + MX +
+/// SMTP probe, no mail sent). The identity gate is abuse control — outbound
+/// SMTP probing is never offered signed-out — but the check itself is
+/// identity-free. See `logic::email_check` for the crypto-provider startup
+/// contract.
+#[tauri::command]
+pub async fn check_email_exists(
+    session: State<'_, Session>,
+    email: String,
+) -> Result<logic::email_check::EmailCheckResult, String> {
+    session_user_id(&session)?;
+    logic::email_check::check_email_exists(&email).await
+}
+
 /// Pull the authenticated user id from the in-process session (desktop/mobile).
 /// The web twin reads identity from the `Extension<String>` the middleware injects.
 fn session_user_id(session: &Session) -> Result<String, String> {

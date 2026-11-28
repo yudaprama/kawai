@@ -112,11 +112,12 @@ loop: >30 menit sejak submit dianggap gagal (pesan error transport terakhir).
 ### Keputusan desain
 
 - **Kenapa workflows API, bukan resep**: tidak ada resep video di consumer
-  API — image `recipes/imageGen` pun tidak dipakai jalur video civitai
-  (`orchestration-new.service.ts` → `createWorkflowStepsFromGraph` → step
-  `$type:"videoGen"`). Whatif di workflows juga first-class (di resep image
-  diabaikan — terverifikasi), sehingga biaya mahal video bisa ditampilkan
-  sebelum consent.
+  API — jalur image pun submit di workflows API (single-step `imageGen`,
+  agar `upgradeMode: "automatic"` ikut terkirim), jalur video juga submit
+  `$type:"videoGen"` di sana (`orchestration-new.service.ts` →
+  `createWorkflowStepsFromGraph`). Whatif di workflows juga first-class
+  (di resep image diabaikan — terverifikasi), sehingga biaya mahal video
+  bisa ditampilkan sebelum consent.
 - **Kenapa submit+poll, bukan satu RPC sinkron**: video berjalan menit-bukan-
   detik; RPC sinkron mati di timeout HTTP/proxy dan tidak restart-safe.
   Dua op + long-poll meniru pola klien resmi civitai (SignalR + fallback

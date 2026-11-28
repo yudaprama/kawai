@@ -1277,8 +1277,8 @@ fn blob_view(b: &Blob) -> Option<&Blob> {
 }
 
 /// Generate images and persist them into the user's office store. The
-/// recipe call SPENDS Buzz — the panel's Generate click is the consent —
-/// and blocks until the job is terminal: the `civitai` client long-polls
+/// generation submit SPENDS Buzz — the panel's Generate click is the
+/// consent — and blocks until the job is terminal: the submit long-polls
 /// `?wait=90`, then polls the workflow until it turns terminal (spec
 /// defaults finish in 10–25s; large batches run minutes, hence the 180s
 /// poll deadline). Each call creates NEW files (import semantics).
@@ -1325,12 +1325,19 @@ pub async fn civitai_generate(
     let short_id: String = params.ecosystem.clone() + "-" + &uuidish();
     let mut saved = Vec::with_capacity(result.images.len());
     let mut failed_downloads: Vec<String> = Vec::new();
+    let mut withheld: Vec<String> = Vec::new();
     for (i, blob) in result.images.iter().filter_map(blob_view).enumerate() {
         let url = blob.url.as_deref().unwrap_or_default();
         let bytes = match civitai::download_bytes(url).await {
             Ok(bytes) => bytes,
             Err(e) => {
-                failed_downloads.push(format!("gambar {}: {e}", i + 1));
+                // A withheld verdict is a policy answer, not a transport
+                // failure — surface it directly instead of the unduh-gagal wrap.
+                if e.starts_with(civitai::WITHHELD_PREFIX) {
+                    withheld.push(e);
+                } else {
+                    failed_downloads.push(format!("gambar {}: {e}", i + 1));
+                }
                 continue;
             }
         };
@@ -1342,13 +1349,16 @@ pub async fn civitai_generate(
         };
         let name = format!("civitai-{short_id}-{}.{}", i + 1, ext);
         // Bytes + the server's own dims are the only cheap way to tell a
-        // soft generation from a soft DELIVERY after the fact.
+        // soft generation from a soft DELIVERY after the fact. `nsfw_level`
+        // names what the orchestrator's classifier rated the output.
         tracing::info!(
-            "civitai: unduh {name} {} bytes (blob {}, server {:?}x{:?})",
+            "civitai: unduh {name} {} bytes (blob {}, server {:?}x{:?}, nsfw={:?}, blocked={:?})",
             bytes.len(),
             blob.id,
             blob.width,
             blob.height,
+            blob.nsfw_level,
+            blob.blocked_reason,
         );
         let file = kawai_office::store::import_as(
             user_id,
@@ -1364,6 +1374,9 @@ pub async fn civitai_generate(
             name,
         });
     }
+    if saved.is_empty() && !withheld.is_empty() {
+        return Err(withheld.join("; "));
+    }
     if saved.is_empty() {
         return Err(format!(
             "semua unduhan gagal: {}",
@@ -1372,6 +1385,9 @@ pub async fn civitai_generate(
     }
     if !failed_downloads.is_empty() {
         tracing::warn!(user_id = %user_id, component = "civitai", "{} unduhan gagal", failed_downloads.join("; "));
+    }
+    if !withheld.is_empty() {
+        tracing::warn!(user_id = %user_id, component = "civitai", "{} hasil ditahan", withheld.join("; "));
     }
     record_generation_history(
         user_id,

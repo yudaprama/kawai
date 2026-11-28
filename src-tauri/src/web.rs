@@ -989,6 +989,25 @@ async fn whoami_handler(Extension(user_id): Extension<String>) -> Json<UserInfo>
     Json(logic::whoami(&user_id))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckEmailExistsRequest {
+    email: String,
+}
+
+/// Protected: identity gate only (outbound SMTP probing is abuse-prone, so it
+/// is never offered signed-out); the check itself is identity-free.
+async fn check_email_exists_handler(
+    Extension(user_id): Extension<String>,
+    Json(req): Json<CheckEmailExistsRequest>,
+) -> Result<Json<logic::email_check::EmailCheckResult>, (StatusCode, String)> {
+    let _ = user_id;
+    logic::email_check::check_email_exists(&req.email)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 /// Map DbError to an HTTP status: NotFound → 404, everything else 500.
 fn db_status(e: &logic::DbError) -> StatusCode {
     if matches!(e, logic::DbError::NotFound(_)) {
@@ -2568,6 +2587,7 @@ pub fn router(dist_dir: PathBuf) -> Router {
 
     let protected = Router::new()
         .route("/api/whoami", post(whoami_handler))
+        .route("/api/check_email_exists", post(check_email_exists_handler))
         .route(
             "/api/create_chat_session",
             post(create_chat_session_handler),

@@ -8,6 +8,12 @@ use std::path::PathBuf;
 #[tokio::main]
 async fn main() {
     kawai_lib::auth::load_dotenv();
+    // FIRST: install the *ring* rustls crypto provider as the process
+    // default, before any TLS can run. check-if-email-exists re-runs its own
+    // install_default().unwrap() on every first `check_email` — a no-op once
+    // this ran, but a panic if anything installed a default earlier.
+    // Contract details: logic::email_check.
+    kawai_lib::logic::email_check::init_crypto_provider();
     kawai_lib::logging::init();
     // Server-surface telemetry: without this the whole web process is dark —
     // no tracing subscriber (warn!/error! dropped), no Loki layer, no OTel
