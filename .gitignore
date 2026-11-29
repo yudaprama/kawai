@@ -45,3 +45,7 @@ jscpd-report/jscpd-report.json
 .cache/duplicalis/embeddings.json
 .contracts-backup/
 .ns-staging/
+
+# local reference clone of upstream civitai (NOT a submodule — the Rust dep is
+# crates/integrations/civitai); keep ignored so its gitlink can never be re-added
+/civitai/
