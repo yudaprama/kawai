@@ -391,14 +391,19 @@ export default function App() {
             onBusyChange={setWorkbenchBusy}
           />
         </div>
+        {/* Coding mode: mounted-hidden like the workbench — a live agent run
+            folds its stream events into CodingPage state, and unmounting would
+            orphan the run (cancelled stream, transcript gone). The page
+            re-syncs workspace state on every re-entry via `active`. */}
+        <div className={centerPane === "coding" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
+          <CodingPage active={centerPane === "coding"} />
+        </div>
         {centerPane === "asset" ? (
           <AssetChromeContext.Provider value={assetChrome}>{assetWorkspace}</AssetChromeContext.Provider>
         ) : centerPane === "media" && isMediaMode(mode) ? (
           // Lanes come and go with the bar, so the shell re-mounts per lane —
           // every lane restores its results + in-flight job from localStorage.
           <GeneratorPage key={mode} lane={mode} />
-        ) : centerPane === "coding" ? (
-          <CodingPage active />
         ) : null}
       </div>
       <SessionHistoryDialog

@@ -381,6 +381,30 @@ export function CodingPage({ active }: { active: boolean }) {
       {/* composer */}
       {hasWorkspace && (
         <div className="bg-background border-t px-4 py-3">
+          <div className="mx-auto mb-1.5 flex max-w-3xl items-center justify-between">
+            {/* Context chip: WHERE edits will land must always be visible
+                while the composer is live — misdirected edits are the worst
+                failure of a coding agent. Click re-picks on desktop. */}
+            <button
+              className={cn(
+                "hover:bg-accent flex max-w-[75%] items-center gap-1.5 rounded-md px-2 py-1 text-left",
+                "text-muted-foreground hover:text-foreground text-xs transition-colors",
+              )}
+              onClick={() => desktopPicker && void pickFolder()}
+              title={workspace?.active?.path}
+              type="button"
+            >
+              <Icon className="size-3.5 shrink-0" name="folder" />
+              <span className="truncate font-mono">{workspace?.active?.label}</span>
+              {desktopPicker && <span aria-hidden="true">⌄</span>}
+            </button>
+            {busy && (
+              <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                <Icon className="size-3.5 animate-spin" name="loader-circle" />
+                {t("coding.running")}
+              </span>
+            )}
+          </div>
           <div className="mx-auto flex max-w-3xl items-end gap-2">
             <Textarea
               className="min-h-9 flex-1 resize-none"
