@@ -5,7 +5,7 @@ import { ProfileControls } from "@/features/agents/profile-controls";
 import type { AssetViewId } from "@/features/assets/components/asset-nav";
 import { useI18n } from "@/hooks/use-i18n";
 import { cn } from "@/lib/utils";
-import { APP_MODES, MODE_ICON, MODE_LABEL, type AppMode } from "./modes";
+import { visibleAppModes, MODE_ICON, MODE_LABEL, type AppMode } from "./modes";
 
 /** Segmented track + pill — the same vocabulary the generator's segmented
  *  controls use, spelled out here so the bar carries no dependency on a
@@ -39,7 +39,18 @@ function pillClass(active: boolean): string {
  * as the sub-360px fallback: fades appear only when something is actually
  * clipped.
  */
-export function ModePills({ active, onSelect }: { active: AppMode | null; onSelect: (mode: AppMode) => void }) {
+export function ModePills({
+  active,
+  codingAvailable,
+  onSelect,
+}: {
+  active: AppMode | null;
+  /** Whether the backend catalog carries an ENABLED coder agent (`tools:
+   *  true`) — release builds without the `code` feature must not light the
+   *  Coding pill over a dead surface. */
+  codingAvailable: boolean;
+  onSelect: (mode: AppMode) => void;
+}) {
   const { t } = useI18n();
   const { ref, showStart, showEnd } = useXOverflow<HTMLElement>();
   return (
@@ -53,7 +64,7 @@ export function ModePills({ active, onSelect }: { active: AppMode | null; onSele
           gap-2 above reclaims the rest of the sub-lg width budget. */}
       <nav aria-label={t("modeBar.modes")} className="overflow-x-auto py-2 pr-1.5" ref={ref}>
         <div className={TRACK}>
-          {APP_MODES.map((mode) => {
+          {visibleAppModes(codingAvailable).map((mode) => {
             const label = t(MODE_LABEL[mode]);
             return mode === active ? (
               <span aria-current="page" className={cn(pillClass(true), "pointer-events-none")} key={mode}>
@@ -97,6 +108,7 @@ export function ModeBar({
   active,
   assetView = null,
   codegraphAvailable = false,
+  codingAvailable,
   onLogout,
   onSelect,
   onSelectAsset,
@@ -109,6 +121,9 @@ export function ModeBar({
    *  with the pane on screen. */
   assetView?: AssetViewId | null;
   codegraphAvailable?: boolean;
+  /** The backend catalog carries an enabled coder agent — gates the Coding
+   *  pill (release builds without the `code` feature hide it). */
+  codingAvailable: boolean;
   onLogout: () => void;
   onSelect: (mode: AppMode) => void;
   onSelectAsset: (id: AssetViewId) => void;
@@ -121,7 +136,7 @@ export function ModeBar({
         <LogoMark className="text-brand size-5" />
         <span className="hidden sm:inline">kawai</span>
       </span>
-      <ModePills active={active} onSelect={onSelect} />
+      <ModePills active={active} codingAvailable={codingAvailable} onSelect={onSelect} />
       <ProfileControls
         assetView={assetView}
         codegraphAvailable={codegraphAvailable}

@@ -89,6 +89,32 @@ dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
 5. Mobile: `agent-contract` (shared dep) berubah → `cargo ndk -t arm64-v8a
    -P 24 check` wajib sekali setelah ini.
 
+## Aktivasi / release gating (keputusan 2026-11-29)
+
+Fitur vibe coding **sengaja TIDAK masuk** `release-desktop` /
+`release-android` / `release-android-play` — parked di luar semua surface
+rilis sampai diaktifkan (pola yang sama dengan accounting yang parked).
+Keadaan saat ini:
+
+- **Backend**: feature `code` di src-tauri ada tapi tidak dirangkul set
+  rilis mana pun. CI (`cargo check --features release-desktop,web`,
+  android-check `release-android`) membuktikan graph rilis tetap kompilasi
+  tanpa code-tools — graph rilis tidak berubah.
+- **Frontend**: pill/mode Coding hanya muncul kalau katalog membawa
+  `builtin.coder` dengan `tools: true` (`visibleAppModes` +
+  `codingAvailable` di App/ModeBar; `selectMode` juga menolak). Build rilis
+  tanpa feature → bar kembali 5 pill, tidak ada surface mati.
+- **Dev**: `bun tauri dev` membawa `code` (scripts/tauri.sh) untuk dogfood.
+
+Aktivasi (saat siap rilis) = 3 langkah:
+
+1. Tambah `code` ke `release-desktop` di src-tauri/Cargo.toml
+   (`release-android`/`_play` ikut otomatis — alias).
+2. Seed katalog planner: `cargo run --example seed_tool_catalog
+   --features litert,binance,monad,code` (drift check menyusul).
+3. Jalankan checklist P1 UX yang tersisa (kartu diff proposed, rail
+   "Diubah sesi ini") + satu run agent_eval untuk kualitas coder.
+
 ## Fase 2 (setelah fase 1 utuh)
 
 - `ast_edit`/`ast_grep` dari `omp-ast` (preview→resolve, pola accept omp).

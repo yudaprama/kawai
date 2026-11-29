@@ -13,6 +13,14 @@ import type { TranslationKey } from "@/lib/i18n";
 export const APP_MODES = ["text", "coding", "image", "video", "audio", "model3d"] as const;
 export type AppMode = (typeof APP_MODES)[number];
 
+/** Modes the bar actually shows. `coding` is feature-gated end to end: the
+ *  backend registers `builtin.coder` with `tools: false` (an unavailable
+ *  placeholder) until the `code` cargo feature ships, and the bar must not
+ *  light a pill whose whole surface would be a dead end. Release builds
+ *  without the feature therefore show the five-pill bar. */
+export const visibleAppModes = (codingAvailable: boolean): readonly AppMode[] =>
+  codingAvailable ? APP_MODES : APP_MODES.filter((mode) => mode !== "coding");
+
 /** The four generation lanes — `AppMode` minus the Workbench and Coding. */
 export const MEDIA_MODES = ["image", "video", "audio", "model3d"] as const;
 export type MediaMode = (typeof MEDIA_MODES)[number];

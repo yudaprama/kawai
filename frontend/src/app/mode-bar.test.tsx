@@ -11,13 +11,25 @@ import { ModePills } from "./mode-bar";
  * renders inert, so a click on it can never re-enter the mode it is already in.
  */
 
-const bar = (active: Parameters<typeof ModePills>[0]["active"]) =>
-  renderToStaticMarkup(<ModePills active={active} onSelect={() => {}} />);
+const bar = (active: Parameters<typeof ModePills>[0]["active"], codingAvailable = true) =>
+  renderToStaticMarkup(<ModePills active={active} codingAvailable={codingAvailable} onSelect={() => {}} />);
 
 describe("ModePills", () => {
   it("names all six modes so none can go missing from the switcher", () => {
     const html = bar("text");
     for (const label of ["Text", "Coding", "Image", "Video", "Audio", "3D Model"]) {
+      expect(html).toContain(`>${label}</span>`);
+    }
+  });
+
+  it("hides the Coding pill when the backend feature is off", () => {
+    // Release builds without the `code` cargo feature register builtin.coder
+    // as unavailable (`tools: false`) — the pill must vanish, not dead-end.
+    const html = bar("text", false);
+    expect(html).not.toContain(">Coding</span>");
+    expect(html).not.toContain('aria-label="Coding"');
+    // The other five modes stay.
+    for (const label of ["Text", "Image", "Video", "Audio", "3D Model"]) {
       expect(html).toContain(`>${label}</span>`);
     }
   });

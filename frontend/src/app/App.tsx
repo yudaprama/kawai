@@ -59,6 +59,10 @@ export default function App() {
       .then(setCodegraphAvailable)
       .catch(() => {});
   }, []);
+  // Vibe coding ships behind the `code` cargo feature: without it the catalog
+  // carries `builtin.coder` as an unavailable placeholder (`tools: false`),
+  // and the Coding pill/pane stay hidden instead of opening a dead surface.
+  const codingAvailable = agents.some((a) => a.id === "builtin.coder" && a.tools);
   // Workbench publishes its selectSession here (App owns the dialog; the
   // workbench keeps its own session state separate from the chat hook).
   const workbenchSelectRef = useRef<((id: number) => void) | null>(null);
@@ -161,8 +165,12 @@ export default function App() {
   }, []);
 
   /** Mode-bar pick: leave any asset page and land on the chosen mode. Media
-   *  lanes are not assets — they are modes — so this also clears `view`. */
+   *  lanes are not assets — they are modes — so this also clears `view`.
+   *  Coding without the backend feature is unreachable by construction: the
+   *  pill is hidden, and this guard keeps any stale/programmatic pick from
+   *  landing on a dead surface. */
   const selectMode = (next: AppMode) => {
+    if (next === "coding" && !codingAvailable) return;
     setMode(next);
     setView(null);
   };
@@ -336,7 +344,13 @@ export default function App() {
   // Which pane owns the center. The workbench keeps its mount in every case
   // (see the center-pane block below) — this only decides what is VISIBLE.
   const centerPane: "asset" | "coding" | "media" | "workbench" =
-    assetWorkspace != null ? "asset" : isMediaMode(mode) ? "media" : mode === "coding" ? "coding" : "workbench";
+    assetWorkspace != null
+      ? "asset"
+      : isMediaMode(mode)
+        ? "media"
+        : mode === "coding" && codingAvailable
+          ? "coding"
+          : "workbench";
 
   return (
     <div className="bg-background text-foreground safe-t safe-b safe-x flex h-dvh w-full flex-col overflow-clip">
@@ -344,6 +358,7 @@ export default function App() {
         active={view == null ? mode : null}
         assetView={view}
         codegraphAvailable={codegraphAvailable}
+        codingAvailable={codingAvailable}
         onLogout={() => void chat.logout()}
         onSelect={selectMode}
         onSelectAsset={(id) => {

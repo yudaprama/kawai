@@ -66,10 +66,10 @@ bun run build          # tsc -b && vite build → dist/
 bun run typecheck      # tsc -b --force
 
 # Desktop (Tauri) — the `tauri` npm script is wrapped by scripts/tauri.sh.
-# `dev` = on-device LLM stack: litert + binance + accounting + security
-# features +
-# native/ rpath + profraw off (needs the Bazel-built
-# dylibs; run bundle:litert once).
+# `dev` = on-device LLM stack: litert + binance + accounting + mexc +
+# security + code features + native/ rpath + profraw off (needs the
+# Bazel-built dylibs; run bundle:litert once). `code` is the vibe-coding
+# tier — dev-only until activation (PLAN-code-tools.md §Aktivasi).
 # `build` and everything else pass through unchanged.
 bun tauri dev
 bun tauri build
@@ -452,7 +452,7 @@ crates/lonkero/                  # vendored web-security scanner (own .git, excl
 crates/NeuroSploit/              # vendored NeuroSploit upstream (submodule inside the crates repo, workspace-excluded; origin = yudaprama/NeuroSploit, branch `kawai/core` @ 975b847): the deep-audit harness — kawai patches add the kawai-gateway provider + bearer injection, the `core` feature (c2/webshell/pivot/sandbox/browser/neo4j/mcp compiled out), workdir-scoped caches, reqwest 0.13, and a usage-snapshot API
 crates/integrations/neurosploit-agents/ # downloads + verifies the NeuroSploit `agents_md/` specialist library at a pinned commit ref (lazy-on-use `ensure_agents_md`, per-user dir, truncated-tree refusal)
 crates/toolsets/neurosploit-tools/ # the `neurosploit_audit` deep-audit AgentTool + single-step plan builder (feature `neurosploit`; confirmation-gated, token-budgeted, 45-min backstop, resumable envelopes, process-global run slot, per-user ledger + recap metering)
-crates/toolsets/code-tools/      # vibe-coding tools (feature `code`, builtin.coder): code_read/grep/glob/edit/write over one user-picked workspace; edit/write confirmation-gated; flat kind-tagged envelopes (`code_*`). UI: the Coding mode tab + tool-views/code-views (both registries). Design + phases: PLAN-code-tools.md
+crates/toolsets/code-tools/      # vibe-coding tools (feature `code`, builtin.coder): code_read/grep/glob/edit/write over one user-picked workspace; edit/write confirmation-gated; flat kind-tagged envelopes (`code_*`). UI: the Coding mode tab + tool-views/code-views (both registries). DEV-ONLY for now — intentionally NOT in release-desktop/release-android (PLAN-code-tools.md §Aktivasi; frontend hides the Coding pill unless the catalog carries an enabled coder). Design + phases: PLAN-code-tools.md
 crates/vendor/omp-*              # kawai copies of the oh-my-pi engines behind code-tools: omp-edit (5-mode edit engine, error strings byte-identical upstream), omp-xfs (ignore-aware walker + grep; pcre2 optional feature), omp-ast (ast-grep + 17 linked tree-sitter grammars, wasm off), omp-vfs, omp-diff, tree-sitter-go (Go 1.26 fix), plus vendor/xutf — a STABLE-RUST shim of the nightly-only upstream xutf, wired via [patch.crates-io] in BOTH workspaces (crates/ + src-tauri/). Upstream source of truth: the oh-my-pi checkout; resync = per-crate diff + re-apply the header `kawai vendor diff` markers. Details: PLAN-code-tools.md
 crates/                          # split-out first-party crates (foundation / engines / toolsets / integrations / generated-tools / vendor); crates/vendor/accounting-core is a vendored copy of accounting-blue (double-entry ledger + Indian GST) whose invoice PDF renders through pdf_oxide; exposed as the `builtin.accounting` agent via the `accounting` feature and crates/toolsets/accounting
 nautilus_trader/                # submodule, REFERENCE-ONLY: never a workspace member or path dep. nautilus-binance does NOT replace binance-sdk in-app — see PLAN-nautilus-integration.md §5.1
