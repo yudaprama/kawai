@@ -322,6 +322,26 @@ pub async fn auth_reset_confirm(
     Ok(())
 }
 
+/// Public RPC: permanently delete the account at the worker. Proof = the
+/// password (the client derives the credential exactly like sign-in; the
+/// password itself never travels). Success purges the account server-side
+/// and revokes every bearer via the session epoch — the signed-in session
+/// for this email is dropped as well.
+#[tauri::command]
+pub async fn auth_delete_account(
+    email: String,
+    password: String,
+    session: State<'_, Session>,
+) -> Result<(), String> {
+    let email = email.trim().to_lowercase();
+    logic::local_auth::auth_delete_account(&email, &password).await?;
+    let signed_in = session.read().ok().and_then(|g| g.clone());
+    if signed_in.as_deref() == Some(email.as_str()) {
+        clear_local_session(&session, &email);
+    }
+    Ok(())
+}
+
 /// Set the in-memory session to a signed-in email (the identity).
 fn establish_local_session(email: &str, session: State<'_, Session>) -> Result<UserInfo, String> {
     *session
@@ -2257,6 +2277,27 @@ pub async fn codegraph_status(
 ) -> Result<logic::codegraph::CodegraphStatusResult, String> {
     let user_id = session_user_id(&session)?;
     logic::codegraph::codegraph_status(&user_id, project_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn code_set_workspace(
+    path: String,
+    session: State<'_, Session>,
+) -> Result<logic::code::CodeWorkspaceState, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code::code_set_workspace(&user_id, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn code_get_workspace(
+    session: State<'_, Session>,
+) -> Result<logic::code::CodeWorkspaceState, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code::code_get_workspace(&user_id)
         .await
         .map_err(|e| e.to_string())
 }

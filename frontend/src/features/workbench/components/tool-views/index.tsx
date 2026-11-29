@@ -93,6 +93,7 @@ import {
 
 // ── family views — one file per tool family ─────────────────────────────────
 import { KeyValueView } from "./atoms";
+import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderCodeWrite } from "./code-views";
 import { FileCreatedView, FileListView } from "./file-views";
 import { BrowserView, CalculationView, CodeGraphView, GenericHumanView, ImageExtractView } from "./generic-views";
 import { MarkdownView, PdfPagesView } from "./markdown-views";
@@ -279,6 +280,14 @@ const registry: Record<string, StepView> = {
   // codegraph
   codegraph_explore: (p, raw) => <CodeGraphView data={p} raw={raw} />,
   codegraph_status: (p) => (isRecord(p) ? <GenericHumanView data={p} raw={JSON.stringify(p)} /> : null),
+
+  // vibe coding — code-tools envelopes (shared code-views.tsx, also
+  // registered in the chat inspector registry)
+  code_read: renderCodeRead,
+  code_grep: renderCodeGrep,
+  code_glob: renderCodeGlob,
+  code_edit: renderCodeEdit,
+  code_write: renderCodeWrite,
 
   // composio (tool discovery + execute) — execute/authorize carry the
   // "Connect X to continue" banner for not-yet-connected toolkits the step

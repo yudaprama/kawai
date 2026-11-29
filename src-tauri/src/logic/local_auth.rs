@@ -520,34 +520,7 @@ pub async fn auth_sign_in(email_addr: &str, password: &str) -> std::result::Resu
     let started = std::time::Instant::now();
 
     // 1. Ambil salt publik untuk email ini.
-    let (status, json) = post_json("/auth/salt", serde_json::json!({ "email": email })).await?;
-    if status != 200 {
-        let msg = error_text(status, &json);
-        tracing::warn!(
-            component = "auth",
-            user_id_hash = %hash,
-            stage = "salt",
-            status,
-            error = %msg,
-            "sign-in rejected at salt lookup"
-        );
-        // A missing account answers 404 here, before any password is even
-        // compared — the same line as a wrong password, or this form tells an
-        // attacker which addresses are registered.
-        return Err(sign_in_rejection(status, &msg));
-    }
-    let salt = match json["salt"].as_str() {
-        Some(s) => s.to_string(),
-        None => {
-            tracing::warn!(
-                component = "auth",
-                user_id_hash = %hash,
-                stage = "salt",
-                "salt response missing the salt field"
-            );
-            return Err("malformed salt response".into());
-        }
-    };
+    let salt = fetch_salt_at(&worker_base_url(), &email, &hash).await?;
 
     // 2. Derive credential dan verifikasi.
     let credential = derive_credential(&salt, password);
@@ -581,6 +554,103 @@ pub async fn auth_sign_in(email_addr: &str, password: &str) -> std::result::Resu
         ),
     }
     result
+}
+
+/// Fetch the public salt for `email` — step 1 of every credential flow
+/// (sign-in AND account deletion; the deletion proof is the same derived
+/// credential). A missing account answers 404 here, before any password is
+/// even compared — mapped to the same generic line as a wrong password, or
+/// the calling form becomes an account-enumeration oracle.
+async fn fetch_salt_at(base: &str, email: &str, hash: &str) -> std::result::Result<String, String> {
+    let (status, json) =
+        post_json_at(base, "/auth/salt", serde_json::json!({ "email": email })).await?;
+    if status != 200 {
+        let msg = error_text(status, &json);
+        tracing::warn!(
+            component = "auth",
+            user_id_hash = %hash,
+            stage = "salt",
+            status,
+            error = %msg,
+            "credential flow rejected at salt lookup"
+        );
+        return Err(sign_in_rejection(status, &msg));
+    }
+    match json["salt"].as_str() {
+        Some(s) => Ok(s.to_string()),
+        None => {
+            tracing::warn!(
+                component = "auth",
+                user_id_hash = %hash,
+                stage = "salt",
+                "salt response missing the salt field"
+            );
+            Err("malformed salt response".into())
+        }
+    }
+}
+
+/// Permanently delete the account at the centralized directory. The proof is
+/// the SAME derived credential as sign-in (fetched salt +
+/// `SHA-256(hex(salt) || vault::encode_string(password))`) — the password
+/// never leaves the device. Success purges the account server-side (the
+/// worker's `purge.purgeAccountData`) and revokes every bearer via the
+/// session-epoch bump, so this device's stored token must go too: the
+/// command wrapper clears the local session when the deleted user was the
+/// signed-in one.
+pub async fn auth_delete_account(email_addr: &str, password: &str) -> std::result::Result<(), String> {
+    auth_delete_account_at(&worker_base_url(), email_addr, password).await
+}
+
+/// `auth_delete_account` against an explicit base URL — the tests' seam.
+async fn auth_delete_account_at(
+    base: &str,
+    email_addr: &str,
+    password: &str,
+) -> std::result::Result<(), String> {
+    let email = email_addr.trim().to_lowercase();
+    if !email.contains('@') {
+        return Err("invalid email address".into());
+    }
+    if password.is_empty() {
+        return Err("password must not be empty".into());
+    }
+    let hash = user_hash(&email);
+
+    // 1. Salt publik untuk email ini — proses yang sama dengan sign-in.
+    let salt = fetch_salt_at(base, &email, &hash).await?;
+
+    // 2. Derive credential dan minta penghapusannya.
+    let credential = derive_credential(&salt, password);
+    let (status, json) = post_json_at(
+        base,
+        "/auth/delete_account",
+        serde_json::json!({ "email": email, "credential": credential }),
+    )
+    .await?;
+    if status != 200 {
+        let msg = error_text(status, &json);
+        tracing::warn!(
+            component = "auth",
+            user_id_hash = %hash,
+            stage = "delete_account",
+            status,
+            "account deletion rejected"
+        );
+        // Same collapse as sign-in: which half was wrong (wrong credential /
+        // unknown address) must not leak into the UI text.
+        return Err(sign_in_rejection(status, &msg));
+    }
+    // The worker purged the account and bumped the session epoch — every
+    // bearer for this email is already dead. Drop this device's copy so the
+    // next launch lands on the sign-in screen.
+    clear_stored_token(&email);
+    tracing::info!(
+        component = "auth",
+        user_id_hash = %hash,
+        "account deleted; stored session dropped"
+    );
+    Ok(())
 }
 
 /// Why a reset request failed. The transport wrappers need the CLASS, not
@@ -1089,5 +1159,96 @@ mod tests {
             .await
             .expect_err("400 must fail");
         assert_eq!(err, "code is invalid or expired");
+    }
+
+    /// Two-step mock for the credential flows' conversation: request 1 is
+    /// the salt lookup (answered from a fixed salt), request 2 is the
+    /// deletion call whose body gets captured.
+    fn spawn_two_step_worker(
+        second_status: &'static str,
+        second_body: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Option<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let captured: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sink = captured.clone();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            if let Ok((mut sock, _)) = listener.accept() {
+                let _ = read_http_request(&mut sock);
+                let body = r#"{"salt":"a1b2c3d4e5f60718a9b0c1d2e3f40516"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+            if let Ok((mut sock, _)) = listener.accept() {
+                let raw = read_http_request(&mut sock);
+                if let Some(payload) = raw.split("\r\n\r\n").nth(1) {
+                    *sink.lock().unwrap() = Some(payload.to_string());
+                }
+                let resp = format!(
+                    "HTTP/1.1 {second_status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{second_body}",
+                    second_body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://{addr}"), captured)
+    }
+
+    /// The deletion payload must carry the normalized email and the
+    /// credential derived with the sign-in scheme over the SERVED salt —
+    /// and never the password itself.
+    #[tokio::test]
+    async fn auth_delete_account_sends_salt_lookup_then_derived_credential() {
+        let (base, captured) = spawn_two_step_worker("200 OK", r#"{"ok":true}"#);
+        auth_delete_account_at(&base, " A@B.C ", "hunter2")
+            .await
+            .expect("deletion must pass");
+        let raw = captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let json: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(json["email"], "a@b.c");
+        assert_eq!(
+            json["credential"],
+            derive_credential("a1b2c3d4e5f60718a9b0c1d2e3f40516", "hunter2")
+        );
+        assert!(
+            json.get("password").is_none(),
+            "the password must never travel"
+        );
+    }
+
+    /// A wrong credential collapses into the SAME generic line as sign-in —
+    /// the deletion form must not leak more than the login form does.
+    #[tokio::test]
+    async fn auth_delete_account_surfaces_the_generic_rejection() {
+        let (base, _captured) = spawn_two_step_worker(
+            "401 Unauthorized",
+            r#"{"error":"incorrect password"}"#,
+        );
+        let err = auth_delete_account_at(&base, "a@b.c", "hunter2")
+            .await
+            .expect_err("401 must fail");
+        assert_eq!(err, SIGN_IN_REJECTED);
+    }
+
+    /// Malformed input fails BEFORE any network call.
+    #[tokio::test]
+    async fn auth_delete_account_validates_input_before_the_network() {
+        let err = auth_delete_account_at("http://127.0.0.1:9", "not-an-email", "hunter2")
+            .await
+            .expect_err("malformed address must fail before the network");
+        assert_eq!(err, "invalid email address");
+        let err = auth_delete_account_at("http://127.0.0.1:9", "a@b.c", "")
+            .await
+            .expect_err("an empty password must fail before the network");
+        assert_eq!(err, "password must not be empty");
     }
 }

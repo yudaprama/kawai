@@ -1,0 +1,419 @@
+import type { ReactNode } from "react";
+import { Icon } from "@/components/shared/icon";
+import { Pill, SectionLabel } from "./atoms";
+import { fmtBytes, isRecord, toNum } from "./format";
+
+/**
+ * Vibe-coding tool views — the flat `kind`-tagged JSON envelopes the
+ * `code-tools` Rust toolset emits (`crates/toolsets/code-tools/src/*`). One
+ * implementation, two registrations: the Workbench step rail
+ * (`tool-views/index.tsx` → `renderStepReport`) and the chat inspector
+ * (`ai-elements/tool-renderers/index.tsx` → `renderToolOutput`) both point at
+ * the `renderCode*` guards exported here, so a code tool's card looks the
+ * same on every surface.
+ */
+
+// ── shared bits ─────────────────────────────────────────────────────────────
+
+const CODE_BLOCK = "bg-card overflow-x-auto rounded-lg border font-mono text-xs leading-relaxed";
+
+/** One numbered source line — the code_read file window. */
+function CodeLine({ n, text }: { n: number; text: string }) {
+  return (
+    <div className="flex gap-3">
+      <span className="text-muted-foreground w-10 shrink-0 select-none text-right tabular-nums">{n}</span>
+      <span className="text-foreground whitespace-pre">{text}</span>
+    </div>
+  );
+}
+
+/** One unified-diff line — the code_edit card body. Added green, removed
+ *  red, `@@` hunks and `---`/`+++` file headers muted, context plain. */
+function DiffLine({ text }: { text: string }) {
+  const cls = text.startsWith("+")
+    ? "text-success bg-success/5"
+    : text.startsWith("-")
+      ? "text-destructive bg-destructive/5"
+      : text.startsWith("@@") || text.startsWith("---") || text.startsWith("+++")
+        ? "text-muted-foreground"
+        : "text-foreground";
+  return <div className={`${cls} whitespace-pre`}>{text.length > 0 ? text : " "}</div>;
+}
+
+/** The window note under a capped list — "…and N more" only when cut. */
+function MoreNote({ shown, total, noun }: { shown: number; total: number; noun: string }) {
+  if (total <= shown) return null;
+  return (
+    <SectionLabel>
+      …and {total - shown} more {noun}
+    </SectionLabel>
+  );
+}
+
+// ── code_read ───────────────────────────────────────────────────────────────
+
+interface CodeEntry {
+  name: string;
+  type: string;
+  size: number | null;
+}
+
+/** code_read → numbered file window / directory listing / binary note. */
+export function CodeReadView({ data }: { data: Record<string, unknown> }) {
+  const path = typeof data.path === "string" ? data.path : "";
+  const truncated = data.truncated === true;
+
+  if (data.binary === true) {
+    const bytes = toNum(data.bytes);
+    return (
+      <div className="space-y-2">
+        <SectionLabel>
+          {path} — binary file{bytes != null ? `, ${fmtBytes(bytes)}` : ""}
+        </SectionLabel>
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+    );
+  }
+
+  if (data.dir === true) {
+    const entries: CodeEntry[] = (Array.isArray(data.entries) ? data.entries : [])
+      .filter(isRecord)
+      .map((e) => ({
+        name: typeof e.name === "string" ? e.name : "",
+        type: typeof e.type === "string" ? e.type : "file",
+        size: toNum(e.size),
+      }))
+      .filter((e) => e.name !== "");
+    const shown = 200;
+    return (
+      <div className="space-y-2">
+        <SectionLabel>
+          {path} — {entries.length} entries
+        </SectionLabel>
+        <ul className={CODE_BLOCK} style={{ maxHeight: "24rem" }}>
+          {entries.slice(0, shown).map((e) => (
+            <li className="flex items-center gap-2 px-3 py-1" key={`${e.type}:${e.name}`}>
+              <Icon className="text-muted-foreground size-3.5 shrink-0" name={e.type === "dir" ? "folder" : "file"} />
+              <span className="text-foreground truncate">{e.name}</span>
+              {e.type === "dir" && <span className="text-muted-foreground">/</span>}
+              {e.size != null && e.type === "file" && (
+                <span className="text-muted-foreground ml-auto shrink-0">{fmtBytes(e.size)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+        <MoreNote shown={shown} total={entries.length} noun="entries" />
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+    );
+  }
+
+  // File window: 1-based numbered lines.
+  const lines = (Array.isArray(data.lines) ? data.lines : [])
+    .filter(isRecord)
+    .map((l) => ({ n: toNum(l.n) ?? 0, text: typeof l.text === "string" ? l.text : "" }));
+  const totalLines = toNum(data.totalLines);
+  const shown = 500;
+  return (
+    <div className="space-y-2">
+      <SectionLabel>
+        {path}
+        {totalLines != null ? ` — ${totalLines} lines` : ""}
+        {truncated ? " — truncated" : ""}
+      </SectionLabel>
+      <div className={CODE_BLOCK} style={{ maxHeight: "24rem" }}>
+        {lines.slice(0, shown).map((l) => (
+          <CodeLine key={l.n} n={l.n} text={l.text} />
+        ))}
+      </div>
+      <MoreNote shown={shown} total={lines.length} noun="lines" />
+    </div>
+  );
+}
+
+// ── code_grep ───────────────────────────────────────────────────────────────
+
+interface GrepMatch {
+  file: string;
+  line: number | null;
+  text: string;
+  before: { line: number; text: string }[];
+  after: { line: number; text: string }[];
+}
+
+/** code_grep → match list (file:line + hit text), context collapsible. */
+export function CodeGrepView({ data }: { data: Record<string, unknown> }) {
+  const matches: GrepMatch[] = (Array.isArray(data.matches) ? data.matches : [])
+    .filter(isRecord)
+    .map((m) => ({
+      file: typeof m.file === "string" ? m.file : "",
+      line: toNum(m.line),
+      text: typeof m.text === "string" ? m.text : "",
+      before: ctxLines(m.before),
+      after: ctxLines(m.after),
+    }))
+    .filter((m) => m.file !== "" || m.text !== "");
+  const pattern = typeof data.pattern === "string" ? data.pattern : "";
+  const filesWithMatches = toNum(data.filesWithMatches);
+  const filesSearched = toNum(data.filesSearched);
+  const truncated = data.truncated === true;
+  const shown = 100;
+  if (matches.length === 0) {
+    return (
+      <SectionLabel>
+        {pattern ? `No matches for ${pattern}` : "No matches"}
+        {filesSearched != null ? ` — searched ${filesSearched} files` : ""}
+      </SectionLabel>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionLabel>
+          {matches.length} matches in {filesWithMatches ?? matches.length} files
+          {filesSearched != null ? ` (searched ${filesSearched})` : ""}
+        </SectionLabel>
+        {pattern && <Pill>{pattern}</Pill>}
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+      <ul className="space-y-1.5">
+        {matches.slice(0, shown).map((m, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: tool outputs may legitimately contain duplicate entries
+          <li className="bg-card rounded-lg border" key={`${m.file}:${m.line}:${i}`}>
+            {m.before.length + m.after.length > 0 ? (
+              <details>
+                <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5">
+                  <span className="text-muted-foreground truncate font-mono text-[0.6875rem]">
+                    {m.file}
+                    {m.line != null ? `:${m.line}` : ""}
+                  </span>
+                  <span className="text-foreground truncate font-mono text-xs">{m.text}</span>
+                </summary>
+                <div className={`${CODE_BLOCK} border-t px-3 py-1.5`}>
+                  {m.before.map((l) => (
+                    <CodeLine key={`b${l.line}`} n={l.line} text={l.text} />
+                  ))}
+                  <div className="text-foreground font-medium">
+                    <CodeLine n={m.line ?? 0} text={m.text} />
+                  </div>
+                  {m.after.map((l) => (
+                    <CodeLine key={`a${l.line}`} n={l.line} text={l.text} />
+                  ))}
+                </div>
+              </details>
+            ) : (
+              <div className="flex items-center gap-2 px-3 py-1.5">
+                <span className="text-muted-foreground truncate font-mono text-[0.6875rem]">
+                  {m.file}
+                  {m.line != null ? `:${m.line}` : ""}
+                </span>
+                <span className="text-foreground truncate font-mono text-xs">{m.text}</span>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <MoreNote shown={shown} total={matches.length} noun="matches" />
+    </div>
+  );
+}
+
+function ctxLines(raw: unknown): { line: number; text: string }[] {
+  return (Array.isArray(raw) ? raw : [])
+    .filter(isRecord)
+    .map((l) => ({ line: toNum(l.line) ?? 0, text: typeof l.text === "string" ? l.text : "" }));
+}
+
+// ── code_glob ───────────────────────────────────────────────────────────────
+
+/** code_glob → matched path list with sizes. */
+export function CodeGlobView({ data }: { data: Record<string, unknown> }) {
+  const files = (Array.isArray(data.files) ? data.files : [])
+    .filter(isRecord)
+    .map((f) => ({
+      path: typeof f.path === "string" ? f.path : "",
+      size: toNum(f.size),
+    }))
+    .filter((f) => f.path !== "");
+  const pattern = typeof data.pattern === "string" ? data.pattern : "";
+  const truncated = data.truncated === true;
+  const shown = 200;
+  if (files.length === 0) {
+    return <SectionLabel>{pattern ? `No files match ${pattern}` : "No files match"}</SectionLabel>;
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionLabel>{files.length} files</SectionLabel>
+        {pattern && <Pill>{pattern}</Pill>}
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+      <ul className={CODE_BLOCK} style={{ maxHeight: "24rem" }}>
+        {files.slice(0, shown).map((f) => (
+          <li className="flex items-center gap-3 px-3 py-1" key={f.path}>
+            <span className="text-foreground truncate">{f.path}</span>
+            {f.size != null && <span className="text-muted-foreground ml-auto shrink-0">{fmtBytes(f.size)}</span>}
+          </li>
+        ))}
+      </ul>
+      <MoreNote shown={shown} total={files.length} noun="files" />
+    </div>
+  );
+}
+
+// ── code_edit ───────────────────────────────────────────────────────────────
+
+interface EditFile {
+  path: string;
+  op: string;
+  diff: string;
+  firstChangedLine: number | null;
+  warnings: string[];
+  parseRegressed: boolean;
+}
+
+/** One edited file's diff card — header (path + op + warning pills) over the
+ *  unified-diff body. Multi-file edits render one card per file. */
+export function EditFileCard({ file }: { file: EditFile }) {
+  const diffLines = file.diff.split("\n");
+  // The `@@ -l,n +l,n @@` header carries the true start; firstChangedLine is
+  // the fallback for diffs that arrive without hunks (single-block rewrites).
+  const hunkStart = (() => {
+    const h = diffLines.find((l) => l.startsWith("@@"));
+    const m = h?.match(/\+(\d+)/);
+    return m ? Number(m[1]) : null;
+  })();
+  let cursor = hunkStart ?? file.firstChangedLine ?? 0;
+  return (
+    <div className="bg-card space-y-1.5 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-foreground truncate font-mono text-xs font-medium" title={file.path}>
+          {file.path}
+        </span>
+        {file.op && <Pill>{file.op}</Pill>}
+        {file.parseRegressed && <Pill tone="down">parse regressed</Pill>}
+        {file.firstChangedLine != null && (
+          <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">
+            L{file.firstChangedLine}
+          </span>
+        )}
+      </div>
+      {file.warnings.length > 0 && (
+        <ul className="space-y-0.5">
+          {file.warnings.map((w) => (
+            <li className="text-muted-foreground text-xs" key={w}>
+              ⚠ {w}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={`${CODE_BLOCK} px-3 py-2`}>
+        {diffLines.map((line, i) => {
+          const isRemoval = line.startsWith("-") && !line.startsWith("---");
+          const isHunk = line.startsWith("@@");
+          const isHeader = line.startsWith("---") || line.startsWith("+++");
+          // Number only the NEW file's lines (additions + context), counted
+          // from the hunk header (or firstChangedLine when no hunks arrive).
+          // Removals carry the old file's numbering — blank there, and the
+          // hunk header already anchors the reader.
+          let lineno: number | null = null;
+          if (cursor > 0 && !isRemoval && !isHunk && !isHeader) {
+            lineno = cursor;
+            cursor += 1;
+          }
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a diff repeats identical text lines verbatim
+            <div className="flex gap-3" key={`${i}:${line.slice(0, 40)}`}>
+              <span className="text-muted-foreground w-10 shrink-0 select-none text-right tabular-nums">
+                {lineno ?? ""}
+              </span>
+              <span className="grow">
+                <DiffLine text={line} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** code_edit → one diff card per edited file. */
+export function CodeEditView({ data }: { data: Record<string, unknown> }) {
+  const files: EditFile[] = (Array.isArray(data.files) ? data.files : [])
+    .filter(isRecord)
+    .map((f) => ({
+      path: typeof f.path === "string" ? f.path : "",
+      op: typeof f.op === "string" ? f.op : "",
+      diff: typeof f.diff === "string" ? f.diff : "",
+      firstChangedLine: toNum(f.firstChangedLine),
+      warnings: Array.isArray(f.warnings) ? f.warnings.filter((w): w is string => typeof w === "string") : [],
+      parseRegressed: f.parseRegressed === true,
+    }))
+    .filter((f) => f.path !== "" || f.diff !== "");
+  if (files.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <SectionLabel>
+        {files.length} {files.length === 1 ? "file edited" : "files edited"}
+      </SectionLabel>
+      {files.map((f, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: tool outputs may legitimately contain duplicate entries
+        <EditFileCard file={f} key={`${f.path}:${i}`} />
+      ))}
+    </div>
+  );
+}
+
+// ── code_write ──────────────────────────────────────────────────────────────
+
+/** code_write → created/updated card with byte counts. */
+export function CodeWriteView({ data }: { data: Record<string, unknown> }) {
+  const stats = isRecord(data.stats) ? data.stats : {};
+  const bytes = toNum(stats.bytes);
+  const created = stats.created === true;
+  const previousBytes = toNum(data.previousBytes);
+  return (
+    <div className="bg-card flex items-center gap-3 rounded-lg border px-3 py-2">
+      <Icon
+        className={created ? "text-success size-5 shrink-0" : "text-muted-foreground size-5 shrink-0"}
+        name="file-plus-2"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="text-foreground text-sm">{created ? "File created" : "File updated"}</div>
+        {previousBytes != null && !created && (
+          <div className="text-muted-foreground text-xs">
+            {fmtBytes(previousBytes)} → {bytes != null ? fmtBytes(bytes) : "—"}
+          </div>
+        )}
+      </div>
+      {bytes != null && (
+        <span className="text-muted-foreground shrink-0 font-mono text-[0.6875rem]">{fmtBytes(bytes)}</span>
+      )}
+    </div>
+  );
+}
+
+// ── registry guards ─────────────────────────────────────────────────────────
+
+/** Kind-checking wrappers for both view registries: foreign payloads return
+ *  null (→ heuristic fallback) instead of half-rendering. */
+export function renderCodeRead(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_read" ? <CodeReadView data={parsed} /> : null;
+}
+
+export function renderCodeGrep(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_grep" ? <CodeGrepView data={parsed} /> : null;
+}
+
+export function renderCodeGlob(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_glob" ? <CodeGlobView data={parsed} /> : null;
+}
+
+export function renderCodeEdit(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_edit" ? <CodeEditView data={parsed} /> : null;
+}
+
+export function renderCodeWrite(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_write" ? <CodeWriteView data={parsed} /> : null;
+}

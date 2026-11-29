@@ -851,6 +851,21 @@ async fn auth_reset_confirm_handler(
     Ok(clear_session_cookie(StatusCode::NO_CONTENT))
 }
 
+/// Permanently delete the account (same op as the Tauri command). The proof
+/// is the derived credential (the password never reaches any server). On
+/// success the worker has purged the account and bumped the session epoch —
+/// every cookie for this email is dead, so drop the cookie AND the
+/// token→email cache entries exactly like the reset handler does.
+async fn auth_delete_account_handler(
+    Json(req): Json<AuthCredentialsRequest>,
+) -> Result<Response, (StatusCode, String)> {
+    logic::local_auth::auth_delete_account(&req.email, &req.password)
+        .await
+        .map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
+    forget_cookie_emails_for(&req.email.trim().to_lowercase());
+    Ok(clear_session_cookie(StatusCode::NO_CONTENT))
+}
+
 #[derive(Serialize)]
 struct ErrorResponse {
     error: String,
@@ -1770,6 +1785,29 @@ async fn codegraph_status_handler(
         .map(Json)
         .map_err(|e| (StatusCode::NOT_IMPLEMENTED, e.to_string()))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeSetWorkspaceRequest {
+    path: String,
+}
+async fn code_set_workspace_handler(
+    Extension(user_id): Extension<String>,
+    Json(req): Json<CodeSetWorkspaceRequest>,
+) -> Result<Json<logic::code::CodeWorkspaceState>, (StatusCode, String)> {
+    logic::code::code_set_workspace(&user_id, &req.path)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))
+}
+async fn code_get_workspace_handler(
+    Extension(user_id): Extension<String>,
+) -> Result<Json<logic::code::CodeWorkspaceState>, (StatusCode, String)> {
+    logic::code::code_get_workspace(&user_id)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
 async fn codegraph_is_available_handler() -> Json<bool> {
     Json(logic::codegraph::codegraph_is_available().await)
 }
@@ -2600,7 +2638,8 @@ pub fn router(dist_dir: PathBuf) -> Router {
         .route("/api/auth_send_code", post(auth_send_code_handler))
         .route("/api/auth_verify_code", post(auth_verify_code_handler))
         .route("/api/auth_reset_request", post(auth_reset_request_handler))
-        .route("/api/auth_reset_confirm", post(auth_reset_confirm_handler));
+        .route("/api/auth_reset_confirm", post(auth_reset_confirm_handler))
+        .route("/api/auth_delete_account", post(auth_delete_account_handler));
 
     let protected = Router::new()
         .route("/api/whoami", post(whoami_handler))
@@ -2610,6 +2649,8 @@ pub fn router(dist_dir: PathBuf) -> Router {
             post(create_chat_session_handler),
         )
         .route("/api/list_chat_sessions", post(list_chat_sessions_handler))
+        .route("/api/code_set_workspace", post(code_set_workspace_handler))
+        .route("/api/code_get_workspace", post(code_get_workspace_handler))
         .route("/api/list_recent_runs", post(list_recent_runs_handler))
         .route(
             "/api/rename_chat_session",

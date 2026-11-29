@@ -4,23 +4,25 @@ import type { TranslationKey } from "@/lib/i18n";
  * The app's top-level surfaces — the `ModeBar` row every screen carries.
  *
  * One axis, not two: `text` IS the Workbench (goal composer + deliverable),
- * and the other four are the media generation lanes. Assets (Wiki, Wallet,
- * Top Up, Connections…) are a separate, deeper layer reached from the account
- * cluster — they are deliberately NOT modes, so the bar stays five wide
+ * `coding` is the vibe-coding page (workspace picker + agent chat), and the
+ * other four are the media generation lanes. Assets (Wiki, Wallet, Top Up,
+ * Connections…) are a separate, deeper layer reached from the account
+ * cluster — they are deliberately NOT modes, so the bar stays six wide
  * instead of fourteen.
  */
-export const APP_MODES = ["text", "image", "video", "audio", "model3d"] as const;
+export const APP_MODES = ["text", "coding", "image", "video", "audio", "model3d"] as const;
 export type AppMode = (typeof APP_MODES)[number];
 
-/** The four generation lanes — `AppMode` minus the Workbench. */
+/** The four generation lanes — `AppMode` minus the Workbench and Coding. */
 export const MEDIA_MODES = ["image", "video", "audio", "model3d"] as const;
 export type MediaMode = (typeof MEDIA_MODES)[number];
 
-export const isMediaMode = (mode: AppMode): mode is MediaMode => mode !== "text";
+export const isMediaMode = (mode: AppMode): mode is MediaMode => mode !== "text" && mode !== "coding";
 
 /** Lucide icon per mode. */
 export const MODE_ICON: Record<AppMode, string> = {
   text: "type",
+  coding: "code",
   image: "image",
   video: "video",
   audio: "music",
@@ -35,6 +37,7 @@ export const MODE_ICON: Record<AppMode, string> = {
  */
 export const MODE_LABEL: Record<AppMode, TranslationKey> = {
   text: "modeBar.text",
+  coding: "modeBar.coding",
   image: "modeBar.image",
   video: "modeBar.video",
   audio: "modeBar.audio",

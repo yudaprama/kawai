@@ -1,6 +1,9 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { renderStepReport } from "@/features/workbench/components/tool-views";
+import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderCodeWrite } from "./code-views";
+import { renderToolOutput } from "@/components/ai-elements/tool-renderers";
 
 import { renderMexcFuturesFillSync, renderVenueFillsImport } from "@/components/ai-elements/tool-renderers/accounting";
 import { renderDataFetch } from "@/components/ai-elements/tool-renderers/data";
@@ -710,5 +713,142 @@ describe("dispatch gate: civitai generation tools claim their output", () => {
     expect(renderCivitaiImage({ kind: "security_scan", files: [] })).toBeNull();
     expect(renderCivitaiWorkflow({ kind: "media_image", files: [] })).toBeNull();
     expect(renderCivitaiSubmit({ kind: "media_video", workflowId: "wf" })).toBeNull();
+  });
+});
+
+/** code-tools envelopes, verbatim field names from
+ * `crates/toolsets/code-tools/{read,grep,glob,edit,write}.rs` — the vibe-coding
+ * wedge (`builtin.coder`). `op` is the Rust Debug of the engine's `FileOp`
+ * ("Create" / "Update" / "Delete" / "Noop"), and the edit `diff` is the
+ * engine's unified-diff text. */
+const CODE_READ_FILE = {
+  kind: "code_read",
+  path: "src/lib.rs",
+  dir: false,
+  binary: false,
+  bytes: 96,
+  totalLines: 7,
+  offset: 1,
+  lines: [
+    { n: 1, text: "pub fn greet() -> &'static str {" },
+    { n: 2, text: '    "hello kawai"' },
+    { n: 3, text: "}" },
+  ],
+  truncated: false,
+};
+
+const CODE_READ_DIR = {
+  kind: "code_read",
+  path: "src",
+  dir: true,
+  entries: [{ name: "lib.rs", type: "file", size: 96 }],
+  truncated: false,
+};
+
+const CODE_GREP = {
+  kind: "code_grep",
+  pattern: "farewell",
+  matches: [
+    {
+      file: "src/lib.rs",
+      line: 5,
+      text: "pub fn farewell() -> &'static str {",
+      before: [{ line: 3, text: "}" }],
+      after: [{ line: 6, text: '    "bye"' }],
+    },
+  ],
+  totalMatches: 1,
+  filesWithMatches: 1,
+  filesSearched: 12,
+  truncated: false,
+};
+
+const CODE_GLOB = {
+  kind: "code_glob",
+  pattern: "**/*.rs",
+  files: [{ path: "src/lib.rs", size: 96 }],
+  truncated: false,
+};
+
+const CODE_EDIT = {
+  kind: "code_edit",
+  text: "Updated 1 row in src/lib.rs.",
+  files: [
+    {
+      path: "src/lib.rs",
+      op: "Update",
+      diff: [
+        "--- src/lib.rs",
+        "+++ src/lib.rs",
+        "@@ -4,4 +4,4 @@",
+        " ",
+        "pub fn farewell() -> &'static str {",
+        '-    "bye"',
+        '+    "see you"',
+        "}",
+      ].join("\n"),
+      firstChangedLine: 6,
+      warnings: [],
+      parseRegressed: false,
+    },
+  ],
+};
+
+const CODE_WRITE = {
+  kind: "code_write",
+  stats: { bytes: 8, created: true },
+  previousBytes: 0,
+};
+
+describe("dispatch gate: code tools claim their output", () => {
+  it.each([
+    ["code_read", CODE_READ_FILE],
+    ["code_read", CODE_READ_DIR],
+    ["code_grep", CODE_GREP],
+    ["code_glob", CODE_GLOB],
+    ["code_edit", CODE_EDIT],
+    ["code_write", CODE_WRITE],
+  ])("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("code_read dispatches on the envelope shape (file window / dir listing)", () => {
+    const file = JSON.stringify(renderStepReport("code_read", JSON.stringify(CODE_READ_FILE)));
+    expect(file).toContain("src/lib.rs");
+    expect(file).toContain("hello kawai");
+    const dir = JSON.stringify(renderStepReport("code_read", JSON.stringify(CODE_READ_DIR)));
+    expect(dir).toContain("entries");
+  });
+
+  it("the diff card colors added and removed lines", () => {
+    const node = renderStepReport("code_edit", JSON.stringify(CODE_EDIT));
+    const html = renderToStaticMarkup(node as React.ReactElement);
+    expect(html).toContain("see you");
+    expect(html).toContain("text-success");
+    expect(html).toContain("text-destructive");
+  });
+
+  it("the grep card names the matched file", () => {
+    const html = renderToStaticMarkup(renderStepReport("code_grep", JSON.stringify(CODE_GREP)) as React.ReactElement);
+    expect(html).toContain("src/lib.rs:5");
+    expect(html).toContain("farewell");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
+    expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
+    expect(renderToolOutput("code_grep", CODE_GREP)).not.toBeNull();
+    expect(renderToolOutput("code_glob", CODE_GLOB)).not.toBeNull();
+    expect(renderToolOutput("code_edit", CODE_EDIT)).not.toBeNull();
+    expect(renderToolOutput("code_write", CODE_WRITE)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderCodeRead({ kind: "code_grep", matches: [] })).toBeNull();
+    expect(renderCodeGrep({ kind: "code_glob", files: [] })).toBeNull();
+    expect(renderCodeGlob({ kind: "code_grep", matches: [] })).toBeNull();
+    expect(renderCodeEdit({ kind: "code_read", lines: [] })).toBeNull();
+    expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();
   });
 });

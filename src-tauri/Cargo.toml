@@ -113,6 +113,11 @@ security-tools = { path = "../crates/toolsets/security-tools", optional = true }
 # Scout lead-generation toolset (builtin tool lane): platform scraping +
 # contact enrichment via the kawai-scout engine, confirmation-gated.
 scout-tools = { path = "../crates/toolsets/scout-tools", optional = true }
+# Vibe-coding toolset (builtin.coder lane): read/grep/glob/edit/write over
+# one user-picked project workspace, on the vendored omp engines
+# (crates/vendor/omp-*). Desktop-first; the xutf + tree-sitter-go
+# [patch.crates-io] entries below belong to this graph.
+code-tools = { path = "../crates/toolsets/code-tools", optional = true }
 # NeuroSploit deep-audit toolset (builtin.security heavy lane) + its agent
 # library fetcher (lazy-on-use `agents_md` download). Desktop only: every run
 # is remote-gateway spend and the harness ships no Android graph.
@@ -244,6 +249,9 @@ accounting = ["dep:accounting-tools"]
 # and PDF report generation degrade to erroring stubs there by design.
 security = ["dep:security-tools"]
 scout = ["dep:scout-tools"]
+# Vibe coding (builtin.coder lane): the code-tools toolset over the vendored
+# omp engines. Desktop lane; wire the agent catalog + UI (Coding tab) on top.
+code = ["dep:code-tools"]
 # NeuroSploit deep audit (builtin.security heavy lane): the vendored harness
 # in-process + the lazy agent-library fetch. Desktop lane (rides
 # release-desktop); NOT in the kawai-web binary feature set.
@@ -344,6 +352,13 @@ required-features = ["litert"]
 # graph (including pdf_oxide). Prevents duplicate FFI symbols on Linux.
 [patch.crates-io]
 office_oxide = { path = "../office_oxide" }
+# Upstream xutf is nightly-only (portable_simd); crates/vendor/xutf carries
+# the stable shim of the API subset the vendored omp crates use. MUST stay in
+# sync with crates/Cargo.toml's patch.
+xutf = { path = "../crates/vendor/xutf" }
+# Upstream 0.25.0 rejects Go 1.26 `new(expr)`; the vendored copy carries the
+# upstream grammar fix (same patch as crates/Cargo.toml).
+tree-sitter-go = { path = "../crates/vendor/tree-sitter-go" }
 
 # Redirect the pdf_oxide git source to the vendored submodule for the entire
 # graph (src-tauri + ragloader + engines/office) so every consumer builds the

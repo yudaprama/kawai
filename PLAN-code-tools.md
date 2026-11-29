@@ -1,0 +1,103 @@
+# PLAN-code-tools.md — vibe coding di kawai
+
+Fase, status, dan kontrak untuk fitur vibe coding: agent yang membaca,
+mencari, mengedit, dan menulis kode di satu direktori proyek yang dipilih
+user, dengan preview diff di UI.
+
+## Mesin: crate vendor dari oh-my-pi (✅ fase 1 — selesai 2026-11-29)
+
+Copy kawai dari crate oh-my-pi di `crates/vendor/` (upstream: oh-my-pi
+checkout, versi 19.3.0; resync = diff per crate + terapkan kembali header
+`kawai vendor diff`):
+
+| Crate kawai | Isi | Bedah kawai |
+|---|---|---|
+| `vendor/xutf` | **Shim** (bukan copy): API subset `xutf` upstream yang nightly-only (`portable_simd`) — find/lines/UnitSet/width/Ucd/`Text` boundary helpers/NFC, stable Rust | Dipasang lewat `[patch.crates-io]` di **kedua** workspace (crates/ + src-tauri/) sehingga baris `use xutf::…` crate vendor tetap identik upstream |
+| `vendor/omp-vfs` | Async FS + helper path | inheritance workspace di-inline |
+| `vendor/omp-diff` | Primitive diff jsdiff-compatible | — |
+| `vendor/omp-xfs` | Walker ignore-aware, grep engine (dialect agent), glob, watch | `pcre2` jadi **cargo feature** (default on); Android drop feature → pure-Rust `grep-regex` (kehilangan lookaround/backreference) |
+| `vendor/omp-ast` | ast-grep + 17 grammar tree-sitter linked | `wasm` feature OFF default (tanpa wasmtime/cmake; grammar di luar set linked → `GrammarError::Invalid`) |
+| `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
+| `vendor/tree-sitter-go` | Grammar Go + fix `new(expr)` Go 1.26 | patch crates-io (pola vendor upstream sendiri) |
+
+Bedah source kecil (semua bertanda komentar `kawai vendor diff`): 3 panggilan
+std API newer-stable → padanan stable (`from_utf8_lossy_owned`,
+`Box::into_non_null`, `NumBuffer`), `transcoded_len` → shim `Text`.
+`[profile.dev/test.package.omp-xfs] opt-level` di `crates/Cargo.toml` — tes
+walk upstream menuntut walk 300–400 level dalam stack 256 KiB; frame debug
+tanpa opt overflow (resep yang sama untuk `omp-shell` di workspace upstream).
+
+Verifikasi vendor (semua hijur): xutf 10 tes, omp-vfs 21, omp-diff 11,
+omp-xfs 199, omp-ast 153, omp-edit 161 + semua suite integrasi
+patch/apply_patch/parity — suite upstream, bukan tes kawai.
+
+## Toolset: `crates/toolsets/code-tools` (✅ fase 1 — selesai 2026-11-29)
+
+Lima `AgentTool` di atas satu `CodeWorkspace` (root di-bake saat konstruksi;
+model tidak pernah suplai root):
+
+| Tool | Engine | Confirmation | Envelope `kind` |
+|---|---|---|---|
+| `code_read` | std::fs (spawn_blocking) | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated}` |
+| `code_grep` | `omp_xfs::grep` (gitignore-aware, dialect agent, pcre2→regex fallback) | auto | `code_grep` — `{pattern, matches:[{file,line,text,before,after}], totalMatches, filesWithMatches, filesSearched, truncated}` |
+| `code_glob` | `omp_xfs::glob` | auto | `code_glob` — `{pattern, files:[{path,size}], truncated}` |
+| `code_edit` | `omp_edit::Session` (mode `replace` default, `hashline`/`patch`/`apply_patch` opt-in) | **gated** | `code_edit` — `{text (respons engine), files:[{path,op,diff,firstChangedLine,warnings,parseRegressed}]}` |
+| `code_write` | std::fs | **gated** | `code_write` — `{stats:{bytes,created}, previousBytes}` |
+
+Jail: `resolve_in_root` (leksikal, tolak `..`/absolute di luar root) di semua
+tool + `EditWriter` host-side memeriksa ulang setiap `WriteRequest.absolute`
+sebelum menyentuh disk (tes: file nyata di luar workspace tertolak, isi tak
+berubah). Kaps: read 512 KB/2.000 baris window, grep 200 match/200 kolom,
+glob 5.000, write/edit 2 MB.
+
+Verifikasi: `cargo test -p code-tools` — 3 unit + 10 integrasi via jalur
+dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
+
+## Sisa fase 1 (✅ selesai 2026-11-29)
+
+1. **Agent `builtin.coder`** — ✅. Definisi di `code_tools::agent` (persona +
+   konfirmasi `code_edit`/`code_write` mengutip path, bahasa mengikuti
+   konvensi prompt generator); komposisi di `agent_registry.rs`
+   (`coder_tools_for_supervisor`/`_catalog`, `unavailable_definition` tanpa
+   feature). `AgentContext` bertambah `code_workspace_root: Option<&str>` —
+   root aktif diselesaikan di edge async (`supervisor::build_supervisor_toolset`,
+   hanya untuk `builtin.coder`) melalui `logic::code::active_workspace_root`;
+   builder tetap sync (preseden perluasan `sql_profiles`). Tanpa workspace:
+   agent tetap melayani TANPA code tools (persona mengarahkan ke tab Coding —
+   aturan deep_write). Coder TIDAK ikut merged Auto catalog (workspace-scoped;
+   plan menyebut `builtin.coder` eksplisit). Seeder katalog kini butuh
+   `--features code` (fail-fast konsisten).
+2. **Workspace picker** — ✅. Migration `0041_code_workspaces`
+   (crates/foundation/db) + `logic/code.rs` (`code_set_workspace`/
+   `code_get_workspace`, satu aktif via swap, path di-canonicalize) +
+   wrapper keduanya (commands.rs + web.rs, protected) + registrasi
+   generate_handler. Tes: round-trip + swap aktif tunggal + penolakan
+   relative/file/empty.
+3. **Seed katalog planner** — katalog variant builder tersedia
+   (`coder_tools_for_catalog`, stub workspace); seeding aktual butuh
+   lingkungan sqld + `--features code` (jalankan saat perlu).
+4. **UI: tab Coding** — ✅ (`features/coding/coding-page.tsx`): mode ke-6 di
+   ModeBar (bukan lane media), workspace picker (folder dialog desktop /
+   input path web + chip recent), chat `builtin.coder` lewat
+   plan_task + execute_supervisor_plan dengan reducer supervisor existing,
+   konfirmasi terhubung; renderer kartu kode (read/grep/glob/edit diff/write)
+   satu implementasi di `tool-views/code-views.tsx`, didaftarkan di DUA
+   registry, digate `registry-coverage.test.ts` (fixture shape asli backend).
+   Limitasi fase 1: sesi chat dibuat via `create_chat_session` tanpa param
+   agent (label sesi tetap default office — penyimpanan agent per-sesi belum
+   ada; jalannya run tetap pakai `agentId` eksplisit).
+5. Mobile: `agent-contract` (shared dep) berubah → `cargo ndk -t arm64-v8a
+   -P 24 check` wajib sekali setelah ini.
+
+## Fase 2 (setelah fase 1 utuh)
+
+- `ast_edit`/`ast_grep` dari `omp-ast` (preview→resolve, pola accept omp).
+- Git checkpoint via CLI (`git` lewat toolset cli yang ada): status/diff/
+  commit + rollback edit agent per-turn; `omp-vcs` (gix) hanya bila
+  fork-exec terasa.
+- `omp-iso` untuk subagent terisolasi per-worktree (APFS clonefile/reflink).
+
+## Fase 3 (parked)
+
+Persistent shell (`omp-shell` + `omp-builtins`, ~150k baris) — hanya bila
+persistent sessions + Windows tanpa WSL jadi prioritas produk.

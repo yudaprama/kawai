@@ -26,6 +26,7 @@ import { CredentialsPage } from "@/features/credentials/credentials-page";
 import { OPEN_TOPUP_EVENT } from "@/features/topup/open-topup";
 import { TopupPage } from "@/features/topup/topup-page";
 import { GeneratorPage } from "@/features/generator/generator-page";
+import { CodingPage } from "@/features/coding/coding-page";
 import { ModeBar } from "@/app/mode-bar";
 import { type AppMode, isMediaMode } from "@/app/modes";
 import { SessionHistoryDialog } from "@/features/chat/components/session-history-dialog";
@@ -334,8 +335,8 @@ export default function App() {
 
   // Which pane owns the center. The workbench keeps its mount in every case
   // (see the center-pane block below) — this only decides what is VISIBLE.
-  const centerPane: "asset" | "media" | "workbench" =
-    assetWorkspace != null ? "asset" : isMediaMode(mode) ? "media" : "workbench";
+  const centerPane: "asset" | "coding" | "media" | "workbench" =
+    assetWorkspace != null ? "asset" : isMediaMode(mode) ? "media" : mode === "coding" ? "coding" : "workbench";
 
   return (
     <div className="bg-background text-foreground safe-t safe-b safe-x flex h-dvh w-full flex-col overflow-clip">
@@ -381,6 +382,8 @@ export default function App() {
           // Lanes come and go with the bar, so the shell re-mounts per lane —
           // every lane restores its results + in-flight job from localStorage.
           <GeneratorPage key={mode} lane={mode} />
+        ) : centerPane === "coding" ? (
+          <CodingPage active />
         ) : null}
       </div>
       <SessionHistoryDialog

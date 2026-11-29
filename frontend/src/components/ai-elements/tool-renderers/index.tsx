@@ -36,6 +36,13 @@ import { renderSecurityModules, renderSecurityScan } from "./security";
 import { renderScoutLeads, renderScoutVerifyEmail } from "./scout";
 import { renderCivitaiImage, renderCivitaiWorkflow, renderCivitaiSubmit } from "./media-generation";
 import { renderNeurosploitAudit } from "./neurosploit";
+import {
+  renderCodeEdit,
+  renderCodeGlob,
+  renderCodeGrep,
+  renderCodeRead,
+  renderCodeWrite,
+} from "@/features/workbench/components/tool-views/code-views";
 
 // ---------------------------------------------------------------------------
 // registry
@@ -145,6 +152,13 @@ const registry: Record<string, ToolRenderer> = {
   media_video_submit: renderCivitaiSubmit,
   media_music_submit: renderCivitaiSubmit,
   media_model3d_submit: renderCivitaiSubmit,
+  // vibe coding — code-tools envelopes (same implementation as the workbench
+  // registry; one view file, two registrations)
+  code_read: renderCodeRead,
+  code_grep: renderCodeGrep,
+  code_glob: renderCodeGlob,
+  code_edit: renderCodeEdit,
+  code_write: renderCodeWrite,
   geocode: renderGeocode,
   get_ip_location: renderIpLocation,
   get_iss_position: renderIss,

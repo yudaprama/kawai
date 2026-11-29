@@ -37,6 +37,12 @@ pub const SECURITY_AGENT_ID: &str = "builtin.security";
 /// the tools are present only when a session bearer and the baked API key are
 /// both configured. Single source: the tools module owns the id.
 pub const GENERATOR_AGENT_ID: &str = crate::logic::civitai_tools::ID;
+/// Vibe coding in the user's project workspace (feature "code"). The tools
+/// bind to the active workspace root carried on `AgentContext`. Literal (not
+/// `code_tools::agent::ID`) so the default build — where the optional
+/// `code-tools` crate is absent — still registers the agent id; the equality
+/// is pinned by `coder_id_matches_tools_crate` under the feature.
+pub const CODER_AGENT_ID: &str = "builtin.coder";
 
 /// Build the agent catalog list from the built-in registry.
 pub fn list_agents() -> Vec<AgentInfo> {
@@ -472,6 +478,59 @@ pub fn generator_tools_for_supervisor(
     Some(add_runtime_tools(set, context, remote_configured, false))
 }
 
+/// Coder: the five code tools bound to the user's active project workspace
+/// (root resolved at the supervisor edge, carried on `AgentContext`) plus the
+/// runtime cross-cutting set.
+///
+/// No workspace bound ⇒ an EMPTY code set + runtime tools: the agent serves
+/// and its persona directs the user to the Coding tab — dispatchable tools
+/// that could only fail are never advertised (the deep_write rule).
+#[cfg(feature = "litert")]
+pub fn coder_tools_for_supervisor(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    #[cfg(feature = "code")]
+    {
+        let set = match context.code_workspace_root {
+            Some(root) => code_tools::code_toolset(
+                code_tools::CodeWorkspace::new(root.into()).ok()?,
+            ),
+            None => kawai_tools::ToolSet::new(),
+        };
+        Some(add_runtime_tools(set, context, remote_configured, true))
+    }
+    #[cfg(not(feature = "code"))]
+    {
+        let _ = (context, remote_configured);
+        None
+    }
+}
+
+/// Catalog-seed/drift variant: the SAME five tools with a STUB workspace
+/// (tool descriptions and schemas do not depend on the root; dispatch binds
+/// the real one per turn). Keeps the shared Turso catalog in coverage on a
+/// dev machine that has not picked a workspace — the PER_DEVICE_TOOLS
+/// principle (civitai bearer / neurosploit gateway precedents).
+#[cfg(feature = "litert")]
+pub fn coder_tools_for_catalog(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    #[cfg(feature = "code")]
+    {
+        // Stub root: descriptions and schemas do not depend on it; dispatch
+        // binds the real active workspace per turn.
+        let set = code_tools::code_toolset(code_tools::CodeWorkspace::new(std::env::temp_dir()).ok()?);
+        return Some(add_runtime_tools(set, context, remote_configured, true));
+    }
+    #[cfg(not(feature = "code"))]
+    {
+        let _ = (context, remote_configured);
+        coder_tools_for_supervisor(context, remote_configured)
+    }
+}
+
 /// Catalog-seed/drift variant: builds the same toolset with NO device wallet
 /// bound. The Turso catalog is global curation — one dev machine's keychain
 /// state must never leak into it (the `PER_DEVICE_TOOLS` principle), and
@@ -761,6 +820,22 @@ pub fn builtin() -> AgentRegistry {
         d
     };
 
+    let coder = {
+        #[cfg(feature = "code")]
+        {
+            let mut d = code_tools::agent::definition();
+            d.build_tools = coder_tools_for_supervisor;
+            d
+        }
+        #[cfg(not(feature = "code"))]
+        unavailable_definition(
+            CODER_AGENT_ID,
+            "Coding",
+            "Vibe coding in a project workspace: read, search, and edit code with reviewed diffs.",
+            false,
+        )
+    };
+
     AgentRegistry::new(vec![
         office,
         presentation,
@@ -771,6 +846,7 @@ pub fn builtin() -> AgentRegistry {
         accounting,
         security,
         generator,
+        coder,
     ])
 }
 
@@ -830,6 +906,12 @@ pub fn builtin() -> AgentRegistry {
             GENERATOR_AGENT_ID,
             "Generator",
             "Generate images, video, music and 3D models from a description.",
+            false,
+        ),
+        unavailable_definition(
+            CODER_AGENT_ID,
+            "Coding",
+            "Vibe coding in a project workspace: read, search, and edit code with reviewed diffs.",
             false,
         ),
     ])
@@ -951,6 +1033,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let registry = builtin();
         let set = registry
@@ -976,6 +1059,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let set = builtin()
             .build_tools(PRESENTATION_AGENT_ID, &ctx, false)
@@ -1001,6 +1085,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let set = builtin()
             .build_tools(OFFICE_AGENT_ID, &ctx, true)
@@ -1022,6 +1107,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let registry = builtin();
         let set = registry
@@ -1051,6 +1137,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let set = builtin()
             .build_tools(BINANCE_AGENT_ID, &ctx, true)
@@ -1075,6 +1162,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let ctx_with_profiles = AgentContext {
             user_id: "u",
@@ -1083,6 +1171,7 @@ mod tests {
                 name: "prod".into(),
                 source: "postgresql://...".into(),
             }]),
+            code_workspace_root: None,
         };
         let registry = builtin();
 
@@ -1136,6 +1225,7 @@ mod tests {
             user_id: "u",
             session_id: 1,
             sql_profiles: None,
+            code_workspace_root: None,
         };
         let set = builtin()
             .build_tools(BINANCE_AGENT_ID, &ctx, false)
@@ -1152,5 +1242,80 @@ mod tests {
                 "engine available, expected web_read: {names:?}"
             );
         }
+    }
+
+    /// The literal `CODER_AGENT_ID` must never drift from the tools crate's
+    /// id (the literal exists so default builds register the agent without
+    /// the optional crate).
+    #[cfg(all(feature = "litert", feature = "code"))]
+    #[test]
+    fn coder_id_matches_tools_crate() {
+        assert_eq!(CODER_AGENT_ID, code_tools::agent::ID);
+    }
+
+    /// With a workspace bound, the coder carries the five code tools + the
+    /// runtime cross-cutting set; edit/write are confirmation-gated. With no
+    /// workspace, the code tools are absent (the persona redirects to the
+    /// Coding tab) but the agent still serves.
+    #[cfg(all(feature = "litert", feature = "code"))]
+    #[test]
+    fn coder_toolset_binds_workspace_and_gates_writes() {
+        let workspace_root = std::env::temp_dir().to_string_lossy().into_owned();
+        let bound = AgentContext {
+            user_id: "u",
+            session_id: 1,
+            sql_profiles: None,
+            code_workspace_root: Some(workspace_root.as_str()),
+        };
+        let set = builtin()
+            .build_tools(CODER_AGENT_ID, &bound, false)
+            .expect("coder tools");
+        let names: Vec<&str> = set
+            .get_tool_definitions()
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        for tool in [
+            "code_read",
+            "code_grep",
+            "code_glob",
+            "code_edit",
+            "code_write",
+        ] {
+            assert!(names.contains(&tool), "missing {tool}: {names:?}");
+        }
+        let confirmation = builtin()
+            .resolve(CODER_AGENT_ID)
+            .expect("coder definition")
+            .confirmation_for_tool("code_edit", &serde_json::json!({ "path": "src/a.rs" }))
+            .expect("edit is confirmation-gated");
+        assert!(confirmation.prompt.contains("src/a.rs"), "{confirmation:?}");
+        assert!(
+            builtin()
+                .resolve(CODER_AGENT_ID)
+                .expect("coder definition")
+                .confirmation_for_tool("code_read", &serde_json::json!({}))
+                .is_none(),
+            "reads are auto-approved"
+        );
+
+        let unbound = AgentContext {
+            user_id: "u",
+            session_id: 1,
+            sql_profiles: None,
+            code_workspace_root: None,
+        };
+        let set = builtin()
+            .build_tools(CODER_AGENT_ID, &unbound, false)
+            .expect("coder serves without a workspace");
+        let names: Vec<&str> = set
+            .get_tool_definitions()
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        assert!(
+            !names.contains(&"code_read"),
+            "no workspace ⇒ no code tools: {names:?}"
+        );
     }
 }

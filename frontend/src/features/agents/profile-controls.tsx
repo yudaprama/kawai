@@ -15,6 +15,7 @@ import { type AssetViewId, ASSET_NAV } from "@/features/assets/components/asset-
 import { type Theme, useTheme } from "@/hooks/use-theme";
 import { getPalette } from "@/lib/themes";
 import { ThemePickerDialog } from "@/features/agents/theme-picker";
+import { DeleteAccountDialog } from "@/features/auth/delete-account-dialog";
 import { useI18n } from "@/hooks/use-i18n";
 import type { Locale } from "@/lib/i18n";
 import { TokenBalanceChip } from "@/features/topup/token-balance-chip";
@@ -104,6 +105,7 @@ export function ProfileControls({
   onLogout: () => void;
 }) {
   const [palettesOpen, setPalettesOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     getVersion()
@@ -185,6 +187,19 @@ export function ProfileControls({
           <LanguageItems />
           <DropdownMenuSeparator />
           {appVersion && <div className="text-muted-foreground px-2 py-1.5 font-mono text-xs">kawai v{appVersion}</div>}
+          {/* Account deletion — destructive on purpose, parked far from the
+              sign-out item it resembles. The dialog re-confirms with the
+              password before anything is removed. Only shown signed-in:
+              `userId` is null while the auth gate owns the screen. */}
+          {userId && (
+            <DropdownMenuItem
+              className="gap-2 cursor-pointer text-destructive focus:text-destructive"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Icon name="trash-2" className="size-4" />
+              {t("profileDropdown.deleteAccount")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className="gap-2 cursor-pointer" onClick={onLogout}>
             <Icon name="log-out" className="text-muted-foreground size-4" />
             {t("profileDropdown.signOut")}
@@ -192,6 +207,7 @@ export function ProfileControls({
         </DropdownMenuContent>
       </DropdownMenu>
       <ThemePickerDialog open={palettesOpen} onOpenChange={setPalettesOpen} />
+      <DeleteAccountDialog open={deleteOpen} onOpenChange={setDeleteOpen} userId={userId} onDeleted={onLogout} />
     </div>
   );
 }

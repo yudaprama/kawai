@@ -238,10 +238,18 @@ async fn build_supervisor_toolset(
  ) -> Option<kawai_tools::ToolSet> {
     let remote_configured = remote_llm::RemoteLlm::from_env().is_some();
     let sql_profiles = kawai_analytics::effective_profiles(user_id).await;
+    // The coder's workspace fact rides the context (resolved at this async
+    // edge, like identity); other agents never read it.
+    let code_workspace_root = if agent_id == agent_registry::CODER_AGENT_ID {
+        crate::logic::code::active_workspace_root(user_id).await
+    } else {
+        None
+    };
     let context = kawai_agent_contract::AgentContext {
         user_id,
         session_id,
         sql_profiles: Some(sql_profiles.as_slice()),
+        code_workspace_root: code_workspace_root.as_deref(),
     };
 
     // Domain builders. Do not expose the office superset to analytics/binance
@@ -333,6 +341,15 @@ async fn build_supervisor_toolset(
             None
         }
     };
+    let coder = || -> Option<kawai_tools::ToolSet> {
+        #[cfg(feature = "litert")]
+        { agent_registry::coder_tools_for_supervisor(&context, remote_configured) }
+        #[cfg(not(feature = "litert"))]
+        {
+            let _ = (&context, remote_configured);
+            None
+        }
+    };
     let generated = || -> Option<kawai_tools::ToolSet> {
         #[cfg(feature = "litert")]
         {
@@ -412,6 +429,11 @@ async fn build_supervisor_toolset(
         agent_registry::ACCOUNTING_AGENT_ID => accounting(),
         agent_registry::SECURITY_AGENT_ID => security(),
         agent_registry::GENERATOR_AGENT_ID => generator(),
+        // The coder is NOT in the Auto merged catalog: its five tools are
+        // bound to one user-picked workspace — a cross-domain auto plan
+        // targeting a random workspace is a misfire by construction. Plans
+        // name `builtin.coder` explicitly.
+        agent_registry::CODER_AGENT_ID => coder(),
         _ => None,
     }
 }
@@ -2167,7 +2189,7 @@ async fn open_synced_catalog(
                 component = "tool-catalog",
                 "local replica is EMPTY (sync failed or the shared catalog \
                  is unseeded) — planner restricted to core tools; re-seed with \
-                 `--example seed_tool_catalog --features litert,binance,monad` using the \
+                 `--example seed_tool_catalog --features litert,binance,monad,code` using the \
                  ADMIN token (KAWAI_TURSO_WRITE_TOKEN); verify with \
                  `--example tool_catalog_drift_check` on the data_read client token"
             );

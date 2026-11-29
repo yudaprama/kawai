@@ -285,6 +285,7 @@
   "modeBar": {
     "modes": "Mode",
     "text": "Teks",
+    "coding": "Coding",
     "image": "Gambar",
     "video": "Video",
     "audio": "Audio",
@@ -299,7 +300,15 @@
     "assets": "Aset",
     "assetsAndAccount": "Aset dan akun",
     "appearance": "Tampilan",
-    "colorTheme": "Warna tema"
+    "colorTheme": "Warna tema",
+    "deleteAccount": "Hapus akun",
+    "deleteAccountTitle": "Hapus akun",
+    "deleteAccountDescription": "Ini menghapus akun {{email}} di kawai secara permanen: sign-in, saldo token, ledger pemakaian, API key, dan catatan top-up. Data yang hanya ada di perangkat ini tetap di perangkat ini. Tindakan ini tidak dapat dibatalkan.",
+    "deleteAccountPassword": "Konfirmasi dengan password Anda",
+    "deleteAccountConfirm": "Hapus permanen",
+    "deleteAccountDoneTitle": "Akun dihapus",
+    "deleteAccountDoneBody": "Akun Anda telah dihapus. Anda telah keluar di perangkat ini.",
+    "deleteAccountClose": "Tutup"
   },
   "themePicker": {
     "title": "Warna tema",
@@ -780,6 +789,27 @@
     "status": "Status",
     "noRepos": "Belum ada repositori terdaftar",
     "explorePlaceholder": "Masukkan pertanyaan kode…"
+  },
+  "coding": {
+    "workspace": "Workspace",
+    "workspaceEmpty": "Belum ada folder dipilih",
+    "pickFolder": "Pilih folder",
+    "needsDesktop": "Pemilih folder butuh app desktop — masukkan path absolut:",
+    "pathPlaceholder": "/path/absolut/ke/proyek",
+    "applyPath": "Pakai",
+    "recent": "Terbaru",
+    "noWorkspaceHint": "Pilih folder proyek dulu — agen coding hanya bekerja di dalamnya.",
+    "composerPlaceholder": "Jelaskan apa yang ingin dibuat atau diubah…",
+    "send": "Kirim",
+    "stop": "Hentikan",
+    "planning": "Menyusun rencana…",
+    "running": "Sedang bekerja…",
+    "failed": "Run gagal",
+    "stopped": "Dihentikan",
+    "confirmationTitle": "Langkah ini butuh persetujuanmu",
+    "approve": "Setuju",
+    "decline": "Tolak",
+    "loadFailed": "Gagal memuat workspace"
   },
   "analytics": {
     "deleteSourceAria": "Hapus sumber {{name}}",

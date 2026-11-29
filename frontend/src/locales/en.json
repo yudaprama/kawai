@@ -285,6 +285,7 @@
   "modeBar": {
     "modes": "Modes",
     "text": "Text",
+    "coding": "Coding",
     "image": "Image",
     "video": "Video",
     "audio": "Audio",
@@ -299,7 +300,15 @@
     "assets": "Assets",
     "assetsAndAccount": "Assets and account",
     "appearance": "Appearance",
-    "colorTheme": "Color theme"
+    "colorTheme": "Color theme",
+    "deleteAccount": "Delete account",
+    "deleteAccountTitle": "Delete account",
+    "deleteAccountDescription": "This permanently deletes the account {{email}} at kawai: sign-in, token balance, usage ledger, API keys and top-up records. Data stored only on this device stays on this device. This cannot be undone.",
+    "deleteAccountPassword": "Confirm with your password",
+    "deleteAccountConfirm": "Delete permanently",
+    "deleteAccountDoneTitle": "Account deleted",
+    "deleteAccountDoneBody": "Your account has been removed. You are signed out on this device.",
+    "deleteAccountClose": "Close"
   },
   "themePicker": {
     "title": "Color theme",
@@ -780,6 +789,27 @@
     "status": "Status",
     "noRepos": "No repositories registered",
     "explorePlaceholder": "Enter a code question…"
+  },
+  "coding": {
+    "workspace": "Workspace",
+    "workspaceEmpty": "No folder selected",
+    "pickFolder": "Choose folder",
+    "needsDesktop": "Picking a folder needs the desktop app — enter an absolute path:",
+    "pathPlaceholder": "/absolute/path/to/project",
+    "applyPath": "Use",
+    "recent": "Recent",
+    "noWorkspaceHint": "Pick a project folder first — the coding agent only ever works inside it.",
+    "composerPlaceholder": "Describe what to build or change…",
+    "send": "Send",
+    "stop": "Stop",
+    "planning": "Planning…",
+    "running": "Working…",
+    "failed": "Run failed",
+    "stopped": "Stopped",
+    "confirmationTitle": "This step needs your approval",
+    "approve": "Approve",
+    "decline": "Decline",
+    "loadFailed": "Couldn't load the workspace"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

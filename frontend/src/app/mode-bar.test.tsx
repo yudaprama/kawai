@@ -15,9 +15,9 @@ const bar = (active: Parameters<typeof ModePills>[0]["active"]) =>
   renderToStaticMarkup(<ModePills active={active} onSelect={() => {}} />);
 
 describe("ModePills", () => {
-  it("names all five modes so none can go missing from the switcher", () => {
+  it("names all six modes so none can go missing from the switcher", () => {
     const html = bar("text");
-    for (const label of ["Text", "Image", "Video", "Audio", "3D Model"]) {
+    for (const label of ["Text", "Coding", "Image", "Video", "Audio", "3D Model"]) {
       expect(html).toContain(`>${label}</span>`);
     }
   });

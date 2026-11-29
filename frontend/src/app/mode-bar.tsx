@@ -30,13 +30,13 @@ function pillClass(active: boolean): string {
  * so assistive tech can never be told two modes are current.
  *
  * Labels render at `lg+` only — below that the pills collapse to icons
- * (accessible name + tooltip stay), so the five-pill track (~166px) always
- * fits between the brand and the account cluster and the bar never scrolls.
- * `lg` not `md` because the labeled track is ~495px wide: at the old `md`
+ * (accessible name + tooltip stay), so the six-pill track always fits between
+ * the brand and the account cluster and the bar never scrolls.
+ * `lg` not `md` because the labeled track is wide: at the old `md`
  * cutoff the leftover space was exactly the track width, and Inter's metrics
  * (wider than the measured fallback font) tipped it into overflow. At `lg`
- * the headroom is ~250px. The `overflow-x-auto` nav + `EdgeFades` remain as
- * the sub-360px fallback: fades appear only when something is actually
+ * the headroom is comfortable. The `overflow-x-auto` nav + `EdgeFades` remain
+ * as the sub-360px fallback: fades appear only when something is actually
  * clipped.
  */
 export function ModePills({ active, onSelect }: { active: AppMode | null; onSelect: (mode: AppMode) => void }) {
@@ -86,7 +86,7 @@ export function ModePills({ active, onSelect }: { active: AppMode | null; onSele
 }
 
 /**
- * The app's global top bar — brand, the five modes, and the account cluster
+ * The app's global top bar — brand, the six modes, and the account cluster
  * (Saldo chip + avatar dropdown carrying assets, theme, language, sign-out).
  *
  * Modes replace the per-page lane tabs that used to sit inside every generator

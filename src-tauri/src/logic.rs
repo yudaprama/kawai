@@ -593,6 +593,7 @@ pub mod mexc_credentials;
 // connection. No provider SDK here, and no op returns the token — the status
 // op answers a masked preview only.
 pub mod git_provider;
+pub mod code;
 pub mod binance_trade;
 pub mod mexc_trade;
 // In-process futures risk guard (feature `binance`): 15-minute timer over

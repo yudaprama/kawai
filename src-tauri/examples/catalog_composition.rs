@@ -78,6 +78,7 @@ pub async fn merged_definitions() -> Result<Vec<ToolDefinition>, String> {
         user_id: "catalog-check",
         session_id: 0,
         sql_profiles: Some(sql_profiles.as_slice()),
+        code_workspace_root: None,
     };
 
     let mut merged: Option<kawai_tools::ToolSet> = None;
@@ -145,6 +146,15 @@ pub async fn merged_definitions() -> Result<Vec<ToolDefinition>, String> {
         (
             "generator",
             Some(kawai_lib::logic::civitai_tools::catalog_toolset()),
+        ),
+        (
+            "code",
+            // Catalog variant: the five code tools ride ALWAYS when the code
+            // feature is on (stub workspace — descriptions and schemas do not
+            // depend on the root; dispatch binds the user's active one per
+            // turn), so a dev machine that never picked a workspace cannot
+            // drift the shared catalog out of coverage.
+            kawai_lib::agent_registry::coder_tools_for_catalog(&context, remote_configured),
         ),
         ("weather-geo", kawai_lib::agent_registry::weather_geo_tools_for_supervisor(&context, remote_configured)),
         ("news-media", kawai_lib::agent_registry::news_media_tools_for_supervisor(&context, remote_configured)),
