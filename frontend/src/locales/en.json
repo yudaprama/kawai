@@ -363,6 +363,7 @@
     "auditRefusedPoi": "Prompt refused: it names a real person (deepfake protection).",
     "auditRefusedBlocked": "Prompt refused: it contains vocabulary Civitai blocks.",
     "auditLikelyMature": "Civitai will most likely judge this output mature — the result stays withheld (blur) until yellow Buzz is available.",
+    "auditLikelyMatureYellow": "Likely mature — this generation routes via the kawai server and is charged yellow Buzz (paid).",
     "auditPossiblyMature": "Sensitive keywords found — Civitai may judge the output NSFW and withhold it.",
     "insufficientBalance": "Insufficient balance: ≈{{tokens}} tokens required — top up on the Top Up page",
     "pickModel": "Pick a model",

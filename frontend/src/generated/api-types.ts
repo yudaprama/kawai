@@ -82,6 +82,13 @@ export type CivitaiPromptAudit = {
 	 *  only, never a routing decision on its own.
 	 */
 	possiblyMature: boolean,
+	/**
+	 *  Whether the yellow-Buzz routing path is live (`YELLOW_BUZZ_ROUTING`).
+	 *  `false`: mature outputs stay withheld (blur refused with guidance);
+	 *  `true`: a `likelyMature` prompt routes via the kawai server and is
+	 *  charged yellow Buzz — the panel picks the matching warning wording.
+	 */
+	yellowRouting: boolean,
 };
 
 /**

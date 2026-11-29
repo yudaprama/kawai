@@ -363,6 +363,7 @@
     "auditRefusedPoi": "Prompt ditolak: menyebut nama tokoh nyata (perlindungan deepfake).",
     "auditRefusedBlocked": "Prompt ditolak: mengandung kata yang diblokir Civitai.",
     "auditLikelyMature": "Civitai kemungkinan besar menilai output ini mature — hasil akan ditahan (blur) sampai yellow Buzz tersedia.",
+    "auditLikelyMatureYellow": "Kemungkinan mature — generasi ini lewat server kawai dan dibayar yellow Buzz (berbayar).",
     "auditPossiblyMature": "Ada kata kunci sensitif — Civitai bisa menilai output NSFW dan menahannya.",
     "insufficientBalance": "Saldo tidak cukup: ≈{{tokens}} token diperlukan — isi ulang lewat halaman Top Up",
     "pickModel": "Pilih model",

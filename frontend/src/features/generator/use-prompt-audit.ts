@@ -58,10 +58,18 @@ export function auditRefuseKey(audit: CivitaiPromptAudit | null): TranslationKey
  * signal (hard vocabulary) reads differently from the soft one, but neither
  * blocks: the submit gate is the server-side refusal, and a maturity verdict
  * itself stays civitai's output classifier.
+ *
+ * `yellowRouting` picks the wording: OFF = the withheld-until-yellow message
+ * (blue path, blur refused); ON = the paid-Buzz message (the prompt routes
+ * via the kawai server and is charged yellow). The soft signal keeps the
+ * withheld wording in BOTH states — soft matches never route, so even with
+ * routing on they still ride blue and can be withheld.
  */
 export function auditWarningKey(audit: CivitaiPromptAudit | null): TranslationKey | null {
   if (!audit) return null;
-  if (audit.likelyMature) return "generator.auditLikelyMature";
+  if (audit.likelyMature) {
+    return audit.yellowRouting ? "generator.auditLikelyMatureYellow" : "generator.auditLikelyMature";
+  }
   if (audit.possiblyMature) return "generator.auditPossiblyMature";
   return null;
 }

@@ -1264,6 +1264,25 @@ fn require_key() -> Result<String, String> {
 
 // ── Prompt-audit gate (port of @civitai/mod-utils prompt-audit) ────────────
 
+/// Yellow-Buzz routing switch.
+///
+/// OFF (current, baked): every submit rides the baked blue accounts — a mature
+/// output is withheld by civitai and the blob verdict path refuses the blur
+/// with the yellow-Buzz guidance message. Nothing is charged yellow.
+///
+/// ON: only once ALL of these exist — (1) the worker yellow route (session
+/// auth + server-injected key, `allowMatureContent: true`), (2) a funded
+/// yellow-only civitai account behind `wrangler secret put`, (3) the client
+/// routing code that sends strong-NSFW prompts through it. Then a
+/// `likely_mature` verdict routes the submit via the server and the charge is
+/// yellow (purchased) — the panel's warning switches to the paid-Buzz wording
+/// (`auditLikelyMatureYellow`) automatically from this flag.
+///
+/// The refuse gate (minor/poi/blocklist) is POLICY, never gated by this: it
+/// refuses in both states. Baked on purpose (repo rule: no env knobs) —
+/// flipping it ships in the same release as the routing code, never alone.
+pub const YELLOW_BUZZ_ROUTING: bool = false;
+
 /// Local refusal verdict for a generation prompt — the submit never reaches
 /// civitai for content civitai will refuse anyway (minors, real persons,
 /// blocklist vocabulary). Runs BEFORE any whatif/balance/submit traffic.
@@ -1302,6 +1321,7 @@ pub fn civitai_prompt_audit(
         }),
         likely_mature: audit.likely_mature,
         possibly_mature: audit.possibly_mature,
+        yellow_routing: YELLOW_BUZZ_ROUTING,
     }
 }
 
