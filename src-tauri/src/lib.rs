@@ -322,6 +322,7 @@ pub fn run() {
         // Civitai image generation (Generator panel) — key is vault-baked,
         // generate is user-bound (Buzz spend + office store writes).
         commands::civitai_api_key_status,
+        commands::civitai_prompt_audit,
         commands::civitai_model_covers,
         commands::civitai_template_gallery,
         commands::civitai_music_template_gallery,

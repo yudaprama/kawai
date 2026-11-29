@@ -2116,6 +2116,23 @@ async fn civitai_api_key_status_handler(
     Json(logic::civitai::civitai_api_key_status())
 }
 
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CivitaiPromptAuditBody {
+    prompt: String,
+    #[serde(default)]
+    negative_prompt: Option<String>,
+}
+
+async fn civitai_prompt_audit_handler(
+    Json(body): Json<CivitaiPromptAuditBody>,
+) -> Json<logic::civitai::CivitaiPromptAudit> {
+    Json(logic::civitai::civitai_prompt_audit(
+        body.prompt,
+        body.negative_prompt,
+    ))
+}
+
 async fn civitai_model_covers_handler(
 ) -> Result<Json<Vec<logic::civitai::ModelCover>>, (StatusCode, String)> {
     logic::civitai::civitai_model_covers()
@@ -2674,6 +2691,7 @@ pub fn router(dist_dir: PathBuf) -> Router {
         // Tauri commands (POST on both transports); the API key is
         // vault-baked, no key management surface.
         .route("/api/civitai_api_key_status", post(civitai_api_key_status_handler))
+        .route("/api/civitai_prompt_audit", post(civitai_prompt_audit_handler))
         .route("/api/civitai_model_covers", post(civitai_model_covers_handler))
         .route("/api/civitai_template_gallery", post(civitai_template_gallery_handler))
         .route("/api/civitai_music_template_gallery", post(civitai_music_template_gallery_handler))

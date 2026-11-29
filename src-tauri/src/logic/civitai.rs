@@ -117,6 +117,7 @@ fn meter_media(user_id: &str, tokens: u64, lane: &str) {
 // polyGen) answers with the same submit shape, so one type serves all three;
 // the aliases keep the per-lane call sites readable.
 pub use kawai_api_types::CivitaiApiKeyStatus as ApiKeyStatus;
+pub use kawai_api_types::CivitaiPromptAudit;
 pub use kawai_api_types::CivitaiSubmitView as VideoSubmitView;
 pub use kawai_api_types::CivitaiSubmitView as MusicSubmitView;
 
@@ -1261,6 +1262,49 @@ fn require_key() -> Result<String, String> {
     Ok(key)
 }
 
+// ── Prompt-audit gate (port of @civitai/mod-utils prompt-audit) ────────────
+
+/// Local refusal verdict for a generation prompt — the submit never reaches
+/// civitai for content civitai will refuse anyway (minors, real persons,
+/// blocklist vocabulary). Runs BEFORE any whatif/balance/submit traffic.
+fn ensure_prompt_allowed(prompt: &str, negative_prompt: Option<&str>) -> Result<(), String> {
+    let audit = civitai::prompt_audit::audit_prompt(prompt, negative_prompt);
+    match audit.refuse {
+        Some(reason) => Err(match reason {
+            civitai::prompt_audit::RefuseReason::Minor => {
+                "Prompt ditolak: mengandung konten terkait anak di bawah umur.".to_string()
+            }
+            civitai::prompt_audit::RefuseReason::Poi => {
+                "Prompt ditolak: menyebut nama tokoh nyata (perlindungan deepfake).".to_string()
+            }
+            civitai::prompt_audit::RefuseReason::Blocked => {
+                "Prompt ditolak: mengandung kata yang diblokir Civitai.".to_string()
+            }
+        }),
+        None => Ok(()),
+    }
+}
+
+/// `civitai_prompt_audit` — the panel's live maturity/refusal verdict over one
+/// prompt: `refuse` blocks Generate locally, `likelyMature` signals the output
+/// will most likely be judged NSFW (yellow Buzz), `possiblyMature` is the soft
+/// vocabulary warning. Pure — sync RPC on both transports.
+pub fn civitai_prompt_audit(
+    prompt: String,
+    negative_prompt: Option<String>,
+) -> kawai_api_types::CivitaiPromptAudit {
+    let audit = civitai::prompt_audit::audit_prompt(&prompt, negative_prompt.as_deref());
+    kawai_api_types::CivitaiPromptAudit {
+        refuse: audit.refuse.map(|r| match r {
+            civitai::prompt_audit::RefuseReason::Minor => "minor".to_string(),
+            civitai::prompt_audit::RefuseReason::Poi => "poi".to_string(),
+            civitai::prompt_audit::RefuseReason::Blocked => "blocked".to_string(),
+        }),
+        likely_mature: audit.likely_mature,
+        possibly_mature: audit.possibly_mature,
+    }
+}
+
 pub fn civitai_api_key_status() -> ApiKeyStatus {
     ApiKeyStatus {
         configured: !kawai_constants::civitai::get_civitai().trim().is_empty(),
@@ -1292,6 +1336,9 @@ pub async fn civitai_generate(
     bearer: &str,
     params: ImageGenParams,
 ) -> Result<Vec<SavedImage>, String> {
+    // Content gate FIRST — a refused prompt must never reach civitai or move
+    // any money, not even a balance read.
+    ensure_prompt_allowed(&params.prompt, params.negative_prompt.as_deref())?;
     // Validate BEFORE any money moves — a rejected shape must never cost the
     // user anything (the submit path re-validates; this is the gate).
     params.validate()?;
@@ -1582,6 +1629,10 @@ pub async fn civitai_video_submit(
     bearer: &str,
     req: VideoGenRequest,
 ) -> Result<VideoSubmitView, String> {
+    // Content gate first (img2vid has no prompt — nothing to audit).
+    if let Some(prompt) = req.prompt.as_deref() {
+        ensure_prompt_allowed(prompt, req.negative_prompt.as_deref())?;
+    }
     let key = require_key()?;
     let params = req.to_params();
     let est = civitai::whatif_video_gen(&key, &params).await?;
@@ -2097,6 +2148,19 @@ pub async fn civitai_music_submit(
     bearer: &str,
     req: MusicGenRequest,
 ) -> Result<MusicSubmitView, String> {
+    // Content gate first — audit every lyric/caption surface the user typed.
+    let music_text = [
+        req.prompt.as_deref(),
+        req.caption.as_deref(),
+        req.lyrics.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
+    if !music_text.is_empty() {
+        ensure_prompt_allowed(&music_text, None)?;
+    }
     let key = require_key()?;
     let params = finalize_request(&req, user_id).await?;
     let est = civitai::whatif_music_gen(&key, &params).await?;
@@ -2348,6 +2412,10 @@ pub async fn civitai_model3d_submit(
     bearer: &str,
     req: Model3dGenRequest,
 ) -> Result<VideoSubmitView, String> {
+    // Content gate first (imageTo3D has no prompt — nothing to audit).
+    if let Some(prompt) = req.prompt.as_deref() {
+        ensure_prompt_allowed(prompt, None)?;
+    }
     let key = require_key()?;
     let params = req.to_params();
     let (est, with_preview) = civitai::whatif_model3d_gen(&key, &params).await?;

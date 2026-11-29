@@ -45,6 +45,7 @@ import {
   useWorkflowLane,
 } from "./civitai-shared";
 import { GenerateFooter } from "./generate-footer";
+import { usePromptAudit, auditRefuseKey, auditWarningKey } from "./use-prompt-audit";
 import { ResultActions, ResultTile, mediaToken } from "./result-actions";
 import {
   ChoiceChip,
@@ -359,6 +360,10 @@ export function VideoGenerator() {
   const [workflow, setWorkflow] = useState<VideoWorkflowId>("txt2vid");
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
+  // Live prompt-audit verdict (same detection the submit gate runs).
+  const promptAudit = usePromptAudit(prompt, negativePrompt);
+  const auditRefuse = auditRefuseKey(promptAudit);
+  const auditWarn = auditWarningKey(promptAudit);
   /** Source frames, ordered — semantics per workflow (img2vid slots or refs). */
   const [frames, setFrames] = useState<string[]>([]);
   /** Source video (edit lane, grok v1.0). */
@@ -1036,7 +1041,8 @@ export function VideoGenerator() {
     <GeneratorLayout
       footer={
         <GenerateFooter
-          canSubmit={lane.canSubmit}
+          canSubmit={lane.canSubmit && auditRefuse === null}
+          disabledReason={auditRefuse ? t(auditRefuse) : undefined}
           inFlight={job != null}
           inFlightLabel={t("videoGenerator.inProgress")}
           note={t("videoGenerator.costNote")}
@@ -1049,7 +1055,7 @@ export function VideoGenerator() {
           submitting={submitting}
           submittingLabel={t("videoGenerator.submitting")}
           submitLabel={t("generator.generate")}
-          warnings={cost?.warnings ?? []}
+          warnings={auditWarn ? [...(cost?.warnings ?? []), t(auditWarn)] : (cost?.warnings ?? [])}
         />
       }
       form={form}

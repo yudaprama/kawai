@@ -44,6 +44,7 @@ import {
   usePresetGallery,
 } from "./civitai-shared";
 import { GenerateFooter, publishMediaDebit } from "./generate-footer";
+import { usePromptAudit, auditRefuseKey, auditWarningKey } from "./use-prompt-audit";
 import { MusicGenerator } from "./music-generator";
 import { Model3dGenerator } from "./model3d-generator";
 import { Masonry, useColumnCount } from "./masonry";
@@ -668,6 +669,10 @@ function ImageGenerator() {
   const [templateSize, setTemplateSize] = useState<{ width: number; height: number } | null>(null);
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
+  // Live prompt-audit verdict (same detection the submit gate runs).
+  const promptAudit = usePromptAudit(prompt, negativePrompt);
+  const auditRefuse = auditRefuseKey(promptAudit);
+  const auditWarn = auditWarningKey(promptAudit);
   const [quantity, setQuantity] = useState(1);
   const [seed, setSeed] = useState("");
   const [cfgScale, setCfgScale] = useState(String(ECOSYSTEMS[0].defaultCfgScale));
@@ -1496,8 +1501,8 @@ function ImageGenerator() {
     <GeneratorLayout
       footer={
         <GenerateFooter
-          canSubmit={canGenerate}
-          disabledReason={imageBlockedReason}
+          canSubmit={canGenerate && auditRefuse === null}
+          disabledReason={auditRefuse ? t(auditRefuse) : imageBlockedReason}
           note={t("generator.estimateNote", {
             width: genSize.width,
             height: genSize.height,
@@ -1509,6 +1514,7 @@ function ImageGenerator() {
           submitting={running}
           submittingLabel={t("generator.generatingElapsed", { seconds: elapsed })}
           submitLabel={t("generator.generate")}
+          warnings={auditWarn ? [t(auditWarn)] : []}
         />
       }
       form={form}

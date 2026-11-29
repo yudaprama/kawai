@@ -34,6 +34,7 @@ import {
   useWorkflowLane,
 } from "./civitai-shared";
 import { GenerateFooter } from "./generate-footer";
+import { usePromptAudit, auditRefuseKey, auditWarningKey } from "./use-prompt-audit";
 import { ResultActions, ResultTile, mediaToken } from "./result-actions";
 import { FrameSlot } from "./video-generator";
 import { ChoiceChip, detailLine, EcoPicker, GeneratorLayout, JobCard, resultMeta, ToggleRow } from "./generator-shell";
@@ -188,6 +189,10 @@ export function Model3dGenerator() {
   const eco = model3dEcosystem(ecoId);
   const [process, setProcess] = useState<Model3dProcess>("textTo3D");
   const [prompt, setPrompt] = useState("");
+  // Live prompt-audit verdict (same detection the submit gate runs).
+  const promptAudit = usePromptAudit(prompt);
+  const auditRefuse = auditRefuseKey(promptAudit);
+  const auditWarn = auditWarningKey(promptAudit);
   const [image, setImage] = useState<string | null>(null);
   const [mode, setMode] = useState("full");
   const [promptExpansion, setPromptExpansion] = useState(false);
@@ -811,7 +816,8 @@ export function Model3dGenerator() {
     <GeneratorLayout
       footer={
         <GenerateFooter
-          canSubmit={lane.canSubmit}
+          canSubmit={lane.canSubmit && auditRefuse === null}
+          disabledReason={auditRefuse ? t(auditRefuse) : undefined}
           inFlight={job != null}
           inFlightLabel={t("model3dGenerator.inProgress")}
           note={t("model3dGenerator.costNote")}
@@ -822,7 +828,7 @@ export function Model3dGenerator() {
           submitting={submitting}
           submittingLabel={t("generator.generatingElapsed", { seconds: elapsed })}
           submitLabel={t("generator.generate")}
-          warnings={cost?.warnings ?? []}
+          warnings={auditWarn ? [...(cost?.warnings ?? []), t(auditWarn)] : (cost?.warnings ?? [])}
         />
       }
       form={form}

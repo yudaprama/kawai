@@ -62,6 +62,29 @@ export type CivitaiCostView = {
 };
 
 /**
+ *  `civitai_prompt_audit` — the panel's live maturity/refusal verdict over one
+ *  generation prompt (detection-only port of `@civitai/mod-utils`
+ *  prompt-audit, the vocabulary civitai's own moderation pipeline scans for).
+ */
+export type CivitaiPromptAudit = {
+	/**
+	 *  `"minor" | "poi" | "blocked"` — the submit must be refused locally;
+	 *  never sent to civitai. `null` = allowed.
+	 */
+	refuse: string | null,
+	/**
+	 *  Hard NSFW vocabulary — the output will most likely be judged mature by
+	 *  civitai's output classifier (yellow Buzz territory).
+	 */
+	likelyMature: boolean,
+	/**
+	 *  Any NSFW vocabulary incl. the soft lists — pricing-preview warning
+	 *  only, never a routing decision on its own.
+	 */
+	possiblyMature: boolean,
+};
+
+/**
  *  The submit response shared by every Civitai lane (videoGen, musicGen,
  *  polyGen): the workflow to poll plus the `generation_jobs` row the panel
  *  abandons via `generation_job_delete` if the job fails or is cancelled.

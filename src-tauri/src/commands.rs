@@ -1440,6 +1440,15 @@ pub fn civitai_api_key_status() -> logic::civitai::ApiKeyStatus {
     logic::civitai::civitai_api_key_status()
 }
 
+/// Live maturity/refusal verdict over a generation prompt (pure, sync).
+#[tauri::command]
+pub fn civitai_prompt_audit(
+    prompt: String,
+    negative_prompt: Option<String>,
+) -> logic::civitai::CivitaiPromptAudit {
+    logic::civitai::civitai_prompt_audit(prompt, negative_prompt)
+}
+
 /// Cover art per panel ecosystem (v1 top-checkpoint card images, 1h cache).
 #[tauri::command]
 pub async fn civitai_model_covers() -> Result<Vec<logic::civitai::ModelCover>, String> {

@@ -39,6 +39,7 @@ import {
   useWorkflowLane,
 } from "./civitai-shared";
 import { GenerateFooter } from "./generate-footer";
+import { usePromptAudit, auditRefuseKey, auditWarningKey } from "./use-prompt-audit";
 import { ChoiceChip, detailLine, GeneratorLayout, JobCard, resultMeta } from "./generator-shell";
 import { ResultActions, ResultTile, mediaToken } from "./result-actions";
 import { EcoFormLead, ResultsGrid, ResultsPaneHeader, useGeneratorResultsPane } from "./shared";
@@ -265,6 +266,11 @@ export function MusicGenerator() {
   const [prompt, setPrompt] = useState("");
   const [caption, setCaption] = useState("");
   const [lyrics, setLyrics] = useState("");
+  // Live prompt-audit verdict over every lyric/caption surface — the SAME
+  // concatenation (prompt\ncaption\nlyrics) the submit gate audits.
+  const promptAudit = usePromptAudit(`${prompt}\n${caption}\n${lyrics}`);
+  const auditRefuse = auditRefuseKey(promptAudit);
+  const auditWarn = auditWarningKey(promptAudit);
   const [abc, setAbc] = useState("");
   const [scoreMode, setScoreMode] = useState<MusicScoreMode>("full");
   const [steps, setSteps] = useState("");
@@ -1013,7 +1019,8 @@ export function MusicGenerator() {
     <GeneratorLayout
       footer={
         <GenerateFooter
-          canSubmit={lane.canSubmit}
+          canSubmit={lane.canSubmit && auditRefuse === null}
+          disabledReason={auditRefuse ? t(auditRefuse) : undefined}
           inFlight={job != null}
           inFlightLabel={t("musicGenerator.inProgress")}
           note={t("musicGenerator.costNote")}
@@ -1026,7 +1033,7 @@ export function MusicGenerator() {
           submitting={submitting}
           submittingLabel={t("musicGenerator.submitting")}
           submitLabel={t("generator.generate")}
-          warnings={cost?.warnings ?? []}
+          warnings={auditWarn ? [...(cost?.warnings ?? []), t(auditWarn)] : (cost?.warnings ?? [])}
         />
       }
       form={form}
