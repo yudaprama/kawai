@@ -5,6 +5,7 @@ import { renderStepReport } from "@/features/workbench/components/tool-views";
 import { renderMexcFuturesFillSync, renderVenueFillsImport } from "@/components/ai-elements/tool-renderers/accounting";
 import { renderDataFetch } from "@/components/ai-elements/tool-renderers/data";
 import { renderSecurityScan } from "@/components/ai-elements/tool-renderers/security";
+import { renderScoutLeads, renderScoutVerifyEmail } from "@/components/ai-elements/tool-renderers/scout";
 import { renderNeurosploitAudit } from "@/components/ai-elements/tool-renderers/neurosploit";
 import {
   renderCivitaiImage,
@@ -412,6 +413,97 @@ describe("dispatch gate: security tools claim their output", () => {
 
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderSecurityScan({ kind: "audit_data", target: "x" })).toBeNull();
+  });
+});
+
+/** scout_leads output, verbatim from the envelope contract in
+ * crates/toolsets/scout-tools/src/tools.rs (flat kind-tagged JSON; lead keys
+ * are the engine's snake_case Lead dicts). */
+const SCOUT_LEADS = {
+  kind: "scout_leads",
+  platform: "github",
+  requested: 2,
+  scraped: 2,
+  notFound: [],
+  failed: [],
+  enriched: 2,
+  enrich: true,
+  partial: false,
+  note: null,
+  leads: [
+    {
+      platform: "github",
+      username: "torvalds",
+      full_name: "Linus Torvalds",
+      follower_count: 200000,
+      bio: "creator of Linux and Git",
+      website: "https://github.com/torvalds",
+      email: "",
+      lead_score: 25,
+    },
+    {
+      platform: "github",
+      username: "yudaprama",
+      full_name: "Yuda Prama",
+      follower_count: 120,
+      bio: "building kawai — AI agents app",
+      website: "https://kawai.pro",
+      email: "yuda@kawai.pro",
+      email_source: "bio",
+      email_score: 100,
+      email_reachable: "safe",
+      email_disposable: false,
+      email_role: false,
+      lead_score: 75,
+    },
+  ],
+  durationMs: 5210,
+};
+
+/** scout_verify_email output, verbatim from kawai-email-verify's flat
+ * EmailCheckResult + the tool's kind tag. */
+const SCOUT_EMAIL = {
+  kind: "scout_email_check",
+  email: "yuda@kawai.pro",
+  isReachable: "safe",
+  syntaxValid: true,
+  domain: "kawai.pro",
+  username: "yuda",
+  normalizedEmail: "yuda@kawai.pro",
+  suggestion: null,
+  acceptsMail: true,
+  mxHosts: ["route1.mx.cloudflare.net.", "route2.mx.cloudflare.net."],
+  isDisposable: false,
+  isRoleAccount: false,
+  canConnectSmtp: true,
+  isDeliverable: true,
+  isCatchAll: false,
+  isDisabled: false,
+  hasFullInbox: false,
+  smtpError: null,
+  durationMs: 5464,
+};
+
+describe("dispatch gate: scout tools claim their output", () => {
+  it.each([
+    ["scout_leads", SCOUT_LEADS],
+    ["scout_verify_email", SCOUT_EMAIL],
+  ])("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("scout_leads renders through the chat registry too", () => {
+    expect(renderScoutLeads(SCOUT_LEADS)).not.toBeNull();
+  });
+
+  it("scout_verify_email renders through the chat registry too", () => {
+    expect(renderScoutVerifyEmail(SCOUT_EMAIL)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderScoutLeads({ kind: "audit_data", leads: [] })).toBeNull();
+    expect(renderScoutVerifyEmail({ kind: "scout_leads", email: "x" })).toBeNull();
   });
 });
 

@@ -419,6 +419,41 @@ pub fn security_tools_for_catalog(
     security_tools_for_supervisor(context, remote_configured)
 }
 
+/// Scout: lead-generation tools (platform scraping + contact enrichment,
+/// single-email deliverability). Identity-free — no gateway spend, no
+/// per-user state; platform credentials (LINKEDIN_COOKIE, HUNTER_API_KEY)
+/// are device-level .env values.
+#[cfg(feature = "litert")]
+pub fn scout_tools_for_supervisor(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    #[cfg(feature = "scout")]
+    {
+        Some(add_runtime_tools(
+            scout_tools::registry::all_tools(),
+            context,
+            remote_configured,
+            false,
+        ))
+    }
+    #[cfg(not(feature = "scout"))]
+    {
+        let _ = (context, remote_configured);
+        None
+    }
+}
+
+/// Catalog variant — identical to the supervisor variant: the scout tools
+/// carry no per-user identity or remote spend.
+#[cfg(feature = "litert")]
+pub fn scout_tools_for_catalog(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    scout_tools_for_supervisor(context, remote_configured)
+}
+
 /// Generator: the Civitai generation tools (image / video / music / 3D), plus
 /// the runtime cross-cutting set — `session_step_results` is what lets the
 /// agent read back a `workflowId` a previous step produced when the two-phase

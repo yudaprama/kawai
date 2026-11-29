@@ -2772,6 +2772,8 @@ pub fn router(dist_dir: PathBuf) -> Router {
     let protected = protected.route("/api/run_monthly_close", post(run_monthly_close_handler));
     #[cfg(all(feature = "litert", feature = "security"))]
     let protected = protected.route("/api/run_security_audit", post(run_security_audit_handler));
+    #[cfg(all(feature = "litert", feature = "scout"))]
+    let protected = protected.route("/api/run_scout_leads", post(run_scout_leads_handler));
     #[cfg(all(feature = "litert", feature = "neurosploit"))]
     let protected =
         protected.route("/api/run_neurosploit_audit", post(run_neurosploit_audit_handler));
@@ -3383,6 +3385,19 @@ struct RunSecurityAuditRequest {
     stream_id: String,
 }
 
+#[cfg(all(feature = "litert", feature = "scout"))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunScoutLeadsRequest {
+    session_id: i64,
+    platform: String,
+    usernames: Vec<String>,
+    /// None → enrich (the default).
+    enrich: Option<bool>,
+    language: Option<String>,
+    stream_id: String,
+}
+
 /// NeuroSploit Deep Audit over the SSE transport — same fixed plan as the
 /// Tauri command. camelCase: the Web-request landmine.
 #[cfg(all(feature = "litert", feature = "neurosploit"))]
@@ -3577,6 +3592,38 @@ async fn run_security_audit_handler(
                 .collect()
         }),
         req.intensity.as_deref(),
+        req.language.as_deref(),
+        headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
+    )
+    .await
+    .map_err(fixed_run_status)?;
+    Ok(prepared_sse(
+        run,
+        req.stream_id,
+        user_id,
+        req.session_id,
+        &bearer,
+        pending,
+    ))
+}
+
+/// Scout Lead Generation over the SSE transport — same fixed plan as the
+/// Tauri command; the single step is confirmation-gated.
+#[cfg(all(feature = "litert", feature = "scout"))]
+async fn run_scout_leads_handler(
+    Extension(pending): Extension<crate::supervisor::PendingConfirmations>,
+    Extension(user_id): Extension<String>,
+    headers: HeaderMap,
+    Json(req): Json<RunScoutLeadsRequest>,
+) -> Result<Sse<impl Stream<Item = Result<SseFrame, Infallible>>>, (StatusCode, String)> {
+    let bearer = cookie_bearer(&headers)?;
+    ensure_session(&user_id, req.session_id).await?;
+    let run = crate::supervisor::prepare_scout_leads_run(
+        &user_id,
+        req.session_id,
+        &req.platform,
+        req.usernames,
+        req.enrich.unwrap_or(true),
         req.language.as_deref(),
         headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
     )

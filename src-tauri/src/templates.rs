@@ -227,6 +227,8 @@ pub static TEMPLATES: &[&PlanTemplate] = &[
     &SECURITY_AUDIT,
     #[cfg(feature = "neurosploit")]
     &NEUROSPLOIT_AUDIT,
+    #[cfg(feature = "scout")]
+    &SCOUT_LEADS,
 ];
 
 /// Security Audit — the fixed pipeline over one target: passive recon, then
@@ -279,6 +281,68 @@ static SECURITY_AUDIT: PlanTemplate = PlanTemplate {
     // `security_recon`/`security_scan` ride the merged catalog.
     registry_kind: PlanRegistryKind::Auto,
     build: build_security_audit,
+};
+
+/// Scout Lead Generation — the fixed pipeline over one platform + username
+/// list: scrape → contact enrichment → SMTP-verified deliverability. The
+/// username list is the claim gate: keywords alone ("carikan leads") never
+/// claim the pipeline without literal handles to aim at, and
+/// `requires_literal` plus the required `usernames` slot enforce exactly
+/// that. The single step is confirmation-gated (`scout_leads`).
+#[cfg(feature = "scout")]
+static SCOUT_SLOT_PLATFORM: Slot = Slot {
+    name: "platform",
+    required: true,
+    hint: "the platform id: instagram, tiktok, linkedin, github, youtube, twitch, linktree, or pinterest",
+};
+
+#[cfg(feature = "scout")]
+static SCOUT_SLOT_USERNAMES: Slot = Slot {
+    name: "usernames",
+    required: true,
+    hint: "the usernames/handles to scout on that platform, comma-separated, e.g. janedoe, johndoe",
+};
+
+#[cfg(feature = "scout")]
+fn build_scout_leads(slots: &ResolvedSlots) -> Result<TaskPlan, String> {
+    let raw = slots.get("usernames").unwrap_or_default();
+    let usernames = raw
+        .split([',', ';', ' '])
+        .map(|s| s.trim_start_matches('@').trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<String>>();
+    scout_tools::plan::build_scout_plan(
+        slots.get("platform").unwrap_or_default(),
+        &usernames,
+        // Routed runs always enrich — contact discovery IS the point.
+        true,
+        slots.get("language"),
+    )
+}
+
+#[cfg(feature = "scout")]
+static SCOUT_LEADS: PlanTemplate = PlanTemplate {
+    id: "scout_leads",
+    purpose: "lead generation on one platform: scrape profiles for a username list, enrich contact emails, verify deliverability (confirmation-gated)",
+    // Scout-specific idioms only — "leads" alone is too generic to claim a
+    // scraping pipeline.
+    keywords: &[
+        "scout leads",
+        "lead generation",
+        "generate leads",
+        "carikan leads",
+        "cari leads",
+        "carikan prospek",
+        "cari prospek",
+        "scout prospek",
+    ],
+    requires_literal: true,
+    market_bound: false,
+    slots: &[SCOUT_SLOT_PLATFORM, SCOUT_SLOT_USERNAMES],
+    // `scout_leads`/`scout_verify_email` ride the merged catalog.
+    registry_kind: PlanRegistryKind::Auto,
+    build: build_scout_leads,
 };
 
 /// NeuroSploit Deep Audit — the HEAVY lane beside the fast `security_audit`

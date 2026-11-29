@@ -129,6 +129,12 @@ pub async fn merged_definitions() -> Result<Vec<ToolDefinition>, String> {
             // catalog out of coverage.
             kawai_lib::agent_registry::security_tools_for_catalog(&context, remote_configured),
         ),
+        (
+            "scout",
+            // Identity-free tools (no gateway spend, no per-user state) — the
+            // catalog variant IS the supervisor variant.
+            kawai_lib::agent_registry::scout_tools_for_catalog(&context, remote_configured),
+        ),
         // The generator set carries no per-user gate here on purpose: the
         // catalog variant builds with stub identity (see
         // `civitai_tools::catalog_toolset`) — the bearer gate is a per-device

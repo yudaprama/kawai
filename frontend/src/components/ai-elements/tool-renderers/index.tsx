@@ -33,6 +33,7 @@ import {
   renderVenueFillsImport,
 } from "./accounting";
 import { renderSecurityModules, renderSecurityScan } from "./security";
+import { renderScoutLeads, renderScoutVerifyEmail } from "./scout";
 import { renderCivitaiImage, renderCivitaiWorkflow, renderCivitaiSubmit } from "./media-generation";
 import { renderNeurosploitAudit } from "./neurosploit";
 
@@ -135,6 +136,8 @@ const registry: Record<string, ToolRenderer> = {
   security_subdomains: renderSecurityScan,
   security_modules: renderSecurityModules,
   neurosploit_audit: renderNeurosploitAudit,
+  scout_leads: renderScoutLeads,
+  scout_verify_email: renderScoutVerifyEmail,
   media_generate_image: renderCivitaiImage,
   media_video_fetch: renderCivitaiWorkflow,
   media_music_fetch: renderCivitaiWorkflow,
@@ -181,6 +184,7 @@ type IconName = string;
 const iconRules: Array<[(name: string) => boolean, IconName]> = [
   [(n) => n.startsWith("security_"), "shield"],
   [(n) => n.startsWith("neurosploit"), "shield"],
+  [(n) => n.startsWith("scout_"), "search"],
   [(n) => n.startsWith("media_"), "sparkles"],
   [(n) => /^data_/.test(n), "bar-chart-3"],
   [(n) => /web_search|^search$/.test(n), "search"],

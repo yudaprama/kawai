@@ -110,6 +110,9 @@ mexc = { path = "../crates/toolsets/mexc", optional = true }
 # (in-process standalone pipeline, no Redis) exposed as recon/scan/catalog/
 # subdomain AgentTools.
 security-tools = { path = "../crates/toolsets/security-tools", optional = true }
+# Scout lead-generation toolset (builtin tool lane): platform scraping +
+# contact enrichment via the kawai-scout engine, confirmation-gated.
+scout-tools = { path = "../crates/toolsets/scout-tools", optional = true }
 # NeuroSploit deep-audit toolset (builtin.security heavy lane) + its agent
 # library fetcher (lazy-on-use `agents_md` download). Desktop only: every run
 # is remote-gateway spend and the harness ships no Android graph.
@@ -240,6 +243,7 @@ accounting = ["dep:accounting-tools"]
 # openssl chain is vendored for the android target. Authenticated-scan login
 # and PDF report generation degrade to erroring stubs there by design.
 security = ["dep:security-tools"]
+scout = ["dep:scout-tools"]
 # NeuroSploit deep audit (builtin.security heavy lane): the vendored harness
 # in-process + the lazy agent-library fetch. Desktop lane (rides
 # release-desktop); NOT in the kawai-web binary feature set.

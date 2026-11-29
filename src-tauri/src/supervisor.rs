@@ -315,6 +315,15 @@ async fn build_supervisor_toolset(
             None
         }
     };
+    let scout = || -> Option<kawai_tools::ToolSet> {
+        #[cfg(feature = "litert")]
+        { agent_registry::scout_tools_for_supervisor(&context, remote_configured) }
+        #[cfg(not(feature = "litert"))]
+        {
+            let _ = (&context, remote_configured);
+            None
+        }
+    };
     let generator = || -> Option<kawai_tools::ToolSet> {
         #[cfg(feature = "litert")]
         { agent_registry::generator_tools_for_supervisor(&context, remote_configured) }
@@ -369,6 +378,7 @@ async fn build_supervisor_toolset(
             accounting(),
             security(),
             generator(),
+            scout(),
             generated(),
         ]
             .into_iter()
@@ -3810,6 +3820,46 @@ pub async fn prepare_security_audit_run(
         user_goal,
         component: "security-audit",
         message: "running security audit",
+        registry,
+        video_id: None,
+        allow_model_revision: false,
+    };
+    log_fixed_run(&run, user_id, session_id);
+    Ok(run)
+}
+
+/// Scout Lead Generation: scrape one platform for a username list, enrich
+/// contact details, verify email deliverability. The single step is
+/// confirmation-gated (`scout_leads` carries `requires_confirmation = true`)
+/// — the executor pauses for the user's approval before the first outbound
+/// call, and one approval covers exactly that one call.
+#[cfg(all(feature = "litert", feature = "scout"))]
+pub async fn prepare_scout_leads_run(
+    user_id: &str,
+    session_id: i64,
+    platform: &str,
+    usernames: Vec<String>,
+    enrich: bool,
+    language: Option<&str>,
+    accept_language: Option<&str>,
+) -> Result<FixedRun, FixedRunError> {
+    let lang = pipeline_language(language, accept_language);
+    let plan = scout_tools::plan::build_scout_plan(
+        platform.trim(),
+        &usernames,
+        enrich,
+        Some(&lang),
+    )
+    .map_err(FixedRunError::BadInput)?;
+    let user_goal = plan.goal.clone();
+    let registry = build_registry_for_plan(user_id, session_id, &plan)
+        .await
+        .map_err(registry_err)?;
+    let run = FixedRun {
+        plan,
+        user_goal,
+        component: "scout-leads",
+        message: "running scout lead generation",
         registry,
         video_id: None,
         allow_model_revision: false,

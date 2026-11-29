@@ -2659,6 +2659,42 @@ pub async fn run_security_audit(
         .await
 }
 
+/// Scout Lead Generation: scrape one platform for a username list, enrich
+/// contact details, verify email deliverability. The single step is
+/// confirmation-gated — the executor pauses for approval before the first
+/// outbound call, and one approval covers exactly that one call.
+#[cfg(all(feature = "litert", feature = "scout"))]
+#[tauri::command]
+pub async fn run_scout_leads(
+    session_id: i64,
+    platform: String,
+    usernames: Vec<String>,
+    enrich: Option<bool>,
+    // Raw locale tag (the app's active language, e.g. "id") — resolved into the report's
+    // output language at this edge.
+    language: Option<String>,
+    stream_id: String,
+    on_event: Channel<kawai_events::SupervisorEvent>,
+    registry: State<'_, StreamRegistry>,
+    session: State<'_, Session>,
+    pending: State<'_, crate::supervisor::PendingConfirmations>,
+) -> Result<(), String> {
+    let ctx = SupervisorStreamCtx::open(&session, &registry, session_id).await?;
+    let run = crate::supervisor::prepare_scout_leads_run(
+        &ctx.user_id,
+        session_id,
+        &platform,
+        usernames,
+        enrich.unwrap_or(true),
+        language.as_deref(),
+        None,
+    )
+    .await
+    .map_err(|e| e.message().to_string())?;
+    ctx.run_prepared(run, stream_id, on_event, &pending)
+        .await
+}
+
 /// NeuroSploit Deep Audit: ONE confirmation-gated autonomous engagement
 /// (recon → specialist agents → wire-validated exploitation → cross-model
 /// voting) through the vendored harness, in-process. Every run is
