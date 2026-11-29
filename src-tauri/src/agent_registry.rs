@@ -962,6 +962,7 @@ mod tests {
                 ACCOUNTING_AGENT_ID,
                 SECURITY_AGENT_ID,
                 GENERATOR_AGENT_ID,
+                CODER_AGENT_ID,
             ]
         );
     }
