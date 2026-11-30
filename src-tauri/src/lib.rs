@@ -203,6 +203,7 @@ pub fn run() {
         commands::auth_reset_request,
         commands::auth_reset_confirm,
         commands::auth_delete_account,
+        commands::report_ai_output,
         commands::cancel_stream,
         commands::update_check,
         commands::update_download_and_install,

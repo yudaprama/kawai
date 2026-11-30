@@ -610,6 +610,8 @@ pub mod email_check;
 // Local email+password auth (user directory, vault-encoded passwords).
 pub mod local_auth;
 pub mod dyntoken;
+// In-app reports of problematic AI output (Play Generative AI policy).
+pub mod ai_report;
 // QRIS top-up + token-balance worker proxies.
 // Pure reqwest — shared by the Tauri commands and the web routes.
 pub mod topup;

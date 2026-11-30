@@ -420,6 +420,22 @@ fn clear_local_session(session: &Session, email: &str) {
     }
 }
 
+/// Authenticated RPC: report a problematic AI-generated output (Play's
+/// Generative AI policy). The report is stored in the user's local DB and
+/// surfaced to ops as a content-free telemetry event; nothing leaves the
+/// device but that event.
+#[tauri::command]
+pub async fn report_ai_output(
+    session: State<'_, Session>,
+    session_id: Option<i64>,
+    reason: String,
+    note: String,
+    excerpt: String,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    logic::ai_report::report_ai_output(&user_id, session_id, &reason, &note, &excerpt).await
+}
+
 /// Requires an active session. Demonstrates the auth-required pattern: the
 /// wrapper resolves identity, `logic.rs` receives `user_id`.
 ///

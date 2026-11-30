@@ -866,6 +866,27 @@ async fn auth_delete_account_handler(
     Ok(clear_session_cookie(StatusCode::NO_CONTENT))
 }
 
+/// Protected RPC: report a problematic AI-generated output (same op as the
+/// Tauri command). camelCase → snake_case rename — the Axum landmine.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiOutputReportRequest {
+    session_id: Option<i64>,
+    reason: String,
+    note: String,
+    excerpt: String,
+}
+
+async fn report_ai_output_handler(
+    Extension(user_id): Extension<String>,
+    Json(req): Json<AiOutputReportRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    logic::ai_report::report_ai_output(&user_id, req.session_id, &req.reason, &req.note, &req.excerpt)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Serialize)]
 struct ErrorResponse {
     error: String,
@@ -2643,6 +2664,7 @@ pub fn router(dist_dir: PathBuf) -> Router {
 
     let protected = Router::new()
         .route("/api/whoami", post(whoami_handler))
+        .route("/api/report_ai_output", post(report_ai_output_handler))
         .route("/api/check_email_exists", post(check_email_exists_handler))
         .route(
             "/api/create_chat_session",

@@ -7,6 +7,21 @@
     "installing": "Opening the installer…",
     "installPermission": "Allow “Install unknown apps” for kawai in the screen just opened, then tap Update again."
   },
+  "reportAI": {
+    "title": "Report AI output",
+    "description": "Tell us what was wrong with this AI-generated content. The report stays on your device; kawai only receives a content-free event — the text itself never leaves your device.",
+    "reasonOffensive": "Hateful or offensive",
+    "reasonDangerous": "Dangerous or harmful advice",
+    "reasonIllegal": "Illegal content",
+    "reasonInaccurate": "Factually wrong",
+    "reasonOther": "Something else",
+    "noteLabel": "Details (optional)",
+    "notePlaceholder": "Anything that helps us understand the problem…",
+    "submit": "Send report",
+    "successToast": "Report sent — thank you.",
+    "buttonTitle": "Report AI output",
+    "menuItem": "Report AI output"
+  },
   "markdown": {
     "renderFailed": "Couldn't load the markdown renderer — check your connection and retry."
   },

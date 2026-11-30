@@ -18,6 +18,8 @@ import { EdgeFades, useXOverflow } from "@/components/shared/edge-fades";
 import { MarkdownWithCharts } from "@/features/workbench/components/markdown-with-charts";
 import { YoutubeEmbed, type YoutubeEmbedHandle } from "@/features/workbench/components/youtube-embed";
 import { DeckPreview } from "@/features/workbench/components/deck-preview";
+import { ReportAiDialog } from "@/features/workbench/components/report-ai-dialog";
+import { useI18n } from "@/hooks/use-i18n";
 import { slugify } from "@/lib/utils";
 import {
   call,
@@ -170,8 +172,10 @@ function DeliverableBody({
    *  body and turns the deliverable's `mm:ss` timestamps into seeks. */
   videoId?: string | null;
 }) {
+  const { t } = useI18n();
   const playerRef = useRef<YoutubeEmbedHandle>(null);
   const [language, setLanguage] = useState<string>(TRANSLATE_LANGUAGES[0].value);
+  const [reportOpen, setReportOpen] = useState(false);
   /** The deliverable's own detected language (backend whatlang) — the
    *  picker defaults to it, so the trigger names what's actually on screen
    *  instead of a hardcoded English. Null = uncertain/out of menu. */
@@ -368,6 +372,16 @@ function DeliverableBody({
         {showExport && (
           <div className="flex shrink-0 items-center gap-1">
             <Button
+              aria-label="Report this AI-generated content"
+              className="hit-44 text-muted-foreground hover:text-foreground size-8 shrink-0 [&_svg]:size-3.5"
+              onClick={() => setReportOpen(true)}
+              size="icon"
+              title={t("reportAI.buttonTitle")}
+              variant="ghost"
+            >
+              <Icon name="alert-circle" />
+            </Button>
+            <Button
               aria-label="Copy the deliverable as markdown"
               className="hit-44 text-muted-foreground hover:text-foreground size-8 [&_svg]:size-3.5"
               disabled={copied}
@@ -457,6 +471,10 @@ function DeliverableBody({
             {showExport && (
               <>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setReportOpen(true)}>
+                  <Icon name="alert-circle" className="size-3.5" />
+                  {t("reportAI.menuItem")}
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void copyMarkdown(shown)}>
                   <Icon name={copied ? "check" : "copy"} className="size-3.5" />
                   Copy markdown
@@ -514,6 +532,7 @@ function DeliverableBody({
           {shown}
         </MarkdownWithCharts>
       </div>
+      <ReportAiDialog excerpt={shown} onOpenChange={setReportOpen} open={reportOpen} sessionId={sessionId} />
     </>
   );
 }
