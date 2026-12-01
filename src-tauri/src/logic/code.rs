@@ -177,8 +177,20 @@ mod tests {
 
         let state = code_set_workspace(&user, &project_a).await.expect("set a");
         let active = state.active.expect("a active");
-        assert_eq!(active.path, canonical(&project_a));
-        assert_eq!(active.label, canonical(&project_a).rsplit('/').next().unwrap());
+        let canon_a = canonical(&project_a);
+        assert_eq!(active.path, canon_a);
+        // The label is the directory's FINAL COMPONENT on every platform.
+        // Splitting the string on '/' is not portable: a Windows canonical
+        // path is a `\\?\C:\…` verbatim path containing no '/', so that split
+        // answers the whole path and the assertion compares a name against a
+        // path.
+        assert_eq!(
+            active.label,
+            std::path::Path::new(&canon_a)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .expect("the temp dir has a name")
+        );
         assert_eq!(state.recent.len(), 1);
 
         // Second pick: A stays listed, B becomes the single active.
