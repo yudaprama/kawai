@@ -36,7 +36,7 @@ function toHits(d: unknown): Hit[] | null {
         title: str(r.title),
         url,
         body: str(r.snippet) ?? str(r.description) ?? str(r.content),
-        site: str(r.site_name) ?? str(r.site_long_name) ?? hostname(url),
+        site: str(r.site_name) ?? str(r.site_long_name) ?? str(r.siteName) ?? hostname(url),
         age: str(r.age),
         favicon: str(r.favicon),
         thumbnail: str(r.thumbnail),

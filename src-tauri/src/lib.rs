@@ -18,6 +18,10 @@ pub mod logging;
 #[cfg(feature = "desktop")]
 mod keychain;
 pub mod logic;
+/// Inline source citations for the deliverable writer (compiled beside the
+/// supervisor — its only consumer).
+#[cfg(feature = "litert")]
+pub mod citations;
 #[cfg(feature = "litert")]
 pub mod supervisor;
 pub mod templates;

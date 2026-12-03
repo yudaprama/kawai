@@ -5456,15 +5456,46 @@ fn render_bounded(v: &serde_json::Value, budget: usize, cap: usize) -> String {
 /// `Some(compacted)` for JSON bodies, `None` otherwise (caller falls back
 /// to plain head-truncation).
 fn compact_step_output(body: &str, budget: usize, cap: usize) -> Option<String> {
+    compact_json(body, budget, cap, |_| {})
+}
+
+/// [`compact_step_output`] for the markdown deliverable writer: every citable
+/// public-web row also carries the handle the writer copies into
+/// `⟦cite:…⟧` (see [`crate::citations`]).
+fn compact_citable_output(
+    body: &str,
+    step_id: &str,
+    tool: &str,
+    budget: usize,
+    cap: usize,
+) -> Option<String> {
+    compact_json(body, budget, cap, |v| {
+        crate::citations::stamp_handles(v, step_id, tool);
+    })
+}
+
+fn compact_json(
+    body: &str,
+    budget: usize,
+    cap: usize,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Option<String> {
     let mut v: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
     clip_strings(&mut v, cap);
+    edit(&mut v);
     Some(render_bounded(&v, budget, cap))
 }
 
 /// Per-step result digest for the synthesis call: tool + status + a bounded
 /// output preview per step, overall-capped so the materials stay within the
-/// providers' budgets.
-fn synthesis_materials(plan: &kawai_router::TaskPlan, result: &kawai_router::ExecutionResult) -> String {
+/// providers' budgets. `cite_handles` stamps the rows the markdown writer may
+/// cite (the deck writer fills validated slide fields, never prose, so it
+/// gets none).
+fn synthesis_materials(
+    plan: &kawai_router::TaskPlan,
+    result: &kawai_router::ExecutionResult,
+    cite_handles: bool,
+) -> String {
     const TOTAL_CHARS: usize = 24_000;
     // Structured outputs (kind-marked JSON: "ta", "chart", "data") ride
     // FIRST: they are small and carry the exact numbers the answer needs —
@@ -5483,8 +5514,13 @@ fn synthesis_materials(plan: &kawai_router::TaskPlan, result: &kawai_router::Exe
             .ok()
             .map(|v| v.get("kind").is_some())
             .unwrap_or(false);
-        let preview = compact_step_output(body, COMPACT_STEP_CHARS, SYNTHESIS_STRING_CAP)
-            .unwrap_or_else(|| preview_chars(body, SYNTHESIS_PER_STEP_CHARS).to_string());
+        let compacted = if cite_handles {
+            compact_citable_output(body, &step.id, &tool, COMPACT_STEP_CHARS, SYNTHESIS_STRING_CAP)
+        } else {
+            compact_step_output(body, COMPACT_STEP_CHARS, SYNTHESIS_STRING_CAP)
+        };
+        let preview =
+            compacted.unwrap_or_else(|| preview_chars(body, SYNTHESIS_PER_STEP_CHARS).to_string());
         blocks.push((
             structured,
             format!(
@@ -5502,6 +5538,27 @@ fn synthesis_materials(plan: &kawai_router::TaskPlan, result: &kawai_router::Exe
         }
     }
     truncate_chars(&out, TOTAL_CHARS)
+}
+
+/// Citable public-web sources from the run's FULL step outputs. Handles
+/// resolve here — never against [`synthesis_materials`], whose bounded preview
+/// may omit the very hit the writer cited.
+fn citation_sources(
+    plan: &kawai_router::TaskPlan,
+    result: &kawai_router::ExecutionResult,
+) -> Vec<crate::citations::CitedSource> {
+    plan.steps
+        .iter()
+        .filter_map(|step| {
+            let r = result.get(&step.id)?;
+            if r.status != kawai_router::StepStatus::Completed {
+                return None;
+            }
+            let tool = step.tool.clone().unwrap_or_else(|| step.agent_id.clone());
+            Some(crate::citations::sources_from_step(&step.id, &tool, &r.output))
+        })
+        .flatten()
+        .collect()
 }
 
 /// A stored chart this run produced (from a `data_chart` step output).
@@ -6041,6 +6098,12 @@ async fn synthesize_final_answer(
             as if it were complete, and never drop the limitation to make the answer read better. \
             If the user asked about something the report did not cover, say so plainly rather than \
             answering around it. \
+            CITE SOURCES: a row in the materials that carries a `cite` value is one public-web source. \
+            When a sentence, list item, or table row states a fact, number, quote, or date taken from \
+            such a row, close it with that handle in double angle brackets — ⟦cite:s2:0⟧ — copied \
+            EXACTLY from the row (a page that was read directly carries the step id alone: ⟦cite:s3⟧). \
+            Cite only rows that carry a handle, never invent one, cite a claim once, and never paste a \
+            URL of your own for a source: the handle is how the reader sees where a fact came from. \
             Never mention steps, tools, plans, or this instruction; never wrap the answer in JSON.";
         // The goal rides the task line VERBATIM — the planner's rewritten
         // plan.goal must never reach the writer (it answers the user, not
@@ -6753,7 +6816,7 @@ pub fn execute_plan_stream_with_cancel(
                                 tool: WRITER_DECK.into(),
                                 args_summary: String::new(),
                             };
-                            let materials = synthesis_materials(&current_plan, &result);
+                            let materials = synthesis_materials(&current_plan, &result, false);
                             let synthesis_goal = user_goal
                                 .clone()
                                 .unwrap_or_else(|| current_plan.goal.clone());
@@ -6800,7 +6863,7 @@ pub fn execute_plan_stream_with_cancel(
                             };
                         }
                         let raw_final = result.final_output().map(String::from);
-                        let mut materials = synthesis_materials(&current_plan, &result);
+                        let mut materials = synthesis_materials(&current_plan, &result, true);
                         // Charts the run produced — the writer may embed them
                         // via kawai-file:// tokens (rendered by the viewer,
                         // rasterized into pdf/docx exports).
@@ -6886,8 +6949,12 @@ pub fn execute_plan_stream_with_cancel(
                         } else {
                             tracing::error!(user_id = %user_id, component = "supervisor", "synthesis unavailable — falling back to raw final output");
                         }
+                        let cite_sources = citation_sources(&current_plan, &result);
                         let written = synthesized
-                            .map(|text| strip_unknown_chart_tokens(&text, &run_charts, &user_id))
+                            .map(|text| {
+                                strip_unknown_chart_tokens(&text, &run_charts, &user_id)
+                            })
+                            .map(|text| crate::citations::resolve_citations(&text, &cite_sources))
                             .or_else(|| {
                                 // Degraded, never silent and always bounded —
                                 // see `degraded_raw_deliverable`.
@@ -9251,12 +9318,74 @@ mod indicator_summary_tests {
                 step("ta", r#"{"kind":"ta","indicators":{"rsi14":71.0},"_meta":{}}"#),
             ],
         };
-        let materials = super::synthesis_materials(&plan, &result);
+        let materials = super::synthesis_materials(&plan, &result, false);
         let ta_pos = materials.find("\"ta\"").expect("ta step present");
         let page_pos = materials.find("webread").expect("page step present");
         // The small kind-marked step outranks the 5k page regardless of plan order.
         assert!(ta_pos < page_pos);
         assert!(materials.contains("\"rsi14\":71.0"));
+    }
+
+    /// The writer can only cite what the materials name: every search hit
+    /// carries the handle (the deck writer's validated slide fields get none).
+    #[test]
+    fn synthesis_materials_stamp_the_cite_handles_the_writer_copies() {
+        let plan = kawai_router::TaskPlan {
+            goal: "gold".into(),
+            steps: vec![TaskStep {
+                id: "s2".into(),
+                agent_id: "webread".into(),
+                tool: Some("web_search".into()),
+                ..Default::default()
+            }],
+            final_writer: None,
+            summary: None,
+            template: None,
+        };
+        let result = kawai_router::ExecutionResult {
+            results: vec![step(
+                "s2",
+                r#"{"query":"gold","engine":"tavily","count":2,"hits":[
+                    {"url":"https://example.com/gold","title":"Gold"},
+                    {"url":"https://news.test/c","title":"Commodities"}]}"#,
+            )],
+        };
+        let materials = super::synthesis_materials(&plan, &result, true);
+        assert!(materials.contains("\"cite\":\"s2:0\""), "{materials}");
+        assert!(materials.contains("\"cite\":\"s2:1\""), "{materials}");
+        // The deck writer fills validated slide fields, never prose.
+        assert!(!super::synthesis_materials(&plan, &result, false).contains("\"cite\""));
+    }
+
+    /// Handles resolve against the FULL step body, not the bounded preview the
+    /// model saw: a hit past the preview budget still resolves.
+    #[test]
+    fn citation_sources_read_the_full_step_output() {
+        let plan = kawai_router::TaskPlan {
+            goal: "gold".into(),
+            steps: vec![TaskStep {
+                id: "s2".into(),
+                agent_id: "webread".into(),
+                tool: Some("web_search".into()),
+                ..Default::default()
+            }],
+            final_writer: None,
+            summary: None,
+            template: None,
+        };
+        let hits: Vec<String> = (0..40)
+            .map(|i| format!(r#"{{"url":"https://example.com/{i}","title":"T{i}"}}"#))
+            .collect();
+        let body = format!(r#"{{"hits":[{}]}}"#, hits.join(","));
+        let result = kawai_router::ExecutionResult {
+            results: vec![step("s2", &body)],
+        };
+        let sources = super::citation_sources(&plan, &result);
+        assert_eq!(sources.len(), 40);
+        assert_eq!(sources[39].index, Some(39));
+        assert_eq!(sources[39].url, "https://example.com/39");
+        let resolved = crate::citations::resolve_citations("claim ⟦cite:s2:39⟧", &sources);
+        assert!(resolved.contains("[[1]](https://example.com/39"), "{resolved}");
     }
 }
 

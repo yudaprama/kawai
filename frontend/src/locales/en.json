@@ -216,6 +216,13 @@
         "showOriginal": "Show original",
         "savedTranslations": "Saved translations",
         "noSavedTranslations": "No saved translations yet"
+      },
+      "sources": {
+        "used": {
+          "one": "Used {{count}} source",
+          "other": "Used {{count}} sources"
+        },
+        "untitled": "Untitled page"
       }
     },
     "followUp": {

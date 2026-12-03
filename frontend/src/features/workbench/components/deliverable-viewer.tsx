@@ -42,8 +42,11 @@ import {
   type WorkbenchController,
 } from "@/features/workbench/hooks/use-workbench";
 import { fmtDateUS } from "@/features/workbench/components/tool-views/format";
+import { useRunSources } from "@/features/workbench/hooks/use-run-sources";
+import type { RunSource } from "@/features/workbench/lib/run-sources";
 import type { WorkbenchRun } from "@/features/workbench/hooks/use-workbench";
 import type { SupervisorStep } from "@/features/chat/hooks/use-supervisor-plan";
+import { DeliverableSources } from "./deliverable-sources";
 import { fmtDuration, ReviewActions, settledCount } from "./progress-rail";
 import { auditRunStep, BinanceAuditOffer } from "./binance-audit-offer";
 import { CryptoScreenerOffer, screenerRunStepIds } from "./crypto-screener-offer";
@@ -160,6 +163,7 @@ function DeliverableBody({
   sessionId,
   showExport,
   videoId,
+  sources,
 }: {
   goal: string;
   markdown: string;
@@ -171,6 +175,9 @@ function DeliverableBody({
   /** Source video of a YouTube Video Analysis run — mounts the player above the
    *  body and turns the deliverable's `mm:ss` timestamps into seeks. */
   videoId?: string | null;
+  /** Public-web pages the run consulted — the "Used N sources" panel under the
+   *  body. Absent/empty renders nothing (a run that never searched). */
+  sources?: RunSource[];
 }) {
   const { t } = useI18n();
   const playerRef = useRef<YoutubeEmbedHandle>(null);
@@ -528,10 +535,14 @@ function DeliverableBody({
           translating ? "opacity-60 transition-opacity" : ""
         }`}
       >
-        <MarkdownWithCharts videoId={videoId} onSeek={(s) => playerRef.current?.seek(s)}>
+        <MarkdownWithCharts onSeek={(s) => playerRef.current?.seek(s)} sources={sources} videoId={videoId}>
           {shown}
         </MarkdownWithCharts>
       </div>
+      {/* Bibliography below the answer — the sources the run actually read,
+       *  collapsed until asked for. Outside the markdown body on purpose:
+       *  export/copy carry the deliverable text, not this chrome. */}
+      <DeliverableSources sources={sources ?? []} />
       <ReportAiDialog excerpt={shown} onOpenChange={setReportOpen} open={reportOpen} sessionId={sessionId} />
     </>
   );
@@ -632,6 +643,15 @@ export function PastRunCanvas({
   const docStepLabel = (docStep?.task || docStep?.tool || doc).trim();
   const goalLabel = run.goal.length > 48 ? `${run.goal.slice(0, 47).trimEnd()}…` : run.goal;
   const deliverableBody = run.outputFull ?? (run.outputPreview ? `${run.outputPreview}…` : null);
+  /** Sources this run consulted — resolved from its stored web_search/web_read
+   *  steps (full bodies, not the ≤2000-char record embeds). Only the
+   *  deliverable view lists them; a step report has no bibliography. */
+  const sources = useRunSources({
+    steps: run.steps,
+    planKey: run.planKey ?? "",
+    loadFullOutput,
+    enabled: isDeliverable && run.status === "completed",
+  });
   const stepTool = run.steps?.find((s) => s.stepId === doc)?.tool ?? "";
   // Scroll memory (per run — the container key is the run id): same doc
   // round-trip keeps the reading position, an unvisited doc opens at the top.
@@ -732,6 +752,7 @@ export function PastRunCanvas({
                 sessionId={sessionId}
                 showExport={run.status === "completed" && run.outputFull != null}
                 videoId={run.videoId}
+                sources={sources}
               />
             ) : (
               <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center font-mono text-sm">
@@ -1013,6 +1034,18 @@ export function DeliverableViewer({
   // session's newest run renders here too, and the supervisor may be empty
   // or hold a different run's state.
   const runRecord = workbench.runs[runIndex];
+  /** Sources the shown run consulted — its live steps (authoritative) or the
+   *  record's restored snapshot. Read only for a finished deliverable; a step
+   *  report and an in-flight run have no bibliography to show. */
+  const sources = useRunSources({
+    steps: unseeded ? runRecord?.steps : supervisor.steps,
+    // The live plan key while the supervisor holds THIS run; a restored run
+    // keeps its own in the record (restorePersisted leaves planKey null —
+    // the same precedence every other report read uses).
+    planKey: (!unseeded && supervisor.planKey != null ? supervisor.planKey : runRecord?.planKey) ?? "",
+    loadFullOutput: workbench.loadFullOutput,
+    enabled: effective === "final" && !unseeded && supervisor.status === "completed",
+  });
   /** The audit step when the shown run IS a futures risk audit — keys the
    * post-report placement offer. Live state wins (it is authoritative for
    * the run it holds); the persisted record covers a reopened session. */
@@ -1223,6 +1256,7 @@ export function DeliverableViewer({
               sessionId={workbench.sessionId}
               showExport={supervisor.status === "completed"}
               videoId={supervisor.videoId ?? runRecord?.videoId ?? null}
+              sources={sources}
             />
           )}
           {/* Post-audit placement offer: the audit proposed, the user approves

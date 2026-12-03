@@ -216,6 +216,13 @@
         "showOriginal": "Tampilkan asli",
         "savedTranslations": "Terjemahan tersimpan",
         "noSavedTranslations": "Belum ada terjemahan tersimpan"
+      },
+      "sources": {
+        "used": {
+          "one": "Memakai {{count}} sumber",
+          "other": "Memakai {{count}} sumber"
+        },
+        "untitled": "Halaman tanpa judul"
       }
     },
     "followUp": {

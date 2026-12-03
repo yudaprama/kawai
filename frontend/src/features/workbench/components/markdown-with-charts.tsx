@@ -2,6 +2,8 @@ import { useState } from "react";
 import { LazyStreamdown } from "@/components/shared/lazy-streamdown";
 import { useFilePreview } from "@/lib/preview-file";
 import { emitOpenPreview } from "@/lib/preview-bridge";
+import { CitationSourcesProvider, CITE_COMPONENTS } from "./cite-link";
+import type { RunSource } from "../lib/run-sources";
 import { linkifyTimestamps, youtubeSeekSeconds } from "./youtube-embed";
 
 /**
@@ -90,12 +92,16 @@ export function MarkdownWithCharts({
   children,
   videoId,
   onSeek,
+  sources,
 }: {
   children: string;
   /** Source video of a YouTube Video Analysis run — enables timestamp-link seeks. */
   videoId?: string | null;
   /** The player's seek — wired by the same parent that owns the embed. */
   onSeek?: (seconds: number) => void;
+  /** The run's public-web sources — the metadata behind inline citation
+   *  chips (`[[1]](url)` links the deliverable writer resolved). */
+  sources?: RunSource[];
 }) {
   // Click capture: a timestamp anchor becomes a seek; everything else
   // (including other youtube links of other videos) navigates normally.
@@ -112,7 +118,9 @@ export function MarkdownWithCharts({
   const body = videoId != null ? linkifyTimestamps(children, videoId) : children;
   return (
     <div onClickCapture={videoId != null && onSeek != null ? onClickCapture : undefined}>
-      <Body segments={segmentChartTokens(body)} />
+      <CitationSourcesProvider sources={sources}>
+        <Body segments={segmentChartTokens(body)} />
+      </CitationSourcesProvider>
     </div>
   );
 }
@@ -144,7 +152,9 @@ function Body({ segments }: { segments: MarkdownSegment[] }) {
         s.chart != null ? (
           <ChartFigure key={`c${s.at}`} fileId={s.chart.fileId} alt={s.chart.alt} />
         ) : (
-          <LazyStreamdown key={`t${s.at}`}>{s.text}</LazyStreamdown>
+          <LazyStreamdown components={CITE_COMPONENTS} key={`t${s.at}`}>
+            {s.text}
+          </LazyStreamdown>
         ),
       )}
     </div>
