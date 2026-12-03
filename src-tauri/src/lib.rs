@@ -18,9 +18,8 @@ pub mod logging;
 #[cfg(feature = "desktop")]
 mod keychain;
 pub mod logic;
-/// Inline source citations for the deliverable writer (compiled beside the
-/// supervisor — its only consumer).
-#[cfg(feature = "litert")]
+/// Inline source citations: the writer's token resolution (supervisor) and the
+/// translate path's link protection (logic) both live here.
 pub mod citations;
 #[cfg(feature = "litert")]
 pub mod supervisor;

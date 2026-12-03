@@ -5460,8 +5460,8 @@ fn compact_step_output(body: &str, budget: usize, cap: usize) -> Option<String> 
 }
 
 /// [`compact_step_output`] for the markdown deliverable writer: every citable
-/// public-web row also carries the handle the writer copies into
-/// `⟦cite:…⟧` (see [`crate::citations`]).
+/// row — a public-web hit, a read page, a document excerpt — also carries the
+/// handle the writer copies into `⟦cite:…⟧` (see [`crate::citations`]).
 fn compact_citable_output(
     body: &str,
     step_id: &str,
@@ -5540,9 +5540,10 @@ fn synthesis_materials(
     truncate_chars(&out, TOTAL_CHARS)
 }
 
-/// Citable public-web sources from the run's FULL step outputs. Handles
-/// resolve here — never against [`synthesis_materials`], whose bounded preview
-/// may omit the very hit the writer cited.
+/// Citable sources from the run's FULL step outputs — public-web pages and
+/// excerpts from the user's documents. Handles resolve here — never against
+/// [`synthesis_materials`], whose bounded preview may omit the very hit the
+/// writer cited.
 fn citation_sources(
     plan: &kawai_router::TaskPlan,
     result: &kawai_router::ExecutionResult,
@@ -6098,12 +6099,13 @@ async fn synthesize_final_answer(
             as if it were complete, and never drop the limitation to make the answer read better. \
             If the user asked about something the report did not cover, say so plainly rather than \
             answering around it. \
-            CITE SOURCES: a row in the materials that carries a `cite` value is one public-web source. \
+            CITE SOURCES: a row in the materials that carries a `cite` value is one source — a public-web \
+            hit, a page that was read, or an excerpt from one of the user's own documents. \
             When a sentence, list item, or table row states a fact, number, quote, or date taken from \
             such a row, close it with that handle in double angle brackets — ⟦cite:s2:0⟧ — copied \
             EXACTLY from the row (a page that was read directly carries the step id alone: ⟦cite:s3⟧). \
             Cite only rows that carry a handle, never invent one, cite a claim once, and never paste a \
-            URL of your own for a source: the handle is how the reader sees where a fact came from. \
+            URL or a file name of your own for a source: the handle is how the reader sees where a fact came from. \
             Never mention steps, tools, plans, or this instruction; never wrap the answer in JSON.";
         // The goal rides the task line VERBATIM — the planner's rewritten
         // plan.goal must never reach the writer (it answers the user, not
@@ -9357,6 +9359,40 @@ mod indicator_summary_tests {
         assert!(!super::synthesis_materials(&plan, &result, false).contains("\"cite\""));
     }
 
+    /// A knowledge excerpt is citable too, and its handle resolves to the
+    /// stored FILE — a document has no URL the writer could have guessed.
+    #[test]
+    fn knowledge_hits_stamp_and_resolve_as_documents() {
+        let plan = kawai_router::TaskPlan {
+            goal: "revenue".into(),
+            steps: vec![TaskStep {
+                id: "s5".into(),
+                agent_id: "knowledge".into(),
+                tool: Some("knowledge_search".into()),
+                ..Default::default()
+            }],
+            final_writer: None,
+            summary: None,
+            template: None,
+        };
+        let result = kawai_router::ExecutionResult {
+            results: vec![step(
+                "s5",
+                r#"{"hits":[{"source":"Quarterly-Report.pdf","locator":"p. 4",
+                    "content":"Revenue rose 12%.","fileId":"f-1"}]}"#,
+            )],
+        };
+        let materials = super::synthesis_materials(&plan, &result, true);
+        assert!(materials.contains("\"cite\":\"s5:0\""), "{materials}");
+
+        let sources = super::citation_sources(&plan, &result);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].destination, "kawai-doc://f-1");
+        assert_eq!(sources[0].title, "Quarterly-Report.pdf");
+        let resolved = crate::citations::resolve_citations("claim ⟦cite:s5:0⟧", &sources);
+        assert!(resolved.contains("[[1]](kawai-doc://f-1"), "{resolved}");
+    }
+
     /// Handles resolve against the FULL step body, not the bounded preview the
     /// model saw: a hit past the preview budget still resolves.
     #[test]
@@ -9383,7 +9419,7 @@ mod indicator_summary_tests {
         let sources = super::citation_sources(&plan, &result);
         assert_eq!(sources.len(), 40);
         assert_eq!(sources[39].index, Some(39));
-        assert_eq!(sources[39].url, "https://example.com/39");
+        assert_eq!(sources[39].destination, "https://example.com/39");
         let resolved = crate::citations::resolve_citations("claim ⟦cite:s2:39⟧", &sources);
         assert!(resolved.contains("[[1]](https://example.com/39"), "{resolved}");
     }

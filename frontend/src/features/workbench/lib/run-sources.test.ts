@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  documentFileId,
   formatSourceDate,
+  isDocumentDestination,
   mergeRunSources,
   parseRunSources,
   sourceHostname,
@@ -59,11 +61,38 @@ const READ_BODY_NO_TITLE = JSON.stringify({
   content: "Intro paragraph, no H1.",
 });
 
+/** A real `knowledge_search` body — the knowledge engine's `RagHit` envelope
+ *  (`crates/engines/knowledge/src/tools.rs`, camelCase `fileId`). Two excerpts
+ *  of one document and one of another: the same shape a run really produces. */
+const KNOWLEDGE_BODY = JSON.stringify({
+  hits: [
+    {
+      source: "Quarterly-Report.pdf",
+      locator: "p. 4",
+      content: "Revenue rose 12% on the trading book.",
+      fileId: "f-1",
+    },
+    {
+      source: "Quarterly-Report.pdf",
+      locator: "p. 9",
+      content: "Costs fell 3% after the fee rework.",
+      fileId: "f-1",
+    },
+    {
+      source: "kickoff-notes.md",
+      locator: "intro",
+      content: "Kickoff notes from January.",
+      fileId: "f-2",
+    },
+  ],
+});
+
 describe("parseRunSources", () => {
   it("reads every hit of a web_search body, never the full page as a snippet", () => {
     const sources = parseRunSources("web_search", SEARCH_BODY);
     expect(sources).toHaveLength(2);
     expect(sources[0]).toEqual({
+      kind: "web",
       url: "https://blog.example.com/gemma-4#results",
       title: "Gemma 4 on-device benchmarks",
       site: "Example Blog",
@@ -87,6 +116,7 @@ describe("parseRunSources", () => {
   it("turns one web_read page into one source, title from the leading H1", () => {
     const [source] = parseRunSources("web_read", READ_BODY);
     expect(source).toEqual({
+      kind: "web",
       url: "https://blog.example.com/gemma-4",
       title: "Gemma 4 on-device benchmarks",
       site: "blog.example.com",
@@ -98,8 +128,31 @@ describe("parseRunSources", () => {
     expect(untitled.title).toBe("news.example.com");
   });
 
+  it("turns a knowledge hit into a document source, not a page", () => {
+    const [hit] = parseRunSources("knowledge_search", KNOWLEDGE_BODY);
+    expect(hit).toEqual({
+      kind: "document",
+      url: "kawai-doc://f-1",
+      fileId: "f-1",
+      title: "Quarterly-Report.pdf",
+      site: "p. 4",
+      snippet: "Revenue rose 12% on the trading book.",
+      publishedAt: undefined,
+    });
+    expect(isDocumentDestination(hit.url)).toBe(true);
+    expect(documentFileId(hit.url)).toBe("f-1");
+    // A document has no host — the favicon path and the site line both fall
+    // back instead of parsing `kawai-doc:` as a URL.
+    expect(sourceHostname(hit.url)).toBe("");
+  });
+
+  it("keeps a knowledge hit that names no file out of the sources list", () => {
+    const body = JSON.stringify({ hits: [{ source: "x.pdf", locator: "p. 1", content: "…" }] });
+    expect(parseRunSources("knowledge_search", body)).toEqual([]);
+  });
+
   it("ignores other tools, empty bodies, and failure strings", () => {
-    expect(parseRunSources("knowledge_search", SEARCH_BODY)).toEqual([]);
+    expect(parseRunSources("data_ta", SEARCH_BODY)).toEqual([]);
     expect(parseRunSources("web_search", "")).toEqual([]);
     expect(parseRunSources("web_search", null)).toEqual([]);
     expect(parseRunSources("web_search", "search failed: no engine configured")).toEqual([]);
@@ -129,21 +182,53 @@ describe("mergeRunSources", () => {
 
   it("lets a later copy supply the title when the earlier one had only the host", () => {
     const bare: RunSource[] = [
-      { url: "https://page.example.com/x", title: "page.example.com", site: "page.example.com", snippet: "" },
+      {
+        kind: "web",
+        url: "https://page.example.com/x",
+        title: "page.example.com",
+        site: "page.example.com",
+        snippet: "",
+      },
     ];
     const named: RunSource[] = [
-      { url: "https://page.example.com/x/", title: "The real title", site: "page.example.com", snippet: "read it" },
+      {
+        kind: "web",
+        url: "https://page.example.com/x/",
+        title: "The real title",
+        site: "page.example.com",
+        snippet: "read it",
+      },
     ];
     const [merged] = mergeRunSources(bare, named);
     expect(merged.title).toBe("The real title");
     expect(merged.snippet).toBe("read it");
   });
 
+  it("collapses every excerpt of one document and keeps each locator", () => {
+    const merged = mergeRunSources(parseRunSources("knowledge_search", KNOWLEDGE_BODY));
+    expect(merged).toHaveLength(2);
+    expect(merged[0].kind).toBe("document");
+    expect(merged[0].title).toBe("Quarterly-Report.pdf");
+    // Two chunks of the same file → one card, both locators on the site line.
+    expect(merged[0].site).toBe("p. 4 · p. 9");
+    expect(merged[1].title).toBe("kickoff-notes.md");
+  });
+
+  it("keeps a page and a document with the same title apart", () => {
+    const page: RunSource[] = [
+      { kind: "web", url: "https://a.example/report", title: "Report", site: "a.example", snippet: "" },
+    ];
+    const doc: RunSource[] = [
+      { kind: "document", url: "kawai-doc://f-9", fileId: "f-9", title: "Report", site: "p. 2", snippet: "" },
+    ];
+    expect(mergeRunSources(page, doc)).toHaveLength(2);
+  });
+
   it("ignores fragments and trailing slashes when deduping", () => {
     expect(sourceKey("https://a.example/x/#frag")).toBe(sourceKey("https://a.example/x"));
     const merged = mergeRunSources(
-      [{ url: "https://a.example/x/", title: "A", site: "a.example", snippet: "" }],
-      [{ url: "https://a.example/x#top", title: "A again", site: "a.example", snippet: "" }],
+      [{ kind: "web", url: "https://a.example/x/", title: "A", site: "a.example", snippet: "" }],
+      [{ kind: "web", url: "https://a.example/x#top", title: "A again", site: "a.example", snippet: "" }],
     );
     expect(merged).toHaveLength(1);
   });

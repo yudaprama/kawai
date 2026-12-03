@@ -222,7 +222,11 @@
           "one": "Used {{count}} source",
           "other": "Used {{count}} sources"
         },
-        "untitled": "Untitled page"
+        "untitled": "Untitled page",
+        "citedAs": "Cited as [{{number}}]",
+        "open": "Open page",
+        "document": "Document",
+        "openDocument": "Open document"
       }
     },
     "followUp": {

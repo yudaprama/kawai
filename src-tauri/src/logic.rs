@@ -183,20 +183,41 @@ pub async fn translate_deliverable(
     if detect_source_language(source).is_some_and(|detected| detected == language) {
         return Ok(source.to_string());
     }
+    // Citation links are LIFTED before the model sees the text: `[[1]](url
+    // "title")` is nested brackets plus a link title, and a translator told to
+    // "change only the text" routinely mangles that shape. The model copies a
+    // short `⟦ref:N⟧` marker instead; the original link goes back afterwards.
+    let (protected, links) = crate::citations::protect_citation_links(source);
     let source_hash = translation_source_hash(source);
     if let Some(stored) =
         kawai_db::get_deliverable_translation(user_id, &source_hash, language).await?
     {
-        return Ok(stored);
+        // A translation cached before link protection lost every citation.
+        // Total loss is stale, not a result — translate again; a partial loss
+        // is a real (degraded) translation and is served as stored.
+        if links.is_empty() || crate::citations::has_citation_link(&stored) {
+            return Ok(stored);
+        }
+        tracing::warn!(
+            component = "deliverable",
+            links = links.len(),
+            "cached translation lost its citations — translating again"
+        );
     }
+    let citation_rule = if links.is_empty() {
+        String::new()
+    } else {
+        "- Markers like `⟦ref:1⟧` are opaque citation placeholders: copy each one exactly where it sits in the sentence — never translate, reorder, duplicate or drop it.\n".to_string()
+    };
     let system = "You are a professional translator of finished report deliverables. You reply with the translated markdown and nothing else.";
     let task = format!(
         "Translate the markdown deliverable below into {language}.\n\
          - Keep the markdown structure exactly: headings, lists, tables, links, bold/italic, inline code and fences change only their TEXT, never their markup.\n\
          - In image tokens `![caption](kawai-file://ID)`, translate only the caption and copy the `(kawai-file://ID)` URL exactly.\n\
+         {citation_rule}\
          - Keep numbers, dates, proper nouns and code identifiers unchanged.\n\
          - Reply with ONLY the translated markdown — no commentary, no code fence around the whole answer.\n\n\
-         Deliverable:\n{source}"
+         Deliverable:\n{protected}"
     );
     let response = remote_llm::reason::reason_in(
         system,
@@ -215,6 +236,18 @@ pub async fn translate_deliverable(
             "translator returned an empty result".into(),
         ));
     }
+    let (translated, restored) = crate::citations::restore_citation_links(translated, &links);
+    if restored < links.len() {
+        // A citation the translator dropped is gone from this view only — the
+        // stored deliverable still cites it, so the reader can reopen the
+        // original. Log it; never fail the user's translation over it.
+        tracing::warn!(
+            component = "deliverable",
+            restored,
+            expected = links.len(),
+            "translation dropped citation links"
+        );
+    }
     // Persist (read-through write): the translation itself already succeeded,
     // so a storage failure only costs future cache hits — warn, don't fail the
     // user's result away.
@@ -229,7 +262,7 @@ pub async fn translate_deliverable(
     {
         tracing::warn!(component = "deliverable", error = %e, "translation not persisted");
     }
-    Ok(translated.to_string())
+    Ok(translated)
 }
 
 /// Storage identity for a translation: sha256 hex of the canonical (trimmed)

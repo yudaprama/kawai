@@ -542,7 +542,7 @@ function DeliverableBody({
       {/* Bibliography below the answer — the sources the run actually read,
        *  collapsed until asked for. Outside the markdown body on purpose:
        *  export/copy carry the deliverable text, not this chrome. */}
-      <DeliverableSources sources={sources ?? []} />
+      <DeliverableSources markdown={shown} sources={sources ?? []} />
       <ReportAiDialog excerpt={shown} onOpenChange={setReportOpen} open={reportOpen} sessionId={sessionId} />
     </>
   );

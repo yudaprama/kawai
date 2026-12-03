@@ -287,7 +287,10 @@ const defaultSanitizeSchema = {
   ...defaultSchema,
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), "tel"],
+    // kawai: `kawai-doc://<fileId>` is the deliverable's document-citation
+    // scheme — not navigable, but the citation chip needs the href to read the
+    // file id, and the sanitizer would strip the scheme first.
+    href: [...(defaultSchema.protocols?.href ?? []), "tel", "kawai-doc"],
     // `rehypeDataImageSrc` narrows this back to base64 raster images —
     // a sanitize schema can only allow or deny a whole scheme.
     src: [...(defaultSchema.protocols?.src ?? []), "data"],

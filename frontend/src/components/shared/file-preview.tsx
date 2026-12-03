@@ -14,6 +14,12 @@ import { type FileKind, fileExtension, fileKind, shikiLanguage } from "@/lib/fil
 import { logWarn } from "@/lib/logger";
 import { type PreviewFile, useFilePreview } from "@/lib/preview-file";
 import { runningInTauri } from "@/platform";
+// The deliverable writer's citation links render as chips here too — an
+// exported/stored `.md` reads the same as the canvas it came from. No
+// `CitationSourcesProvider` here: the preview has no run, so a chip's card
+// falls back to the link's own title and host — a document citation still
+// carries its file id in the destination, so it opens the document.
+import { CITE_COMPONENTS } from "@/features/workbench/components/cite-link";
 
 // code-block.tsx statically imports the shiki plugin — a CDN module. It must
 // load dynamically so the entry chunk stays CDN-free (see
@@ -260,7 +266,9 @@ function TextPreview({ file, render }: { file: PreviewFile; render: "markdown" |
   if (render === "markdown") {
     return (
       <div className="streamdown flex-1 overflow-auto p-4">
-        <MessageResponse mode="static">{text}</MessageResponse>
+        <MessageResponse components={CITE_COMPONENTS} mode="static">
+          {text}
+        </MessageResponse>
       </div>
     );
   }

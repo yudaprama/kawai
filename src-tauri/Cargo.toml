@@ -88,7 +88,9 @@ youtube_transcript = { path = "../crates/integrations/youtube-transcript", optio
 # in the graph; upstream lags office_oxide's DocumentIR schema).
 office_oxide = { path = "../office_oxide", optional = true }
 pdf_oxide = { git = "https://github.com/yudaprama/pdf_oxide", optional = true }
-regex = { version = "1", optional = true }
+# Not optional: `citations` (compiled in every build) parses citation links
+# and the writer's tokens with it, and the translate path protects them.
+regex = "1"
 # Web read tiering (office feature): Cloudflare Browser Rendering fallback
 # tier via the generated browser tool crate (reqwest-only, mobile-safe), plus
 # the `url` crate for pure URL normalization in logic::scrape.
@@ -235,7 +237,7 @@ analytics-sql = ["kawai-analytics/analytics-sql"]
 # office_oxide and PDF via pdf_oxide (both in-process) — plus the knowledge
 # pipeline (crates/engines/knowledge: kawai-embedding + libsql vector/FTS)
 # for idle-time knowledge indexing.
-office = ["dep:base64", "dep:kawai-embedding", "dep:ragloader", "dep:youtube_transcript", "dep:office_oxide", "dep:pdf_oxide", "dep:regex", "dep:browser", "dep:url", "kawai-agent/office"]
+office = ["dep:base64", "dep:kawai-embedding", "dep:ragloader", "dep:youtube_transcript", "dep:office_oxide", "dep:pdf_oxide", "dep:browser", "dep:url", "kawai-agent/office"]
 # Binance agent (logic::agent BINANCE_AGENT_ID): read-only public market-data +
 # technical-analysis tools. Independent of `office`; needs a tool-loop runtime.
 binance = ["dep:binance", "kawai-agent/binance"]

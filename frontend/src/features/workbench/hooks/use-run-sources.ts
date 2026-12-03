@@ -1,5 +1,5 @@
-/** Sources for one run, resolved from its completed `web_search`/`web_read`
- *  steps.
+/** Sources for one run, resolved from its completed `web_search`/`web_read`/
+ *  `knowledge_search` steps.
  *
  *  The wire carries only a ≤2000-char preview of each step output, and a
  *  search step's JSON is far longer (every hit carries its full page), so a
