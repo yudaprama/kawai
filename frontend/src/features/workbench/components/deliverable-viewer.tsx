@@ -1166,7 +1166,7 @@ export function DeliverableViewer({
               first-class file" is visible, not just true. */}
             {!unseeded && supervisor.deliverableFileId != null && (
               <div className="text-muted-foreground mt-1 font-mono text-[0.625rem]">
-                <Icon className="mr-1 inline size-3 align-[-2px]" name="file-check" />
+                <Icon className="mr-1 size-3 align-[-2px]" name="file-check" />
                 saved to Files
               </div>
             )}

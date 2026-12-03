@@ -72,9 +72,14 @@ export function Icon({ name, className = "size-4 shrink-0" }: IconProps) {
   if (platform.target === "mobile" && name === "zap") return null;
 
   if (svg) {
+    // inline-block, never bare inline: an inline span ignores width/height,
+    // and the injected SVG has its width/height attributes stripped — so an
+    // icon in a plain text block falls back to 100% of its container and
+    // renders huge. Inline-block makes size-* apply everywhere; flex/grid
+    // parents blockify it either way.
     return (
       <span
-        className={className}
+        className={`inline-block ${className}`}
         aria-hidden="true"
         // biome-ignore lint/security/noDangerouslySetInnerHtml: markup is fetched from the pinned lucide-static CDN and stripped of dimension/stroke attributes before caching
         dangerouslySetInnerHTML={{ __html: svg }}
