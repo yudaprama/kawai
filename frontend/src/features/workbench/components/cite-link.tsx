@@ -84,10 +84,13 @@ interface CiteCard {
 }
 
 /** The card body — shared by the hover card and the touch sheet so both
- *  surfaces show the same thing. */
-function CiteCardBody({ card, openLabel }: { card: CiteCard; openLabel: string }) {
+ *  surfaces show the same thing. `onActed` fires after the one action; the
+ *  sheet passes a close so opening the preview does not leave the sheet on
+ *  top of it (on Android the sheet is the only caller that shows an action). */
+function CiteCardBody({ card, openLabel, onActed }: { card: CiteCard; openLabel: string; onActed?: () => void }) {
   const openDocument = () => {
     if (card.fileId != null) emitOpenPreview(card.fileId, card.title);
+    onActed?.();
   };
   return (
     <>
@@ -118,7 +121,7 @@ function CiteCardBody({ card, openLabel }: { card: CiteCard; openLabel: string }
             {openLabel}
           </button>
         ) : (
-          <a className={OPEN_CLASS} href={card.url} rel="noreferrer" target="_blank">
+          <a className={OPEN_CLASS} href={card.url} onClick={onActed} rel="noreferrer" target="_blank">
             {openLabel}
           </a>
         ))}
@@ -149,7 +152,7 @@ function TouchCitationChip({ card, openLabel }: { card: CiteCard; openLabel: str
               [{card.number}] {card.title}
             </DialogTitle>
           </DialogHeader>
-          <CiteCardBody card={card} openLabel={openLabel} />
+          <CiteCardBody card={card} onActed={() => setOpen(false)} openLabel={openLabel} />
         </DialogContent>
       </Dialog>
     </>
