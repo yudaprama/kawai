@@ -51,6 +51,11 @@ jsonwebtoken = "9"
 # the remote-tier SSE client. 0.13 matches kawai-embedding — one reqwest in
 # the graph; "stream" powers the SSE byte stream.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+# Hybrid post-quantum TLS (X25519MLKEM768) for every outbound client: the
+# process-default rustls provider is ring (reacher's contract), so reqwest's
+# own default would negotiate classical key exchange. Build clients from
+# `kawai_http_client::{client,builder}` instead.
+kawai-http-client = { path = "../crates/foundation/http-client" }
 # Email deliverability check (syntax + MX + live SMTP RCPT probe, no mail
 # sent) — the shared kawai-email-verify crate owns the probe config and the
 # crypto-provider init contract (called FIRST at both shells' startup; nothing

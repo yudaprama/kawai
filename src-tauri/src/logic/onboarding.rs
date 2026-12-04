@@ -186,7 +186,7 @@ pub fn onboarding_run_stream(
         if let Some(username) = sources.github_username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             yield OnboardingEvent::SourceStarted { source: SOURCE_GITHUB.into() };
             signals.github_username = Some(username.to_string());
-            match github::fetch_identity(username, &reqwest::Client::new(), github::DEFAULT_GITHUB_BASE).await {
+            match github::fetch_identity(username, &kawai_http_client::client(), github::DEFAULT_GITHUB_BASE).await {
                 Ok(profile) => {
                     let mut note_parts = Vec::new();
                     if let Some(name) = &profile.name { note_parts.push(format!("name: {name}")); }

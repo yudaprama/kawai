@@ -1777,6 +1777,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
+ "kawai-http-client",
  "once_cell",
  "rand 0.8.7",
  "regex",
@@ -4445,6 +4446,7 @@ name = "financialjuice"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "kawai-http-client",
  "kawai-paths",
  "libsql",
  "log",
@@ -6592,6 +6594,7 @@ dependencies = [
  "kawai-email-verify",
  "kawai-embedding",
  "kawai-events",
+ "kawai-http-client",
  "kawai-knowledge",
  "kawai-memory",
  "kawai-monad",
@@ -6779,6 +6782,7 @@ version = "0.1.0"
 dependencies = [
  "kawai-api-types",
  "kawai-constants",
+ "kawai-http-client",
  "kawai-paths",
  "libsql",
  "rand 0.9.5",
@@ -6839,6 +6843,7 @@ dependencies = [
  "cognee-litert-lm",
  "futures",
  "kawai-constants",
+ "kawai-http-client",
  "kawai-paths",
  "kawai-telemetry",
  "reqwest 0.13.4",
@@ -6876,6 +6881,8 @@ name = "kawai-http-client"
 version = "0.1.0"
 dependencies = [
  "reqwest 0.13.4",
+ "rustls 0.23.43",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
 ]
@@ -6885,6 +6892,7 @@ name = "kawai-http-common"
 version = "0.1.0"
 dependencies = [
  "kawai-constants",
+ "kawai-http-client",
  "reqwest 0.13.4",
  "serde_json",
  "thiserror 2.0.20",
@@ -6957,6 +6965,7 @@ dependencies = [
  "kawai-agent-contract",
  "kawai-api-types",
  "kawai-db",
+ "kawai-http-client",
  "kawai-paths",
  "kawai-tools",
  "office-common",
@@ -7034,6 +7043,7 @@ dependencies = [
  "env_logger 0.11.11",
  "futures-executor",
  "kawai-constants",
+ "kawai-http-client",
  "log",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -7097,6 +7107,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "jigsawstack",
+ "kawai-http-client",
  "kawai-paths",
  "serde",
  "thiserror 2.0.20",
@@ -8123,6 +8134,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "kawai-http-client",
  "kawai-paths",
  "reqwest 0.13.4",
  "serde",
@@ -8176,6 +8188,7 @@ dependencies = [
  "chrono",
  "financialjuice",
  "kawai-constants",
+ "kawai-http-client",
  "kawai-http-common",
  "kawai-tools",
  "reqwest 0.13.4",
@@ -11209,6 +11222,7 @@ dependencies = [
  "kawai-constants",
  "kawai-db",
  "kawai-events",
+ "kawai-http-client",
  "kawai-telemetry",
  "local-llm",
  "reqwest 0.13.4",
@@ -13064,6 +13078,7 @@ name = "supertonic"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "kawai-http-client",
  "ocr-rs",
  "rand 0.9.5",
  "reqwest 0.13.4",
@@ -15497,6 +15512,7 @@ name = "wikipedia-search"
 version = "0.1.0"
 dependencies = [
  "html-to-markdown-rs",
+ "kawai-http-client",
  "percent-encoding",
  "reqwest 0.13.4",
  "serde",
@@ -16298,6 +16314,7 @@ dependencies = [
 name = "youtube_transcript"
 version = "0.1.0"
 dependencies = [
+ "kawai-http-client",
  "quick-xml 0.39.4",
  "regex",
  "reqwest 0.13.4",

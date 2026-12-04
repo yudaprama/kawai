@@ -35,19 +35,19 @@ pub fn worker_base_url() -> String {
 
 /// Bounded HTTP client for every worker call (auth, topup, dyntoken).
 ///
-/// The previous `reqwest::Client::new()` had NO connect and NO overall
-/// timeout: on a phone network (captive portal, IPv6-first DNS, a blocked
-/// edge) the TCP connect sat in the OS retry loop for ~2 minutes and the
-/// caller's spinner never resolved — a login that hangs with no error and no
-/// log line. These bounds turn that into a surfaced failure. The transport
-/// error text is preserved in the returned message (previously discarded by
-/// `map_err(|_| "… unreachable")`), so a DNS/TLS/timeout cause is visible.
+/// Both bounds are load-bearing: without a connect timeout, a phone network
+/// (captive portal, IPv6-first DNS, a blocked edge) parks the TCP connect in
+/// the OS retry loop for ~2 minutes while the caller's spinner never
+/// resolves — a login that hangs with no error and no log line; without an
+/// overall timeout a stalled response body hangs just as silently. Both turn
+/// into a surfaced failure. The transport error text is preserved in the
+/// returned message, so a DNS/TLS/timeout cause stays visible.
 pub fn worker_client() -> reqwest::Client {
-    reqwest::Client::builder()
+    kawai_http_client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .unwrap_or_else(|_| kawai_http_client::client())
 }
 
 /// Transport-error message that keeps the historical prefix (callers and
@@ -915,12 +915,10 @@ mod tests {
         }
     }
 
-    /// Regression: every worker call used `reqwest::Client::new()` (no
-    /// connect/overall timeout), so an unreachable worker on a phone network
-    /// left the login spinner running for the OS TCP retry window with no
-    /// error surfaced. Behavioral check: a server that ACCEPTS the connection
-    /// and never replies must fail with the transport error instead of hanging
-    /// — `start_paused` lets the runtime auto-advance to the client timeout.
+    /// A worker call must never hang: a server that ACCEPTS the connection and
+    /// never replies must fail with the transport error instead of parking the
+    /// login spinner for the OS TCP retry window. Behavioral check —
+    /// `start_paused` lets the runtime auto-advance to the client timeout.
     #[tokio::test(start_paused = true)]
     async fn worker_client_times_out_on_a_stalled_worker() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");

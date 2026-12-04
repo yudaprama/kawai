@@ -198,7 +198,7 @@ async fn download_inner(
     // The shared worker_client caps at 30s TOTAL — far under a GB-scale APK.
     // This client keeps only a connect timeout; the body runs as long as it
     // makes progress.
-    let client = reqwest::Client::builder()
+    let client = kawai_http_client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("download client build failed: {e}"))?;

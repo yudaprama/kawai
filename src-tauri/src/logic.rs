@@ -433,7 +433,7 @@ pub async fn ensure_model() -> Result<String, LogicError> {
         .map(|m| m.len())
         .unwrap_or(0);
 
-    let client = reqwest::Client::builder()
+    let client = kawai_http_client::builder()
         .build()
         .map_err(|e| LogicError::ModelDownload(format!("reqwest client: {e}")))?;
 
