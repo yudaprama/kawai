@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "binance-sdk"
-version = "69.2.3"
+version = "81.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1777,7 +1777,6 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
- "kawai-http-client",
  "once_cell",
  "rand 0.8.7",
  "regex",

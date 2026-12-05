@@ -805,8 +805,9 @@ jobs:
     # The old 6-smoke duplicated set exceeded the old 30-min cap on a slow
     # runner (run 40443508677, 2026-10-27); the partitioned four-smoke set
     # leaves ample headroom — kept generous because the model download
-    # alone is 3.5 GB.
-    timeout-minutes: 45
+    # alone is 3.5 GB, and a dylib-cache miss now rebuilds the bazel artifact
+    # here (~15-30 min) instead of failing the job outright.
+    timeout-minutes: 75
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -844,6 +845,22 @@ jobs:
           save-always: true
           key: litert-lib-linux-x86_64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/prebuilt/linux_x86_64/*.so') }}
 
+      # A cache MISS here is not an error: `needs: linux-build` guarantees the
+      # job RAN, not that its save landed. A save loses the reservation race
+      # whenever a concurrent run (a push landing while linux-build is still
+      # compiling) reserves the same key, and eviction under the repo cache
+      # quota does the rest — run 47272133122: linux-build logged "Unable to
+      # reserve cache … another job may be creating this cache" and this job
+      # died on `rust-lld: error: unable to find library -llitert-lm`.
+      # Build the set locally on a miss, exactly like linux-build does.
+      - name: Mount bazel cache
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-x86_64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-linux-x86_64-
+
       # Same link/bindgen toolchain as linux-build — the smoke binaries link
       # the kawai lib (litert + binance + monad features).
       - name: Install system deps
@@ -858,13 +875,29 @@ jobs:
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 1000
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 1000
 
+      # Only on a dylib-cache miss — the same recipe linux-build runs, so a
+      # lost cache save costs this job the bazel build instead of the whole
+      # run. Kept AFTER the toolchain install because bazel needs clang-18.
+      - name: Build litert-lm shared library
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
+          mkdir -p ../../native
+          cp bazel-bin/c/liblitert-lm.so ../../native/
+          # Companion libraries are loaded at engine creation (dlopen of e.g.
+          # libGemmaModelConstraintProvider.so); stage them next to the main
+          # .so so LD_LIBRARY_PATH=<native> resolves them.
+          cp prebuilt/linux_x86_64/*.so ../../native/
+
       # ── Smoke 1: on-device streaming ──
       # The 3.5 GB fixture downloads per run, NOT cached: the repo's 10 GB
       # Actions-cache quota was thrashing (~12 GB demanded), which evicted the
       # litert dylibs within hours — linux-build rebuilt bazel nearly every
       # run and this job re-downloaded the model anyway (run 40443508677).
       # Freeing 3.5 GB lets the small high-value caches (dylibs, bazel, rust)
-      # survive; the HuggingFace download costs ~2-3 min against a 45-min
+      # survive; the HuggingFace download costs ~2-3 min against a 75-min
       # budget.
       - name: Download smoke model fixture
         run: |
