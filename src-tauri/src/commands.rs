@@ -1395,6 +1395,65 @@ pub async fn topup_iap_redeem(
     logic::topup::topup_iap_redeem(&token, &product_id, &purchase_token, &order_id).await
 }
 
+/// ── ManimGX animation lane (Generator panel) ────────────────────────────────
+/// Desktop-only (runtime-gated in `logic::manimgx`, never cfg-gated): first
+/// use provisions `uv` + managed CPython + ManimGX into the app data dir.
+/// Renders land in the per-user office Library. No web route — the lane has no
+/// web surface, a deliberate break of the two-wrappers invariant.
+
+/// Public RPC: device runtime state for the lane's setup card (`supported` is
+/// the desktop gate; `ready` is a file read, never a subprocess probe).
+#[tauri::command]
+pub fn manimgx_status() -> logic::manimgx::ManimgxStatus {
+    logic::manimgx::status()
+}
+
+/// Public streaming op: provision the runtime (uv → managed Python → ManimGX →
+/// verify). Idempotent — `ready` answers at once. `cancel_stream` aborts the
+/// download and any in-flight child.
+#[tauri::command]
+pub async fn manimgx_setup(
+    stream_id: String,
+    on_event: Channel<logic::manimgx::SetupEvent>,
+    registry: State<'_, StreamRegistry>,
+) -> Result<(), String> {
+    run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None).await
+}
+
+/// Auth streaming op: render one scene into the Library. Flat invoke args
+/// (the frontend's `streamOperation` spreads input at the top level).
+#[tauri::command]
+pub async fn manimgx_render(
+    session: State<'_, Session>,
+    stream_id: String,
+    on_event: Channel<logic::manimgx::RenderEvent>,
+    registry: State<'_, StreamRegistry>,
+    script: String,
+    scene: Option<String>,
+    resolution: Option<String>,
+    fps: Option<u32>,
+    preset: Option<String>,
+    crf: Option<u8>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let request = logic::manimgx::RenderRequest {
+        script,
+        scene,
+        resolution,
+        fps,
+        preset,
+        crf,
+    };
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::manimgx::render_stream(user_id, request),
+        None,
+    )
+    .await
+}
+
 /// ── App self-update (Android builds; sideload + Play channels) ─────────────
 /// Public ops — the check runs at launch, possibly before sign-in (same as
 /// the desktop updater plugin). `logic::update` owns manifest + download;

@@ -211,6 +211,14 @@ tracing = "0.1"
 # stderr tee for file logging (logging.rs). Unix only.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The pinned `uv` release archive is a tar.gz everywhere but Windows
+# (logic/manimgx.rs).
+tar = "0.4"
+flate2 = "1"
+
+# Windows ships the same runtime as a .zip.
+[target.'cfg(windows)'.dependencies]
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 
 # Android TLS: reqwest's `rustls` feature verifies against the Android system
 # cert store through rustls-platform-verifier, which panics on first use

@@ -6571,6 +6571,7 @@ dependencies = [
  "dotenvy",
  "entertainment",
  "finance",
+ "flate2",
  "food_drink",
  "futures-core",
  "futures-util",
@@ -6637,6 +6638,7 @@ dependencies = [
  "sha2 0.10.9",
  "sports",
  "supertonic",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -6660,6 +6662,7 @@ dependencies = [
  "webread",
  "whatlang",
  "youtube_transcript",
+ "zip 8.6.0",
 ]
 
 [[package]]

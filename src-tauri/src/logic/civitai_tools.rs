@@ -53,7 +53,7 @@ use kawai_tools::{terr, AgentTool, ToolError, ToolSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::logic::{civitai, local_auth};
+use crate::logic::{civitai, local_auth, manimgx_tools};
 
 /// Agent id — the catalog entry served by `list_agents`.
 pub const ID: &str = "builtin.generator";
@@ -974,12 +974,30 @@ fn build_tools(context: &AgentContext<'_>, _remote_configured: bool) -> Option<T
     toolset(context.user_id)
 }
 
-/// The generation toolset for one user, or `None` when generation cannot run:
-/// no baked API key, or no session bearer to gate the spend with. A missing
-/// bearer is a transport fact (desktop persists it, `kawai-web` has no
-/// per-request file), so the agent is served without generation tools there
-/// instead of offering calls that can only fail.
+/// The generation toolset for one user, or `None` when neither lane can run.
+/// The Civitai slice needs a baked API key plus a session bearer to gate the
+/// spend with; the animation slice needs an installed ManimGX runtime. A
+/// missing bearer is a transport fact (desktop persists it, `kawai-web` has no
+/// per-request file), so the agent is served without those tools there instead
+/// of offering calls that can only fail.
 pub fn toolset(user_id: &str) -> Option<ToolSet> {
+    let mut set = match civitai_generation_toolset(user_id) {
+        Some(set) => set,
+        None => ToolSet::default(),
+    };
+    if let Some(mut animation) = manimgx_tools::toolset(user_id) {
+        set.merge(&mut animation);
+    }
+    if set.get_tool_definitions().is_empty() {
+        None
+    } else {
+        Some(set)
+    }
+}
+
+/// The Civitai slice alone — [`toolset`] wraps it together with the animation
+/// lane.
+fn civitai_generation_toolset(user_id: &str) -> Option<ToolSet> {
     if !civitai::civitai_api_key_status().configured {
         return None;
     }
@@ -1029,7 +1047,10 @@ fn build(user_id: &str, bearer: &str) -> ToolSet {
 /// is never used. The runtime per-user gate (`toolset`) stays the only
 /// dispatch surface; the catalog only makes the tools DISCOVERABLE.
 pub fn catalog_toolset() -> ToolSet {
-    build("catalog-check", "catalog-stub-bearer")
+    let mut set = build("catalog-check", "catalog-stub-bearer");
+    let mut animation = manimgx_tools::catalog_toolset();
+    set.merge(&mut animation);
+    set
 }
 
 /// Return the built-in Generator definition.
@@ -1037,7 +1058,7 @@ pub fn definition() -> AgentDefinition {
     AgentDefinition {
         id: ID,
         name: "Generator",
-        description: "Generate images, video, music and 3D models from a description.",
+        description: "Generate images, video, music and 3D models from a description, and render Manim animations.",
         tools: true,
         enabled: true,
         persona: PERSONA,
@@ -1052,9 +1073,12 @@ pub fn definition() -> AgentDefinition {
             IMAGE_TOOL | VIDEO_SUBMIT | MUSIC_SUBMIT | MODEL3D_SUBMIT => {
                 Some(AgentCapability::Confirmation)
             }
+            tool if manimgx_tools::is_tool(tool) => Some(AgentCapability::Confirmation),
             _ => None,
         },
-        confirmation_for_tool: confirmation,
+        confirmation_for_tool: |tool, args| {
+            confirmation(tool, args).or_else(|| manimgx_tools::confirmation(tool, args))
+        },
         summary_directive: None,
     }
 }
@@ -1187,9 +1211,10 @@ mod tests {
         assert_eq!(resolver(VIDEO_FETCH), None);
 
         // The bearer gate never fails open: a user with no stored session
-        // token gets no generation tools at all (the same answer the web
-        // transport always gets).
-        assert!(toolset("no-such-user-has-no-token-file").is_none());
+        // token gets no CIVITAI generation tools at all (the same answer the
+        // web transport always gets). Pinned on the Civitai slice — `toolset`
+        // legitimately turns Some when the animation runtime is installed.
+        assert!(civitai_generation_toolset("no-such-user-has-no-token-file").is_none());
     }
 
     /// The still-running envelope is what the model loops on — its shape is a

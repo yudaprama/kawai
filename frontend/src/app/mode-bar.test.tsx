@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { ModePills } from "./mode-bar";
+import { visibleAppModes } from "./modes";
 
 /**
  * The mode bar is the app's only top-level switcher, so its contract is the
@@ -56,5 +57,22 @@ describe("ModePills", () => {
 
   it("exposes the switcher as a labelled navigation region", () => {
     expect(bar("image")).toContain('aria-label="Modes"');
+  });
+
+  it("offers the Animation lane only where the renderer exists", () => {
+    // Desktop ships the local Python runtime; mobile and web do not. The
+    // default argument is the live platform check, so jsdom (target "web")
+    // must drop the pill with no second argument.
+    expect(visibleAppModes(true, true)).toContain("animation");
+    expect(visibleAppModes(true, false)).not.toContain("animation");
+    expect(visibleAppModes(true)).not.toContain("animation");
+    // Gating one lane never hides another.
+    expect(visibleAppModes(false, false)).toEqual(["text", "image", "video", "audio", "model3d"]);
+  });
+
+  it("keeps Animation out of the rendered web bar", () => {
+    const html = bar("text");
+    expect(html).not.toContain(">Animation</span>");
+    expect(html).not.toContain('aria-label="Animation"');
   });
 });

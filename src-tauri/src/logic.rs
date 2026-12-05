@@ -665,6 +665,12 @@ pub mod civitai;
 // lanes as agent-callable `AgentTool`s. Composition root, so it lives beside
 // the other agent registries rather than in a domain crate.
 pub mod civitai_tools;
+// The animation lane of the Generator panel: a Manim scene renderer with a
+// self-provisioning runtime (pinned `uv` + managed CPython + ManimGX wheel in
+// the app data dir) and its one agent tool. Desktop hosts only — runtime-gated
+// (see manimgx.rs), and stored artifacts land in the office Library.
+pub mod manimgx;
+pub mod manimgx_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

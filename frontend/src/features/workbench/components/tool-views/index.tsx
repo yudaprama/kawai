@@ -80,6 +80,7 @@ import {
   renderCivitaiWorkflow,
   renderCivitaiSubmit,
 } from "@/components/ai-elements/tool-renderers/media-generation";
+import { renderMediaAnimation } from "@/components/ai-elements/tool-renderers/media-animation";
 import {
   renderDataChart,
   renderDataImport,
@@ -347,6 +348,7 @@ const registry: Record<string, StepView> = {
   media_video_submit: (p) => renderCivitaiSubmit(p),
   media_music_submit: (p) => renderCivitaiSubmit(p),
   media_model3d_submit: (p) => renderCivitaiSubmit(p),
+  media_animation_render: (p) => renderMediaAnimation(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)
   venue_fills_import: (p) => renderVenueFillsImport(p),

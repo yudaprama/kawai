@@ -211,6 +211,11 @@ pub fn run() {
         commands::update_check,
         commands::update_download_and_install,
         commands::update_open_store,
+        // ManimGX animation lane — desktop-only at RUNTIME (see logic/manimgx.rs),
+        // so the commands stay registered on every target.
+        commands::manimgx_status,
+        commands::manimgx_setup,
+        commands::manimgx_render,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

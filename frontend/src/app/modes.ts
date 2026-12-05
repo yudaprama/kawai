@@ -1,28 +1,36 @@
 import type { TranslationKey } from "@/lib/i18n";
+import { platform } from "@/platform";
 
 /**
  * The app's top-level surfaces — the `ModeBar` row every screen carries.
  *
  * One axis, not two: `text` IS the Workbench (goal composer + deliverable),
  * `coding` is the vibe-coding page (workspace picker + agent chat), and the
- * other four are the media generation lanes. Assets (Wiki, Wallet, Top Up,
+ * other five are the media generation lanes. Assets (Wiki, Wallet, Top Up,
  * Connections…) are a separate, deeper layer reached from the account
- * cluster — they are deliberately NOT modes, so the bar stays six wide
- * instead of fourteen.
+ * cluster — they are deliberately NOT modes.
  */
-export const APP_MODES = ["text", "coding", "image", "video", "audio", "model3d"] as const;
+export const APP_MODES = ["text", "coding", "image", "video", "animation", "audio", "model3d"] as const;
 export type AppMode = (typeof APP_MODES)[number];
 
-/** Modes the bar actually shows. `coding` is feature-gated end to end: the
- *  backend registers `builtin.coder` with `tools: false` (an unavailable
- *  placeholder) until the `code` cargo feature ships, and the bar must not
- *  light a pill whose whole surface would be a dead end. Release builds
- *  without the feature therefore show the five-pill bar. */
-export const visibleAppModes = (codingAvailable: boolean): readonly AppMode[] =>
-  codingAvailable ? APP_MODES : APP_MODES.filter((mode) => mode !== "coding");
+/** The animation lane renders with a local Python runtime, which only the
+ *  desktop build ships — mobile and web must not offer a pill that can only
+ *  dead-end on an unsupported error. */
+export const animationAvailable = (): boolean => platform.target === "desktop";
 
-/** The four generation lanes — `AppMode` minus the Workbench and Coding. */
-export const MEDIA_MODES = ["image", "video", "audio", "model3d"] as const;
+/** Modes the bar actually shows. Two lanes are feature-gated end to end:
+ *  `coding` needs the backend's `builtin.coder` (the bar must not light a
+ *  pill whose whole surface would be a dead end), and `animation` needs the
+ *  desktop-only local renderer. Release builds without the code feature and
+ *  every web/mobile build therefore show a narrower bar. */
+export const visibleAppModes = (
+  codingAvailable: boolean,
+  animationsAvailable: boolean = animationAvailable(),
+): readonly AppMode[] =>
+  APP_MODES.filter((mode) => (mode !== "coding" || codingAvailable) && (mode !== "animation" || animationsAvailable));
+
+/** The five generation lanes — `AppMode` minus the Workbench and Coding. */
+export const MEDIA_MODES = ["image", "video", "animation", "audio", "model3d"] as const;
 export type MediaMode = (typeof MEDIA_MODES)[number];
 
 export const isMediaMode = (mode: AppMode): mode is MediaMode => mode !== "text" && mode !== "coding";
@@ -33,6 +41,7 @@ export const MODE_ICON: Record<AppMode, string> = {
   coding: "code",
   image: "image",
   video: "video",
+  animation: "clapperboard",
   audio: "music",
   model3d: "box",
 };
@@ -48,6 +57,7 @@ export const MODE_LABEL: Record<AppMode, TranslationKey> = {
   coding: "modeBar.coding",
   image: "modeBar.image",
   video: "modeBar.video",
+  animation: "modeBar.animation",
   audio: "modeBar.audio",
   model3d: "modeBar.model3d",
 };

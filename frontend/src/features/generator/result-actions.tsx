@@ -26,6 +26,19 @@ export function mediaToken(prompt: string, fileId: string, name: string): string
 }
 
 /**
+ * Save a stored office file to the device. Shared by every result card so the
+ * blob path (never a base64 data URL — a multi-MB video must not double into
+ * the JS heap on a phone) stays one implementation.
+ */
+export async function saveStoredFile(fileId: string, fileName: string) {
+  const res = await call<ReadFileResult>("office_read_file", { fileId });
+  // Blob URL, not a base64 data: URL — a multi-MB video/3D result must not
+  // double into the JS heap on a phone just to be saved. Mobile opens the
+  // system save sheet instead of a download.
+  return platform.saveBlob(new Blob([base64ToBytes(res.dataBase64)], { type: res.mime }), fileName);
+}
+
+/**
  * A result caption is one line of a tile that can be 185px wide, and a
  * generated prompt is routinely 300+ characters (booru tag soup). Cut at a
  * word boundary so the tail stays readable instead of slicing a tag in half;
@@ -134,11 +147,7 @@ export function ResultActions({
     if (downloading) return;
     setDownloading(true);
     try {
-      const res = await call<ReadFileResult>("office_read_file", { fileId });
-      // Blob URL, not a base64 data: URL — a multi-MB video/3D result must
-      // not double into the JS heap on a phone just to be saved. Mobile opens
-      // the system save sheet instead of a download.
-      const outcome = await platform.saveBlob(new Blob([base64ToBytes(res.dataBase64)], { type: res.mime }), fileName);
+      const outcome = await saveStoredFile(fileId, fileName);
       if (outcome === "saved") toast.success(t("common.savedToDevice"));
       else if (outcome === "failed") toast.error(t("common.downloadFailed"));
     } catch (e) {

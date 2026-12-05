@@ -46,6 +46,7 @@ import {
 import { GenerateFooter, publishMediaDebit } from "./generate-footer";
 import { usePromptAudit, auditRefuseKey, auditWarningKey } from "./use-prompt-audit";
 import { MusicGenerator } from "./music-generator";
+import { AnimationGenerator } from "./animation-generator";
 import { Model3dGenerator } from "./model3d-generator";
 import { Masonry, useColumnCount } from "./masonry";
 import { type PickerGroup, type PickerItem, PickerMenu } from "./picker-menu";
@@ -1578,15 +1579,18 @@ function ImageGenerator() {
 }
 
 /**
- * The media surface the mode bar opens. The four lanes are fully separate
+ * The media surface the mode bar opens. The five lanes are fully separate
  * panels (own form state, own results storage) and exactly one mounts at a
  * time — a lane's in-flight job survives a switch because it lives in
- * localStorage and its poll loop resumes from that record on remount.
+ * localStorage and its poll loop resumes from that record on remount. The
+ * animation lane has no job/poll: its render stream is local and fast enough
+ * that leaving the mode cancels it.
  */
 export function GeneratorPage({ lane }: { lane: MediaMode }) {
   if (lane === "video") return <VideoGenerator />;
   if (lane === "audio") return <MusicGenerator />;
   if (lane === "model3d") return <Model3dGenerator />;
+  if (lane === "animation") return <AnimationGenerator />;
   return <ImageGenerator />;
 }
 
