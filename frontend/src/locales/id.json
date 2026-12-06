@@ -5,7 +5,9 @@
     "downloading": "Mengunduh pembaruan… {{percent}}%",
     "openStore": "Perbarui lewat Play Store",
     "installing": "Membuka penginstal…",
-    "installPermission": "Izinkan “Install aplikasi tidak dikenal” untuk kawai di layar yang baru dibuka, lalu ketuk Perbarui lagi."
+    "installPermission": "Izinkan “Install aplikasi tidak dikenal” untuk kawai di layar yang baru dibuka, lalu ketuk Perbarui lagi.",
+    "installFailed": "Instal pembaruan gagal.",
+    "installHint": "Kalau macOS menolak (“was prevented from modifying apps”), izinkan kawai di System Settings → Privacy & Security → App Management, lalu ketuk Perbarui lagi."
   },
   "reportAI": {
     "title": "Laporkan output AI",

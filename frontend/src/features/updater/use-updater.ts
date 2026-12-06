@@ -109,6 +109,13 @@ async function install(update: Update) {
   } catch (err) {
     toast.dismiss(id);
     logWarn("[updater] install failed:", err);
+    // A TCC denial (macOS App Management: the updater replaces our own bundle
+    // in /Applications) otherwise fails the install with NO user-visible
+    // signal — the app just silently stops updating. The log line above is
+    // app.log-only; this toast is the only place the user learns why.
+    toast.error(translate(getLocale(), "updater.installFailed"), {
+      description: translate(getLocale(), "updater.installHint"),
+    });
   }
 }
 

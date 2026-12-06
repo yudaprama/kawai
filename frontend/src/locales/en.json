@@ -5,7 +5,9 @@
     "downloading": "Downloading update… {{percent}}%",
     "openStore": "Update via Play Store",
     "installing": "Opening the installer…",
-    "installPermission": "Allow “Install unknown apps” for kawai in the screen just opened, then tap Update again."
+    "installPermission": "Allow “Install unknown apps” for kawai in the screen just opened, then tap Update again.",
+    "installFailed": "Update install failed.",
+    "installHint": "If macOS blocked it (“was prevented from modifying apps”), allow kawai in System Settings → Privacy & Security → App Management, then tap Update again."
   },
   "reportAI": {
     "title": "Report AI output",
