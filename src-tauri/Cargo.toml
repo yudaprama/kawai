@@ -306,8 +306,11 @@ release-android = ["release-desktop"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
 # through Play Billing, so this build's UI swaps the QRIS panel for the IAP
-# one (`topup_iap_available` gates the frontend branch).
-release-android-play = ["release-android", "iap"]
+# one (`topup_iap_available` gates the frontend branch). Play policy also
+# bans sexually explicit content: `civitai/sfw` clamps the Civitai galleries
+# to PG|PG13 (browsingLevel=3, `civitai::gallery_browsing_level`) and drops
+# rows Civitai rated above Soft (`civitai::hit_gallery_allowed`).
+release-android-play = ["release-android", "iap", "civitai/sfw"]
 # IAP top-up channel (tauri-plugin-iap: Play Billing on Android). Never
 # enabled on desktop/web — `release-android-play` is its only consumer.
 iap = ["dep:tauri-plugin-iap"]

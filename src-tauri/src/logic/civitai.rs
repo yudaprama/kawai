@@ -470,11 +470,14 @@ async fn ranked_checkpoint_versions(
                         )
                 })
                 .map(|version| {
-                    let cover_url = version
-                        .images
-                        .as_ref()
-                        .and_then(|images| images.first())
-                        .and_then(|image| image.url.clone());
+                    // Store builds (Play): the first showcase image Civitai
+                    // rated None/Soft wins; other builds keep images[0].
+                    let cover_url = version.images.as_ref().and_then(|images| {
+                        images
+                            .iter()
+                            .find(|image| civitai::model_image_gallery_allowed(image))
+                            .and_then(|image| image.url.clone())
+                    });
                     (
                         version
                             .stats
@@ -593,6 +596,10 @@ pub async fn civitai_template_gallery() -> Result<Vec<TemplatePreset>, String> {
             for hit in hits {
                 if family_tiles >= TEMPLATE_PER_FAMILY || presets.len() >= TEMPLATE_MAX {
                     break;
+                }
+                // Store builds (Play) drop rows Civitai rated above Soft.
+                if !civitai::hit_gallery_allowed(&hit) {
+                    continue;
                 }
                 // Authors who stripped their generation data are useless as
                 // templates.
@@ -840,6 +847,10 @@ pub async fn civitai_video_template_gallery() -> Result<Vec<VideoTemplatePreset>
             if hit.r#type.as_deref() != Some("video") {
                 continue;
             }
+            // Store builds (Play) drop rows Civitai rated above Soft.
+            if !civitai::hit_gallery_allowed(&hit) {
+                continue;
+            }
             let Some(meta) = hit.meta.clone() else { continue };
             // `workflow` marks a clip civitai's own orchestrator generated
             // (`engine` is ComfyUI-recipe-only these days) and must be
@@ -1078,6 +1089,10 @@ pub async fn civitai_music_template_gallery() -> Result<Vec<MusicTemplatePreset>
         for hit in hits {
             if presets.len() >= MUSIC_TEMPLATE_MAX {
                 break;
+            }
+            // Store builds (Play) drop rows Civitai rated above Soft.
+            if !civitai::hit_gallery_allowed(&hit) {
+                continue;
             }
             let Some(meta) = hit.meta.clone() else { continue };
             // The form validates `length <= promptMax` per engine (2000 for
