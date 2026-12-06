@@ -173,7 +173,7 @@ pub async fn merged_definitions() -> Result<Vec<ToolDefinition>, String> {
         // is exactly how the catalog drifted out of coverage before.
         let set = set.ok_or_else(|| format!(
             "domain toolset `{label}` could not be built — check that its cargo feature is enabled \
-             (expected: --features litert,binance,codegraph,monad,accounting) and its env is present"
+             (run with --features catalog-seed) and its env is present"
         ))?;
         match &mut merged {
             Some(base) => base.merge(&mut { set }),

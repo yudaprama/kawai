@@ -2188,10 +2188,12 @@ async fn open_synced_catalog(
             tracing::error!(
                 component = "tool-catalog",
                 "local replica is EMPTY (sync failed or the shared catalog \
-                 is unseeded) — planner restricted to core tools; re-seed with \
-                 `--example seed_tool_catalog --features litert,binance,monad,code` using the \
-                 ADMIN token (KAWAI_TURSO_WRITE_TOKEN); verify with \
-                 `--example tool_catalog_drift_check` on the data_read client token"
+                 is unseeded) — planner restricted to core tools; dispatch \
+                 .github/workflows/catalog-seed.yml (or run \
+                 `--example seed_tool_catalog --features catalog-seed` against \
+                 a local sqld with the ADMIN token KAWAI_TURSO_WRITE_TOKEN); \
+                 verify with `--example tool_catalog_drift_check \
+                 --features catalog-seed`"
             );
             None
         }

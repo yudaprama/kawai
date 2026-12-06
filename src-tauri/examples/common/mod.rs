@@ -58,6 +58,7 @@ pub async fn build_merged_definitions() -> Result<Vec<kawai_tools::ToolDefinitio
         user_id: "seed",
         session_id: 0,
         sql_profiles: Some(sql_profiles.as_slice()),
+        code_workspace_root: None,
     };
     let mut merged: Option<kawai_tools::ToolSet> = None;
     for set in [

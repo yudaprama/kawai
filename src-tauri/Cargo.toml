@@ -312,6 +312,28 @@ release-android-play = ["release-android", "iap"]
 # enabled on desktop/web — `release-android-play` is its only consumer.
 iap = ["dep:tauri-plugin-iap"]
 
+# ── Tool-catalog seed/drift feature set ─────────────────────────────────────
+# `examples/catalog_composition.rs` builds EVERY domain toolset and fails fast
+# on one whose feature is missing (a silently skipped domain is exactly how the
+# catalog drifted out of coverage), so the seeder, the drift gate and
+# .github/workflows/catalog-seed.yml all run under this ONE alias instead of a
+# hand-copied list: `--features catalog-seed`.
+# Dev-only tiers (`code`, `scout`, `codegraph`) and `monad` ride along on
+# purpose — the catalog is global curation and must cover what any desktop
+# build can dispatch, not just what one release bundler ships. `tts` is absent:
+# nothing on the catalog path links its MNN.
+catalog-seed = [
+    "litert",
+    "binance",
+    "accounting",
+    "security",
+    "neurosploit",
+    "monad",
+    "code",
+    "scout",
+    "codegraph",
+]
+
 [[bin]]
 name = "kawai"
 path = "src/main.rs"

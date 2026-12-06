@@ -1,5 +1,6 @@
-//! Seed the SHARED tool catalog (Turso) with the supervisor's merged tool
-//! definitions (same composition the planner sees in `auto` mode).
+//! Seed the SHARED tool catalog (the sqld behind `catalog.kawai.pro`) with the
+//! supervisor's merged tool definitions (same composition the planner sees in
+//! `auto` mode).
 //!
 //! Idempotent and incremental: re-running with a wider feature set adds the
 //! missing tools; existing rows are upserted in place. Pass `--prune` to also
@@ -13,23 +14,24 @@
 //! `tool_catalog_drift_check.rs` — exactly one copy).
 //!
 //! Requires:
-//!   --features litert,binance,monad,accounting
-//!                            (the domain tool builders are feature-gated;
-//!                             every feature that the runtime registry can
-//!                             include MUST be on here, or its tools silently
-//!                             drop out of the catalog)
+//!   --features catalog-seed  (the union of every domain toolset the
+//!                            composition builds — the domains are
+//!                            feature-gated and a missing one fails the build
+//!                            fast instead of silently dropping its tools)
 //!   KAWAI_TURSO_DB_URL       (from .env; the shared catalog —
-//!                             libsql://libsql://kawai-tool-catalog-yudapramad.aws-ap-south-1.turso.io;
-//!                             env overrides the baked constants)
+//!                             env overrides the baked constant)
 //!   KAWAI_TURSO_WRITE_TOKEN  (legacy name) — the ADMIN token. The shared
 //!                             catalog is read-only for every client: their
 //!                             token carries perm=[all: data_read] and the
 //!                             server rejects every write. Without an
 //!                             admin token the upsert fails SQLITE_AUTH.
 //!
-//! Usage: runs locally on the user's explicit request — it is a heavy build.
-//!   No local process is needed: the catalog is hosted. `--prune` changes
-//!   what EVERY user sees, so read the drift check output before running it.
+//! Usage: CI runs it on a green `ci` on main — .github/workflows/catalog-seed.yml
+//!   (`workflow_dispatch` there adds `--prune`). Running it here is for a local
+//!   sqld (scripts/sqld/run-local.sh) and needs the heavy compile + the
+//!   on-device embedder. No local process is needed for the hosted catalog.
+//!   `--prune` changes what EVERY user sees, so read the drift check output
+//!   before running it.
 
 #[path = "catalog_composition.rs"]
 mod composition;
@@ -41,7 +43,7 @@ fn main() {
     common::run_async("seed_tool_catalog", run());
     #[cfg(not(feature = "litert"))]
     {
-        eprintln!("[seed_tool_catalog] FAIL: rebuild with --features litert (domain tool builders are litert-gated)");
+        eprintln!("[seed_tool_catalog] FAIL: rebuild with --features catalog-seed (the domain tool builders are feature-gated)");
         std::process::exit(1);
     }
 }
@@ -109,7 +111,13 @@ async fn run() -> Result<(), String> {
                     kind: composition::catalog_kind(&def.name).to_string(),
                     name: def.name,
                     description: def.description,
-                    input_schema: def.parameters.to_string(),
+                    // Canonical (key-sorted) schema text: with `serde_json`'s
+                    // `preserve_order` enabled repo-wide, `to_string()` depends
+                    // on which crates are in the graph. Storing the canonical
+                    // form keeps the row text a function of the schema.
+                    input_schema: kawai_tool_catalog::canonical_schema(
+                        &def.parameters.to_string(),
+                    ),
                 },
                 embedding,
             )
@@ -128,6 +136,8 @@ async fn run() -> Result<(), String> {
     }
 
     let catalog = kawai_tool_catalog::Catalog::open_remote(&cfg).await?;
+    // A direct remote connection has nothing to replicate from: this call is a
+    // no-op kept for the log line (it answers "0 frames" on a remote db).
     let synced = catalog.sync().await.unwrap_or(0);
     println!("[seed] replica sync: {synced} frames applied");
 
@@ -142,8 +152,8 @@ async fn run() -> Result<(), String> {
     }
 
     println!(
-        "[seed] DONE at {}. Verify with the data_read client token:\n  \
-         turso db shell kawai-tool-catalog --command 'SELECT COUNT(*) FROM tool_catalog'",
+        "[seed] DONE at {}. Verify with the drift gate:\n  \
+         cargo run --example tool_catalog_drift_check --features catalog-seed",
         cfg.url
     );
     Ok(())

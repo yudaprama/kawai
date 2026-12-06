@@ -1,0 +1,313 @@
+name: catalog-seed
+
+# Seed the SHARED planner tool catalog (the sqld behind catalog.kawai.pro)
+# from the tool definitions of a tree the gates actually passed.
+#
+# Trigger: `ci` concluding GREEN on main. The catalog is the planner's ONLY
+# discovery path — a tool missing from it can never be planned, and a row for
+# a tool this tree no longer has plans steps that fail validation — so it
+# tracks main instead of a human's memory. The checkout is the ci run's own
+# head_sha: the seeded tree is the one the gates validated, not whatever main
+# looks like a minute later.
+#
+# A green ci does NOT imply a write. The job first diffs this tree's merged
+# toolset against the catalog (`tool_catalog_drift_check -- --probe`, per-row
+# content hash: name + description + input schema + kind) and SEEDS ONLY WHEN
+# THERE IS A DIFF. Most pushes touch nothing the planner discovers, and a
+# no-op seed would still re-embed every row and churn every device replica.
+#
+# An AUTOMATIC run upserts only (add/update). `--prune` deletes rows for tools
+# this tree no longer has, i.e. it takes tools away from every device, so it
+# runs only from a manual dispatch with the box checked, on main, with the log
+# in front of a human. (A diff with stale rows only is therefore a WARNING on
+# the automatic path — the rows stay until someone prunes them.)
+#
+# Needs (values/locations: CREDENTIALS.md §2):
+#   secret   KAWAI_TURSO_WRITE_TOKEN — the SEED/admin token. Client tokens are
+#            data_read and answer SQLITE_AUTH on write.
+#   variable CATALOG_SEED_URL        — optional; defaults to
+#            https://catalog.kawai.pro (the kawai-catalog tunnel in front of
+#            the dev-machine sqld). That host must be reachable: a down host
+#            fails this run instead of leaving the catalog silently stale.
+#
+# The write is verified by the drift gate afterwards (coverage), and the job
+# only WARNS about rows the automatic path is not allowed to delete.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      prune:
+        description: "Delete rows for tools this tree no longer has (takes tools from EVERY user)"
+        type: boolean
+        default: false
+      dump:
+        description: "Upload the seeded rows as an apply-anywhere .sql artifact"
+        type: boolean
+        default: true
+
+# One shared database: runs QUEUE, never cancel. A cancelled run mid-upsert
+# leaves the catalog half-updated (each chunk is its own transaction), and two
+# seeds must never interleave.
+concurrency:
+  group: catalog-seed
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: macos-26
+    # Cold feature set + dylib-cache-miss bazel build, then the seed itself.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    # workflow_run also fires for PR runs and for manually dispatched ci runs —
+    # neither is a blessed main tree. A manual dispatch is the deliberate path,
+    # but it publishes to every device, so it stays on main too.
+    if: |
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      # Explicit, not the baked constant: CI must never fall back to whatever
+      # URL a local .env generation left in kawai-vault.
+      KAWAI_TURSO_DB_URL: ${{ vars.CATALOG_SEED_URL || 'https://catalog.kawai.pro' }}
+      KAWAI_TURSO_WRITE_TOKEN: ${{ secrets.KAWAI_TURSO_WRITE_TOKEN }}
+      # Manual dispatch only — the dump is a review artifact for the
+      # destructive path, not a per-push 4 MB upload.
+      KAWAI_SEED_DUMP: ${{ github.event_name == 'workflow_dispatch' && '/tmp/catalog-seed.sql' || '' }}
+      PRUNE: ${{ github.event.inputs.prune == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+
+      # No replica cache on purpose. The drift gate's embedded replica lives at
+      # `<data_root>/tool-catalog`, and a headless run resolves the data root to
+      # `std::env::temp_dir()/kawai` — i.e. `$TMPDIR`, not `/tmp` on a macOS
+      # runner. A cache step pinned to `/tmp/kawai/tool-catalog` would never hit
+      # (ci.yml's identical step has never saved an entry), so this pays one
+      # fresh bootstrap of a few hundred rows instead of carrying a path that
+      # only looks cached.
+
+      - name: Init submodules (recursive — bindgen needs nested LiteRT-LM headers)
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+
+      # Same dylib recipe (and cache key) as ci.yml's macos jobs: the seeder
+      # links the on-device embedder, so it needs the engine dylibs.
+      - name: LiteRT-LM dylib cache key
+        id: litert-lib-key
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C cognee-litert-lm/vendor/LiteRT-LM rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore litert-lm dylibs
+        id: litert-lib
+        uses: actions/cache@v4
+        with:
+          path: cognee-litert-lm/native
+          key: litert-lib-macos26-arm64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('scripts/bundle-litert-dylibs.sh') }}
+
+      - name: Mount bazel cache
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            /private/var/tmp/_bazel_runner
+          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-macos26-arm64-
+
+      - name: Build litert-lm dylib
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm --config=macos_arm64 --jobs=6
+          mkdir -p ../../native
+          cp bazel-bin/c/liblitert-lm.dylib ../../native/
+          install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
+          bash ../../../scripts/bundle-litert-dylibs.sh
+
+      # A missing secret must be loud: the job exists to keep the catalog
+      # current, and a silent skip would leave it frozen while ci stays green.
+      - name: Require the seed token
+        run: |
+          set -euo pipefail
+          if [ -z "${KAWAI_TURSO_WRITE_TOKEN}" ]; then
+            echo "::error::secret KAWAI_TURSO_WRITE_TOKEN is not set — the catalog cannot be seeded (CREDENTIALS.md §2)"
+            exit 1
+          fi
+
+      # Seed ONLY on a real diff. The catalog is global state every device
+      # searches, and a seed rewrites embeddings + churns every replica, so a
+      # tree whose definitions already match writes nothing. The probe compares
+      # per-row `content_hash` (name + description + input schema + kind) — the
+      # same fingerprint the partial seeder re-embeds on — so a changed
+      # DESCRIPTION counts: its stored vector was built from the old wording and
+      # would otherwise match that wording forever.
+      #
+      # An unreachable catalog FAILS here (set -e + pipefail) instead of being
+      # read as "no diff": the probe is the gate's evidence, and a shipped tree
+      # with an unsynced catalog is exactly the drift this workflow exists for.
+      - name: Check whether the catalog differs from this tree
+        id: diff
+        working-directory: src-tauri
+        env:
+          # `RemoteConfig` refuses a HALF env override, so the URL from the job
+          # env must be paired with a token here. sqld has no per-token
+          # permissions — the seed token reads as well.
+          KAWAI_TURSO_AUTH_TOKEN: ${{ secrets.KAWAI_TURSO_WRITE_TOKEN }}
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: |
+          set -euo pipefail
+          cargo run --example tool_catalog_drift_check --features catalog-seed -- --probe 2>&1 | tee /tmp/diff.log
+          if grep -q "DIFF: none" /tmp/diff.log; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::catalog already holds this tree's toolset — nothing to seed"
+            exit 0
+          fi
+          if ! grep -q "DIFF: " /tmp/diff.log; then
+            echo "::error::diff probe produced no verdict (see the log above)"
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # The seeded vectors must live in the SAME space plan-time queries embed
+      # in, so this is the local LiteRT EmbeddingGemma file — never a remote
+      # provider. Downloaded explicitly (resumable) so a HuggingFace hiccup
+      # fails HERE with a clear message instead of mid-seed, and so the model
+      # the rows were built with is one visible URL.
+      - name: Download embedding model fixture
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.kawai/models"
+          curl -fL --retry 3 --retry-all-errors --continue-at - \
+            -o "$HOME/.kawai/models/embeddinggemma-2-740m.litertlm" \
+            https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m.litertlm
+
+      # Idempotent upsert against the primary. Three attempts: the catalog host
+      # is a tunnel to a dev machine, so a transient connect/502 must not page
+      # anyone — and a retry after a partial chunk is safe because the upsert
+      # is `ON CONFLICT DO UPDATE`.
+      - name: seed_tool_catalog
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: src-tauri
+        env:
+          # Same dylib resolution as ci.yml's litert steps, per-step on purpose:
+          # the rust-cache key is computed from the step environment.
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: |
+          set -uo pipefail
+          prune_arg=""
+          if [ "${PRUNE}" = "true" ]; then prune_arg="--prune"; fi
+          echo "mode: prune=${PRUNE}  url=${KAWAI_TURSO_DB_URL}"
+          for attempt in 1 2 3; do
+            echo "── attempt ${attempt}/3 ──"
+            if cargo run --example seed_tool_catalog --features catalog-seed -- ${prune_arg} 2>&1 | tee /tmp/seed.log; then
+              exit 0
+            fi
+            echo "::warning::seed attempt ${attempt} failed — retrying in 20s"
+            sleep 20
+          done
+          echo "::error::seed_tool_catalog failed 3 times — catalog left at its last complete upsert"
+          exit 1
+
+      # Coverage gate: right after a write, the catalog must hold every added /
+      # changed row (the write did not land otherwise). Rows this tree no longer
+      # has only WARN — the automatic path is not allowed to delete them.
+      - name: Verify catalog coverage (drift gate)
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: src-tauri
+        env:
+          KAWAI_TURSO_AUTH_TOKEN: ${{ secrets.KAWAI_TURSO_WRITE_TOKEN }}
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: |
+          # `-e` stays OUT of the shell options on purpose: the drift check
+          # exits non-zero for STALE rows as well as missing ones, and a
+          # stale-only result must WARN here (this path is not allowed to
+          # delete) instead of failing the run. Adding `-e` would make every
+          # auto-seed red the moment one tool is renamed.
+          set -uo pipefail
+          cargo run --example tool_catalog_drift_check --features catalog-seed 2>&1 | tee /tmp/drift.log
+          if ! grep -q "local merged toolset" /tmp/drift.log; then
+            echo "::error::drift check produced no result (build failed or the catalog is unreachable) — see the log above"
+            exit 1
+          fi
+          if grep -q "DIFF: none" /tmp/drift.log; then
+            echo "::notice::catalog covers the merged toolset exactly"
+            exit 0
+          fi
+          # Parse the counts instead of matching messages: the verdict line is
+          # the one stable thing here ("DIFF: N added, N changed, N stale").
+          line=$(grep -m1 "DIFF: " /tmp/drift.log)
+          added=$(sed -E 's/.*DIFF: ([0-9]+) added.*/\1/' <<<"$line")
+          changed=$(sed -E 's/.*, ([0-9]+) changed.*/\1/' <<<"$line")
+          stale=$(sed -E 's/.*, ([0-9]+) stale.*/\1/' <<<"$line")
+          echo "after seed: ${added} added, ${changed} changed, ${stale} stale"
+          if [ "${added}" != "0" ] || [ "${changed}" != "0" ]; then
+            echo "::error::catalog still differs from this tree after the seed (${added} added, ${changed} changed) — the upsert did not land"
+            exit 1
+          fi
+          if [ "${stale}" != "0" ]; then
+            echo "::warning::catalog carries ${stale} row(s) for tools this tree no longer has — dispatch this workflow with 'prune' checked to remove them"
+            echo "::notice::every tool this tree can dispatch is written; ${stale} stale row(s) remain"
+            exit 0
+          fi
+          echo "::notice::catalog covers the merged toolset exactly"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Tool catalog seed"
+            echo ""
+            echo "- trigger: \`${{ github.event_name }}\` on \`${GITHUB_REF_NAME}\`"
+            echo "- prune: \`${PRUNE}\`"
+            echo "- url: \`${KAWAI_TURSO_DB_URL}\`"
+            echo "- changed (seeded): \`${{ steps.diff.outputs.changed }}\`"
+            echo ""
+            echo "**Diff probe**"
+            echo '```'
+            cat /tmp/diff.log 2>/dev/null || echo "(probe did not run)"
+            echo '```'
+            echo "**Seed**"
+            echo '```'
+            cat /tmp/seed.log 2>/dev/null || echo "(no diff — seed skipped)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload catalog dump (.sql)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.dump != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-seed-sql
+          path: /tmp/catalog-seed.sql
+          if-no-files-found: ignore
+          retention-days: 30

@@ -625,18 +625,39 @@ Full inventory: `grep -rhoE 'const NAME: &'"'"'static str = "[a-z_0-9]+"' crates
 
 ## 9. Seeder & drift gate
 
-- **Prasyarat**: sqld lokal berjalan (`scripts/sqld/run-local.sh start`, dengan JWT auth
-  aktif — lihat header script). Yang dibutuhkan token seed (`KAWAI_TURSO_WRITE_TOKEN`)
-  untuk menulis.
-- **Seed** (insert + update, idempotent upsert; `--prune` menghapus baris basi):
-  `cargo run --release --manifest-path src-tauri/Cargo.toml --example seed_tool_catalog
-  --features litert,binance,monad -- --prune` — proses berat (kompilasi besar +
-  on-device embedder); jalan hanya atas permintaan eksplisit user. `upsert_tools`
-  memprovision tabel + index vektor + mirror FTS5 sendiri, jadi DB kosong cukup tanpa
-  bootstrap script.
-- **Drift check** (read-only, cepat): `cargo run --release --manifest-path
-  src-tauri/Cargo.toml --example tool_catalog_drift_check --features
-  litert,binance,monad` — verifikasi pasca-seed / coverage gate.
+- **Jalur utama: CI.** `.github/workflows/catalog-seed.yml` men-seed katalog bersama
+  (`https://catalog.kawai.pro`) dari commit `head_sha` run `ci` yang hijau di `main`
+  — **hanya kalau ada diff**: job pertama-tama membandingkan toolset gabungan tree itu
+  dengan katalog per baris (`content_hash`: name + description + input schema + kind)
+  dan berhenti tanpa menulis kalau semuanya sama. Sebagian besar push tidak mengubah
+  apa pun yang ditemukan planner, dan seed tanpa perubahan tetap me-re-embed semua
+  baris + memicu sync ulang di setiap device. Run otomatis hanya upsert
+  (tambah/update); `--prune` (menghapus baris tool yang sudah tidak ada — artinya
+  mencabut tool dari SEMUA device) hanya lewat `workflow_dispatch` di `main` dengan
+  input `prune` dicentang. Job itu butuh secret `KAWAI_TURSO_WRITE_TOKEN` (token
+  SEED/admin — sqld tidak punya permission per-token, jadi token ini juga yang dipakai
+  drift gate untuk membaca) dan memakai variable `CATALOG_SEED_URL` bila host bukan
+  default. Run-nya antre (`concurrency: catalog-seed`, tanpa cancel) supaya dua seed
+  tidak pernah saling menyela di tengah upsert, dan setiap seed diakhiri drift gate
+  sebagai bukti cakupan.
+- **Lokal** (sqld dev, `scripts/sqld/run-local.sh start` dengan JWT auth aktif):
+  `KAWAI_TURSO_DB_URL=http://127.0.0.1:8084 KAWAI_TURSO_WRITE_TOKEN=… cargo run
+  --manifest-path src-tauri/Cargo.toml --example seed_tool_catalog --features
+  catalog-seed [-- --prune]` — `upsert_tools` memprovision tabel + index vektor +
+  mirror FTS5 sendiri, jadi DB kosong cukup tanpa bootstrap script.
+- **Feature set-nya satu alias**: `catalog-seed` (src-tauri/Cargo.toml) = union semua
+  domain yang dibangun `src-tauri/examples/catalog_composition.rs`. Komposisinya
+  fail-fast, jadi domain yang feature-nya hilang menggagalkan seed alih-alih diam-diam
+  keluar dari katalog.
+- **Drift check / diff probe** (read-only): `cargo run --manifest-path src-tauri/Cargo.toml
+  --example tool_catalog_drift_check --features catalog-seed [-- --probe]` — tanpa
+  `--probe` exit 1 pada drift apa pun (gate pasca-seed: `added`, `changed`, `stale`);
+  dengan `--probe` exit 0 asal perbandingan bisa dilakukan dan verdict-nya satu baris
+  `DIFF: none` / `DIFF: N added, N changed, N stale` (itu yang dibaca workflow untuk
+  memutuskan menulis atau tidak). Perbandingannya SEMANTIK pada `input_schema` —
+  urutan key JSON tidak dihitung sebagai perubahan, karena `serde_json`'s
+  `preserve_order` ikut hidup di graph dan dulu membuat 292 baris terlihat "berubah"
+  hanya karena satu crate masuk.
 - Kedua example berbagi satu komposisi toolset: `src-tauri/examples/catalog_composition.rs` (jangan duplikasi logika di sana).
 
 ## 10. Adding a tool — checklist

@@ -61,7 +61,7 @@ start_one() {
     echo "[$db] sqld started (pid $(cat "$DATA_DIR/sqld.pid")) on $HTTP_ADDR"
     echo "[$db] tool-catalog host. Seed/update with: source kawai/.env &&"
     echo "[$db]   KAWAI_TURSO_DB_URL=http://127.0.0.1:8084 KAWAI_TURSO_WRITE_TOKEN=\$KAWAI_TURSO_WRITE_TOKEN \\"
-    echo "[$db]   cargo run --manifest-path src-tauri/Cargo.toml --example seed_tool_catalog --features litert,binance,monad,accounting"
+    echo "[$db]   cargo run --manifest-path src-tauri/Cargo.toml --example seed_tool_catalog --features catalog-seed"
   else
     echo "[$db] sqld failed to start — see $DATA_DIR/sqld.log" >&2
     exit 1

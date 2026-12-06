@@ -111,7 +111,8 @@ Aktivasi (saat siap rilis) = 3 langkah:
 1. Tambah `code` ke `release-desktop` di src-tauri/Cargo.toml
    (`release-android`/`_play` ikut otomatis — alias).
 2. Seed katalog planner: `cargo run --example seed_tool_catalog
-   --features litert,binance,monad,code` (drift check menyusul).
+   --features catalog-seed` (atau dispatch `.github/workflows/catalog-seed.yml`
+   di `main`; drift check menyusul).
 3. Jalankan checklist P1 UX yang tersisa (kartu diff proposed, rail
    "Diubah sesi ini") + satu run agent_eval untuk kualitas coder.
 
