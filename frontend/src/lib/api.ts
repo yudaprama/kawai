@@ -89,6 +89,15 @@ export function codegraphInit(projectPath?: string): Promise<CodegraphStatusResu
 // ── TTS (supertonic, feature "tts") ────────────────────────────────────────
 
 /**
+ * Whether this build/host can synthesize speech. Desktop releases ship the
+ * on-device engine; mobile and web answer `false`, so callers hide the control
+ * instead of offering one that can only fail.
+ */
+export function ttsAvailable(): Promise<boolean> {
+  return call<boolean>("tts_available");
+}
+
+/**
  * Synthesize speech from text using the Supertonic neural TTS engine
  * (on-device, language auto-detected).
  * Returns base64-encoded WAV audio for playback.

@@ -81,6 +81,7 @@ import {
   renderCivitaiSubmit,
 } from "@/components/ai-elements/tool-renderers/media-generation";
 import { renderMediaAnimation } from "@/components/ai-elements/tool-renderers/media-animation";
+import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import {
   renderDataChart,
   renderDataImport,
@@ -349,6 +350,7 @@ const registry: Record<string, StepView> = {
   media_music_submit: (p) => renderCivitaiSubmit(p),
   media_model3d_submit: (p) => renderCivitaiSubmit(p),
   media_animation_render: (p) => renderMediaAnimation(p),
+  speech_synthesize: (p) => renderSpeechAudio(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)
   venue_fills_import: (p) => renderVenueFillsImport(p),

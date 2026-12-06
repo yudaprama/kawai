@@ -2954,9 +2954,10 @@ pub fn router(dist_dir: PathBuf) -> Router {
         .route("/api/graph_stats", post(graph_stats_handler));
 
     // TTS: always registered so the URL contract is stable; real work only
-    // with --features tts (returns 501 when feature is off).
+    // with --features tts on a desktop host (returns 501 when unavailable).
     let protected = protected
-        .route("/api/synthesize_speech", post(synthesize_speech_handler));
+        .route("/api/synthesize_speech", post(synthesize_speech_handler))
+        .route("/api/tts_available", post(tts_available_handler));
 
     let protected = protected.route_layer(from_fn(auth_middleware));
     let router = Router::new().merge(public).merge(protected);
@@ -3806,6 +3807,11 @@ struct SynthesizeSpeechRequest {
     text: String,
     voice: Option<String>,
     length_scale: Option<f32>,
+}
+
+/// Protected RPC: whether this build can synthesize speech.
+async fn tts_available_handler() -> Json<bool> {
+    Json(crate::logic::tts::available())
 }
 
 /// Protected RPC: synthesize speech via Supertonic neural TTS.

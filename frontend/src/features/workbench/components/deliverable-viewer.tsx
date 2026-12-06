@@ -43,6 +43,7 @@ import {
 } from "@/features/workbench/hooks/use-workbench";
 import { fmtDateUS } from "@/features/workbench/components/tool-views/format";
 import { useRunSources } from "@/features/workbench/hooks/use-run-sources";
+import { useSpeech } from "@/features/workbench/hooks/use-speech";
 import type { RunSource } from "@/features/workbench/lib/run-sources";
 import type { WorkbenchRun } from "@/features/workbench/hooks/use-workbench";
 import type { SupervisorStep } from "@/features/chat/hooks/use-supervisor-plan";
@@ -306,6 +307,15 @@ function DeliverableBody({
 
   const shown = translated?.text ?? markdown;
   const shownLanguage = translated == null ? null : translateLabel(translated.language);
+  // Read the body on screen (a translated view reads the translation). The
+  // hook hides itself off desktop and on builds without the engine.
+  const speech = useSpeech(shown);
+  const speechLabel =
+    speech.status === "playing"
+      ? "Stop reading the deliverable"
+      : speech.status === "loading"
+        ? "Preparing audio…"
+        : "Read the deliverable aloud";
 
   return (
     <>
@@ -378,6 +388,23 @@ function DeliverableBody({
         </div>
         {showExport && (
           <div className="flex shrink-0 items-center gap-1">
+            {speech.available && (
+              <Button
+                aria-label={speechLabel}
+                className="hit-44 text-muted-foreground hover:text-foreground size-8 shrink-0 [&_svg]:size-3.5"
+                disabled={speech.status === "loading"}
+                onClick={speech.toggle}
+                size="icon"
+                title={speechLabel}
+                variant="ghost"
+              >
+                {speech.status === "loading" ? (
+                  <Icon name="loader-circle" className="size-3.5 animate-spin" />
+                ) : (
+                  <Icon name={speech.status === "playing" ? "square" : "play"} />
+                )}
+              </Button>
+            )}
             <Button
               aria-label="Report this AI-generated content"
               className="hit-44 text-muted-foreground hover:text-foreground size-8 shrink-0 [&_svg]:size-3.5"
@@ -486,6 +513,12 @@ function DeliverableBody({
                   <Icon name={copied ? "check" : "copy"} className="size-3.5" />
                   Copy markdown
                 </DropdownMenuItem>
+                {speech.available && (
+                  <DropdownMenuItem disabled={speech.status === "loading"} onSelect={speech.toggle}>
+                    <Icon name={speech.status === "playing" ? "square" : "play"} className="size-3.5" />
+                    {speech.status === "playing" ? "Stop reading" : "Read aloud"}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem disabled={exporting != null} onSelect={() => void runExport("pdf", shown, goal)}>
                   <FileIcon className="size-3" name="export.pdf" />
                   Export PDF
@@ -521,6 +554,19 @@ function DeliverableBody({
             </button>
           ) : (
             "Copied to clipboard"
+          )}
+        </div>
+      )}
+      {/* Listen feedback — same ordinary line as copy/export, so a slow
+          synthesis or a failed playback is announced instead of silent. */}
+      {(speech.status === "loading" || speech.error != null || speech.truncated) && (
+        <div aria-live="polite" className="text-muted-foreground font-mono text-[0.6875rem]">
+          {speech.error != null ? (
+            <span className="text-destructive">Listen failed: {speech.error}</span>
+          ) : speech.status === "loading" ? (
+            "Preparing audio…"
+          ) : (
+            "Reading the first part — the rest stays in the document."
           )}
         </div>
       )}

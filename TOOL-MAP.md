@@ -739,6 +739,12 @@ Office / PDF (`kawai-office`, `office-tools/pdf`):
 | `pdf_info` / `pdf_metadata_get` | `{"metadata":{…}}` | `KeyValueView` |
 | `pdf_page_info` | page record | `KeyValueView` |
 
+Speech (`src-tauri/src/logic/tts_tools.rs`, desktop runtime only):
+
+| Tool | Output shape | View |
+|---|---|---|
+| `speech_synthesize` | `{"kind":"speech_audio", fileId, fileName, voice, language, sampleRate, durationSeconds, characters, truncated?, note}` — WAV in the Library | `renderSpeechAudio` — metric grid (voice/language/length/rate/chars), inline `<audio>` over the stored bytes, stored-file row, truncation `note` as footnote |
+
 Memory / knowledge (`kawai-memory`, `kawai-knowledge`):
 
 | Tool | Output shape | View |

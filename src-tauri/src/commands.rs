@@ -2943,6 +2943,14 @@ pub async fn run_youtube_analysis(
 
 // ── TTS (supertonic, feature "tts") ─────────────────────────────────────
 
+/// Whether this build can synthesize speech. Desktop releases ship the
+/// engine; mobile/web builds answer `false` so the UI never offers a control
+/// that can only fail.
+#[tauri::command]
+pub fn tts_available() -> bool {
+    logic::tts::available()
+}
+
 /// Synthesize speech from text using the Supertonic neural TTS engine
 /// (on-device MNN, language auto-detected).
 /// Returns base64-encoded WAV audio for playback in the frontend.

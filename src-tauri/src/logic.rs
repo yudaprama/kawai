@@ -636,6 +636,10 @@ pub mod risk_guard;
 // TTS via supertonic (neural MNN TTS, multilingual). Feature-gated internally;
 // always compiled so the command stays registered in generate_handler!.
 pub mod tts;
+// The `speech_synthesize` agent tool (desktop TTS lane → Library WAV). Needs
+// the office store to land the file, so it rides both features.
+#[cfg(all(feature = "tts", feature = "office"))]
+pub mod tts_tools;
 pub mod email;
 // Email deliverability check (syntax + MX + SMTP probe via
 // check-if-email-exists). Pure async — shared by both transports.

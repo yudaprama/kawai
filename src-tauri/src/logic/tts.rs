@@ -17,10 +17,66 @@ use supertonic::SupertonicEngine;
 /// Default voice (supertonic style name).
 const DEFAULT_VOICE: &str = "M1";
 
+/// Whether speech synthesis can run on this build + host.
+///
+/// Compile-time `tts` alone is not enough:
+/// - `release-android` aliases `release-desktop` (one release feature set by
+///   construction), so Android carries the crate but not the supported lane;
+/// - the release `kawai-web` binary is built with `--features web,tts` plus
+///   the default desktop set, so `feature = "tts"` is true there too, while
+///   the web surface must never advertise it (no frontend, and synthesis
+///   would spend the SERVER's CPU on a caller's text).
+///
+/// The engine is desktop-only for now — the UI hides the control and the
+/// agent toolset is `None` everywhere else, so no surface offers a call that
+/// can only fail or bill the wrong machine.
+pub const fn available() -> bool {
+    cfg!(all(
+        feature = "tts",
+        not(target_os = "android"),
+        not(target_os = "ios"),
+        not(feature = "web")
+    ))
+}
+
+/// Voices the engine ships. `M1`–`M5` male, `F1`–`F5` female.
+pub const VOICES: [&str; 10] = ["M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5"];
+
 /// Supertonic model version + precision (bump together with the pinned HF
 /// revision in the supertonic crate + a parity re-check).
 const MODEL_VERSION: &str = "v3";
 const MODEL_PRECISION: &str = "fp16";
+
+/// Longest text one synthesis call will read. Beyond this the engine spends
+/// minutes of CPU for an audio file nobody listens to end-to-end, so callers
+/// truncate at a sentence boundary and tell the user what they heard.
+pub const MAX_TEXT_CHARS: usize = 12_000;
+
+/// Normalize a caller-supplied voice id (`m1` → `M1`). Unknown ids are
+/// rejected by [`synthesize`] instead of failing inside the engine loader.
+pub fn normalize_voice(voice: Option<&str>) -> Option<String> {
+    let v = voice?.trim().to_ascii_uppercase();
+    if v.is_empty() {
+        return None;
+    }
+    Some(v)
+}
+
+/// Cut `text` to [`MAX_TEXT_CHARS`] at the last sentence/paragraph boundary
+/// that fits, so the audio ends on a whole sentence. Returns the text and
+/// whether anything was dropped.
+pub fn truncate_for_speech(text: &str) -> (String, bool) {
+    if text.chars().count() <= MAX_TEXT_CHARS {
+        return (text.to_string(), false);
+    }
+    let head: String = text.chars().take(MAX_TEXT_CHARS).collect();
+    let cut = head
+        .rfind(['.', '!', '?', '\n'])
+        .map(|i| i + 1)
+        .unwrap_or(head.len());
+    let kept = head[..cut].trim_end().to_string();
+    (kept, true)
+}
 
 /// TTS error type.
 #[derive(Debug)]
@@ -37,7 +93,10 @@ impl std::fmt::Display for TtsError {
             Self::ModelNotFound(msg) => write!(f, "model not found: {msg}"),
             Self::DownloadFailed(msg) => write!(f, "download failed: {msg}"),
             Self::InferenceFailed(msg) => write!(f, "inference failed: {msg}"),
-            Self::FeatureDisabled => write!(f, "TTS feature not enabled (build with --features tts)"),
+            Self::FeatureDisabled => write!(
+                f,
+                "speech synthesis is not available on this build (desktop releases ship it; dev needs --features tts)"
+            ),
         }
     }
 }
@@ -179,7 +238,25 @@ pub async fn synthesize(
     voice: Option<&str>,
     length_scale: Option<f32>,
 ) -> Result<(Vec<f32>, u32), TtsError> {
-    synthesize_impl(text, voice, length_scale).await
+    if !available() {
+        return Err(TtsError::FeatureDisabled);
+    }
+    // Fallible validation happens here, before the engine lock: an unknown
+    // voice must answer a clear error instead of failing inside the loader
+    // (and must never be able to reload the cached engine).
+    let voice = normalize_voice(voice).unwrap_or_else(|| DEFAULT_VOICE.to_string());
+    if !VOICES.contains(&voice.as_str()) {
+        return Err(TtsError::InferenceFailed(format!(
+            "unknown voice {voice:?} (expected one of {})",
+            VOICES.join(", ")
+        )));
+    }
+    let (text, _truncated) = truncate_for_speech(text);
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(TtsError::InferenceFailed("nothing to read".into()));
+    }
+    synthesize_impl(text, Some(&voice), length_scale).await
 }
 
 // ── Feature OFF: stub that returns an error ────────────────────────────────
@@ -200,4 +277,58 @@ pub async fn synthesize(
     length_scale: Option<f32>,
 ) -> Result<(Vec<f32>, u32), TtsError> {
     synthesize_impl(text, voice, length_scale).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_matches_the_desktop_tts_build() {
+        let expected = cfg!(all(
+            feature = "tts",
+            not(target_os = "android"),
+            not(target_os = "ios"),
+            not(feature = "web")
+        ));
+        assert_eq!(available(), expected);
+    }
+
+    #[test]
+    fn voices_are_normalized_and_validated() {
+        assert_eq!(normalize_voice(Some("m1")).as_deref(), Some("M1"));
+        assert_eq!(normalize_voice(Some(" f5 ")).as_deref(), Some("F5"));
+        assert_eq!(normalize_voice(Some("   ")), None);
+        assert_eq!(normalize_voice(None), None);
+        assert_eq!(VOICES.len(), 10);
+        assert!(VOICES.contains(&"M1"));
+        assert!(VOICES.contains(&"F5"));
+    }
+
+    #[test]
+    fn long_text_is_cut_at_a_sentence_boundary() {
+        let short = "Satu kalimat pendek.";
+        let (kept, truncated) = truncate_for_speech(short);
+        assert_eq!(kept, short);
+        assert!(!truncated);
+
+        // Build text just above the cap and end it with a full stop, so the
+        // cut must land on that stop instead of mid-word.
+        let mut long = "a".repeat(MAX_TEXT_CHARS - 60);
+        long.push_str(" kalimat utuh.");
+        long.push_str(&"b".repeat(2000));
+        let (kept, truncated) = truncate_for_speech(&long);
+        assert!(truncated);
+        assert!(kept.ends_with('.'));
+        assert!(kept.chars().count() <= MAX_TEXT_CHARS);
+    }
+
+    #[test]
+    fn wav_header_is_riff_with_the_requested_rate() {
+        let wav = pcm_to_wav(&[0.0, 0.5, -0.5], 24_000);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]), 24_000);
+        assert_eq!(wav.len(), 44 + 3 * 2);
+    }
 }

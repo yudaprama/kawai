@@ -1196,8 +1196,8 @@ pub async fn plan_task(
     // search rounds against the shared tool catalog, then emits the plan.
     // Core cross-cutting tools are always visible (retrieval misses them
     // disproportionately — measured, see tool_search_probe).
-    let core_tools: Vec<String> = PLAN_CORE_TOOLS
-        .iter()
+    let core_tools: Vec<String> = plan_core_tools()
+        .into_iter()
         .filter(|name| registry.get(name).is_some())
         .map(|s| s.to_string())
         .collect();
@@ -2234,6 +2234,19 @@ const PLAN_CORE_TOOLS: [&str; 4] = [
     // drops it otherwise, exactly like the feature-gated domains.
     "cli_run",
 ];
+
+/// The core-tool whitelist plus the per-build additions that have no catalog
+/// row. `speech_synthesize` is the only one today: the catalog seed build
+/// deliberately skips the TTS/MNN link, so the planner learns about the tool
+/// from this always-visible schema instead of tool search. The registry
+/// filter downstream drops names the current build does not actually carry
+/// (a non-desktop host, or a dev build without the feature).
+fn plan_core_tools() -> Vec<&'static str> {
+    let mut tools = PLAN_CORE_TOOLS.to_vec();
+    #[cfg(all(feature = "tts", feature = "office"))]
+    tools.push(crate::logic::tts_tools::SPEECH_TOOL);
+    tools
+}
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry
 /// entirely so the planner can neither see nor plan against them. Must stay
 /// in sync with `examples/catalog_composition::NON_DISPATCHABLE_TOOLS` —
@@ -5037,8 +5050,8 @@ fn repair_hints(
 
 /// Core tools visible to the revise prompt (same whitelist plan_task uses).
 fn planner_core_tools(registry: &ToolRegistry) -> Vec<String> {
-    PLAN_CORE_TOOLS
-        .iter()
+    plan_core_tools()
+        .into_iter()
         .filter(|name| registry.get(name).is_some())
         .map(|s| s.to_string())
         .collect()

@@ -375,8 +375,15 @@ required-features = ["litert", "office"]
 name = "agent_eval"
 
 [[example]]
-# On-demand offline pipeline smoke (temp data root, fixture sources) — not in CI.
 name = "onboarding_smoke"
+# On-demand offline pipeline smoke (temp data root, fixture sources) — not in CI.
+
+[[example]]
+name = "speech_tool_smoke"
+# Real path for the speech agent tool: toolset gate → speech_synthesize →
+# on-device synthesis → office-store WAV → speech_audio envelope. Desktop
+# engine only, so the tts feature gates it.
+required-features = ["tts", "office"]
 
 [[example]]
 name = "turn_log_report"

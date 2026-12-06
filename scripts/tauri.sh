@@ -2,7 +2,8 @@
 # tauri CLI wrapper (invoked via `bun tauri ...`).
 # `dev` launches the on-device LLM stack: LiteRT dylibs rpath, litert feature,
 # binance agent tools (crypto_price/klines/ta in the supervisor registry),
-# profraw disabled. Everything else passes through unchanged.
+# desktop TTS (the Listen control + speech_synthesize), profraw disabled.
+# Everything else passes through unchanged.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -102,7 +103,7 @@ if [ "$CMD" = "dev" ]; then
     RUSTFLAGS="-C link-arg=-Wl,-rpath,$LITERT_NATIVE" \
     LITERT_LM_LIB_DIR="$LITERT_NATIVE" \
     LLVM_PROFILE_FILE=/dev/null \
-    "$TAURI" dev -- --features litert,binance,accounting,mexc,security,code
+    "$TAURI" dev -- --features litert,binance,accounting,mexc,security,code,tts
 fi
 
 exec "$TAURI" "$@"

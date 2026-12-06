@@ -67,9 +67,11 @@ bun run typecheck      # tsc -b --force
 
 # Desktop (Tauri) — the `tauri` npm script is wrapped by scripts/tauri.sh.
 # `dev` = on-device LLM stack: litert + binance + accounting + mexc +
-# security + code features + native/ rpath + profraw off (needs the
+# security + code + tts features + native/ rpath + profraw off (needs the
 # Bazel-built dylibs; run bundle:litert once). `code` is the vibe-coding
-# tier — dev-only until activation (PLAN-code-tools.md §Aktivasi).
+# tier — dev-only until activation (PLAN-code-tools.md §Aktivasi). `tts`
+# links the local speech engine, so the Listen control + speech_synthesize
+# work in dev exactly as in a desktop release.
 # `build` and everything else pass through unchanged.
 bun tauri dev
 bun tauri build
@@ -284,6 +286,73 @@ cargo check --target aarch64-apple-ios
 cargo check --target aarch64-apple-ios-sim
 ```
 
+## Build surfaces — what ships where
+
+One core (`kawai_lib`), five shipping surfaces. The feature sets are aliases in
+`src-tauri/Cargo.toml` (`release-desktop`, `release-android`,
+`release-android-play`, `catalog-seed`) — a tier is added THERE, never by
+hand-editing a bundler, because every release job and every compile gate reads
+the same alias.
+
+| Surface | Built with | Extra tiers on top of `default` (`desktop`: office, graph, web read, mexc) |
+|---|---|---|
+| **dev** — `bun tauri dev` | `scripts/tauri.sh`: `litert,binance,accounting,mexc,security,code,tts` | on-device LLM, binance, accounting, security, **code**, **tts** |
+| **desktop release** — macOS / Linux / Windows | `release-desktop` | on-device LLM, **tts**, binance, accounting, security, **neurosploit** |
+| **android release** — QRIS APK | `release-android` (= `release-desktop`) | the identical set by construction; platform differences live inside the crates, not in the feature list |
+| **android release** — Play AAB | `release-android-play` (= `release-android` + `iap`) | the same, with Google Play Billing replacing the QRIS + voucher channel |
+| **web** — `kawai-web` crate (`kawai-web/Dockerfile`, the deployed server) | `default-features = false, features = ["web"]` | `web` + `office` + `graph` ONLY |
+
+`catalog-seed` is not a shipping surface — it is the union the seeder and the
+drift gate build (`litert,binance,accounting,security,neurosploit,monad,code,scout,codegraph`),
+deliberately wider than any release set so the curated catalog covers every tool
+a desktop build can dispatch.
+
+Capability by surface (compile-time, unless the row says runtime):
+
+| Capability | dev | desktop | android | web |
+|---|---|---|---|---|
+| on-device LLM (`litert`) | ✅ | ✅ | ✅ (arm64; GPU→CPU ladder) | ❌ |
+| hybrid cloud subagents (`remote-llm`) | ✅ | ✅ | ✅ | ✅ — a plain dep of `kawai-agent`, not a feature |
+| office / PDF / knowledge (`office`) | ✅ | ✅ | ✅ | ✅ |
+| graph (`graph`) | ✅ | ✅ | ✅ | ✅ |
+| `web_read` / `web_search` | ✅ | ✅ | ✅ | ✅ — Cloudflare tier only (baked vault pair; the browser tier is never registered outside a Tauri shell) |
+| binance / accounting / mexc | ✅ | ✅ | ✅ | ❌ |
+| security (`security`) | ✅ | ✅ | ✅ — lonkero's headless-Chrome paths are compiled out | ❌ |
+| neurosploit deep audit | ❌ — not in the dev set | ✅ (needs a configured remote tier) | compiled, nothing registered (`not(target_os = "android")` + remote gate) | ❌ |
+| tts + `speech_synthesize` | ✅ | ✅ | compiled, **runtime** off | ❌ |
+| code — vibe coding | ✅ dev-only (until PLAN-code-tools activation) | ❌ | ❌ | ❌ |
+| monad | ❌ | ❌ — opt-in variant only | ❌ | ❌ |
+| iap — Play Billing | ❌ | ❌ | Play AAB only | ❌ |
+
+**"Runtime-off" is not a shortcut, it is the only correct gate for desktop-only
+tiers.** `release-android` aliases `release-desktop`, so a Cargo feature cannot
+express "desktop only" — the feature is ON in the Android build by construction.
+The gate is `cfg!` inside the crate instead, and it must answer for the WEB
+build too, because the release web asset is built with defaults on (see below).
+Every such tier exposes ONE predicate that both the op and the toolset read:
+
+- `logic::tts::available()` = `cfg!(all(feature = "tts", not(android), not(ios), not(feature = "web")))`
+  → `tts_available` op (both wrappers) → the frontend's Listen control and the
+  `speech_synthesize` toolset are both `false`/`None` where this is false.
+- `logic::manimgx::supported()` → the Animation lane's `manimgx_*` ops and
+  `media_animation_render` toolset.
+- `neurosploit_tools` registration requires the remote tier.
+
+A new desktop-only tier must follow that shape: compile behind a feature,
+ANSWER at runtime, and hide every surface (op, tool, UI control) where the
+answer is no. Never rely on the feature alone.
+
+**There are two web entry points; one shape.** `kawai-web/`
+(`kawai = {default-features = false, features = ["web"]}`) is the deployed
+server; the workspace bin `src-tauri/src/bin/web.rs` is the local dev server,
+and `release.yml`'s `build-web` job ships it in the SAME lean shape
+(`--no-default-features --features web`): office + graph + the hybrid cloud
+tier — no Tauri shell, no on-device LLM, no TTS, no mexc, no GTK/webkit system
+deps (the distroless Dockerfile builds this exact graph on bare bookworm).
+Both shapes stay compile-gated: the CI `web` job runs the lean check, and
+`linux-check` runs `release-desktop,web` so the desktop-flavored combination
+cannot rot either.
+
 ## Verify before considering work done
 
 **Do NOT run the `.github/workflows/ci.yml` jobs on this machine.** They are
@@ -339,6 +408,18 @@ DevTools, and auth/login-hang triage) see §2 "Android device" in
 
 ## Landmines (things that already bit us)
 
+- **A build can carry `desktop` (the default) AND `web` at once.** The everyday
+  local check (`cargo check --features web`) and linux-check's
+  `release-desktop,web` gate compile the Tauri shell AND the web module
+  together — `feature = "tts"` and `feature = "web"` are simultaneously true
+  there. An availability predicate reading only `feature = "tts"` answers TRUE
+  in a process that must never offer TTS — exactly what `tts::available()` did
+  before its `not(feature = "web")` arm (caught 2026-12-06 while mapping build
+  surfaces). Every desktop-only tier's runtime gate must read
+  `not(feature = "web")`, and both web shapes stay compile-gated: the CI `web`
+  job runs `--no-default-features --features web` (the shipped/deployed
+  shape), linux-check runs `--features release-desktop,web`. Full matrix:
+  AGENTS.md → "Build surfaces — what ships where".
 - **`@types/hast` must stay pinned to 3.0.4.** `resolutions` in `package.json` forces it across the tree. 3.0.5 rewrites `Properties.className` to `string[]` and bun nests per-package copies (under `mdast-util-to-hast`, `@shikijs/*`, …), which SPLITS the `hast` module identity: `mdast-util-to-hast`'s module augmentation (`RootContentMap.raw`) stops applying to the copy `streamdown/lib/markdown.ts` sees → TS2367/TS2339 across the markdown renderer. If you bump it, `bun install --force` and re-check `find node_modules -path '*node_modules/@types/hast' -maxdepth 5 -type d | wc -l` is 1.
 - **macOS: the ad-hoc bundle NEEDS `com.apple.security.cs.disable-library-validation`.** The .app is ad-hoc signed (`bundle.macOS.signingIdentity: "-"`), so it carries no Team ID, and the bundled LiteRT-LM dylibs are prebuilt (not signed by us). With the hardened runtime on (Tauri default `bundle.macOS.hardenedRuntime: true`), dyld's library validation rejects any loaded non-platform library whose Team ID differs from the process's — an ad-hoc Team ID never matches — and the app dies at launch with `Library not loaded: @rpath/liblitert-lm.dylib … mapping process and mapped file (non-platform) have different Team IDs`. `src-tauri/Entitlements.plist` (wired via `bundle.macOS.entitlements`) carries that single entitlement. Re-codesigning the dylibs ad-hoc does NOT help, and re-signing the main binary does NOT either — only dropping the runtime flag (`hardenedRuntime: false`) or the entitlement unblocks the load.
 - **Frontend deps must be installed before `tauri dev`/`tauri build`.** `bun install` in `kawai/` (Vite root is `frontend/`; deps live at the repo package root). CI already does this.
@@ -424,6 +505,7 @@ src-tauri/src/logic/office/      # office domain (feature "office"): mod.rs + st
 src-tauri/src/logic/civitai_tools.rs # Generator agent (`builtin.generator`): the four Civitai lanes (Generator panel ops) as AgentTool impls — image is one long-poll call; video/music/3D are submit→fetch (fetch takes only the workflowId, URLs are signed and expire); Buzz-spending tools are confirmation-gated; toolset is None without a baked API key + session bearer
 src-tauri/src/logic/manimgx.rs   # Animation lane (Generator panel): self-provisioning ManimGX runtime — pinned `uv` (sha256-verified release archive) + uv's managed CPython (`--python-preference only-managed`, never the OS Python) + `manimgx==0.1.1` wheel under `<data_root>/manimgx/`; `inspect` preflight → render → MP4 + storyboard `import_as`'d into the office Library. Desktop-only at RUNTIME (`supported()`, never `#[cfg]` — a feature can't express desktop-only since `release-android` inherits `release-desktop`); no web route (deliberate two-wrappers break)
 src-tauri/src/logic/manimgx_tools.rs # `media_animation_render` — the animation lane's AgentTool on `builtin.generator` (confirmation-gated, local spend); toolset is None until the runtime is installed (the panel's setup card is the install path); `catalog_toolset()` builds with stub identity so the planner catalog carries the row everywhere
+src-tauri/src/logic/tts_tools.rs # `speech_synthesize` — the desktop speech lane's AgentTool on `builtin.office`: text → on-device Supertonic → WAV in the office Library, flat `speech_audio` envelope. Desktop-only at RUNTIME (`tts::available()`, never `#[cfg]` — `release-android` inherits `release-desktop`); toolset is `None` elsewhere, and the planner learns the uncataloged tool through `supervisor::plan_core_tools`
 src-tauri/src/webview_engine.rs  # tauri-side WebViewFetch: hidden WebviewWindow + eval_with_callback extractor (office feature; registered in lib.rs, never in kawai-web)
 crates/foundation/remote-llm/  # hybrid-tier cloud client (RemoteLlm): hand-written OpenAI-compatible SSE client, provider pool (gateway-zai → gateway-deepseek → gateway-venice → openrouter) with health-aware failover; kawai-tools ToolSet registries live in kawai-tools/ (agent loop + web read tiering live in crates/engines/agent + crates/toolsets/webread)
 src-tauri/examples/              # headless dev tools: local_llm_smoke (on-device streaming), remote_smoke (cloud tier), draft_smoke (draft_document e2e), tts_smoke (supertonic TTS e2e), turn_log_report (hybrid calibration), trading_plan_smoke (Trading Performance plan → real merged registry → scheduler, seeded temp ledger), agent_eval (H1 orchestration-quality gate — 20 office scenarios, E4B baseline 20/20)
@@ -681,6 +763,7 @@ Priority order: **MVP track → post-MVP/pre-release → end state**. Items in t
    - ✅ PDF engine: pdf_oxide, in-process (2026-08-21): pdf_oxide is the **vendored submodule** (`../pdf_oxide`, behind the `office` feature, default features only); ALL PDF ops run in-process via `spawn_blocking`. `logic/office/pdf.rs` exposes six pub fns: `pdf_extract_text` (emits `--- page N ---` prefixes via per-page `to_markdown`), `pdf_search_text` (`{page, matches}` groups via `TextSearcher`), `pdf_replace_text` (regex, capture-group aware, via DOM composition `find_text` + `set_text`), `pdf_merge`, `pdf_split`, `pdf_info` (`DocumentEditor`). `capabilities().pdfcli` is constant `true` (field name kept for API compat); the PDF agent tools register unconditionally under office — all office + PDF ops are in-process, no subprocess engine remains. Downstream: `crates/integrations/ragloader` extracts per-page via `PdfDocument::extract_text`, and the office PDF tools run in-process; both resolve pdf_oxide through the workspace. Notes: extraction output comes from pdf_oxide's markdown converter (good with columns); already-indexed chunks stay valid, re-ingest to reindex with the new extractor. DOM-replace limitation: regex matches spanning fragmented sibling text elements are not found (see Landmines).
    - ✅ Generator agent (2026-11-17): `builtin.generator` — the four Civitai media lanes of the Generator panel wrapped as `AgentTool`s (`src-tauri/src/logic/civitai_tools.rs`, no new cargo feature: the client crate and `logic/civitai.rs` ops are unconditional). Seven tools with vendor-free names (`media_*` — the capability is the surface, Civitai stays in descriptions and spend prompts): `media_generate_image` (one long-poll call: validate → price → balance gate → submit → download → store), plus `media_video_submit`/`_fetch`, `media_music_submit`/`_fetch`, `media_model3d_submit`/`_fetch` (upstream workflows run minutes, so each lane is two calls; fetch takes ONLY the workflowId — upstream result URLs are signed and expire, so fetch re-reads them from the status call). Envelope `kind`s follow the same rule (`media_image`, `media_video|music|model3d`, `media_*_submit`). The four spend tools gate on BOTH confirmation layers (`AgentTool::requires_confirmation` for the supervisor's `enforce_confirmation_policy` + `capabilities.needs_confirmation`/`confirmation_for_tool` for chat; the image prompt quotes `image_buzz_estimate` — the same number the panel bills). Submits run detached under a budget (the scheduler's hard step-cancel must never drop a submit after the Buzz is charged); fetch returns a flat `still_running` envelope (`{kind, lane, workflowId, status, queuePosition}`) the model polls on. The toolset is `None` without a baked API key + session bearer (`kawai-web` and signed-out desktop get the agent without generation tools). No `*_cost` tools — the confirmation prompt IS the price path. View renderers keyed on `kind` (`media_image`, `media_video|music|model3d` result/still-running split on `files`, `*_submit` receipts) registered in both view registries (`tool-views` + chat `tool-renderers`), gated by `registry-coverage.test.ts`. Planner-catalog rows seeded via `seed_tool_catalog` (composition carries a `generator` arm building `civitai_tools::catalog_toolset` with stub identity — the bearer gate is per-device runtime state, the catalog only curates discoverability; drift check clean 2026-11-17). Every lane runs a LOCAL prompt-audit gate (`civitai/src/prompt_audit.rs` — detection-only port of civitai's own `@civitai/mod-utils` prompt-audit vocabulary: minor/poi/blocklist REFUSE locally before any Buzz moves; `civitai_prompt_audit` op drives the panel's live refusal + NSFW pricing preview; soft-list matches warn but never decide). Yellow-Buzz routing is a baked switch (`YELLOW_BUZZ_ROUTING` in `logic/civitai.rs`, OFF): OFF = every submit rides the blue accounts and a mature output stays withheld (verdict-refused blur with the yellow guidance); ON only ships together with the worker yellow route + a funded yellow-only account + the client routing code, and the op's `yellowRouting` field flips the panel's wording to the paid-Buzz message.
    - ✅ Animation lane (2026-12-05): `builtin.generator` gains `media_animation_render` (`src-tauri/src/logic/manimgx_tools.rs`) — render a Manim scene (Python source) to MP4 + storyboard with the LOCAL ManimGX engine (`src-tauri/src/logic/manimgx.rs`): no Buzz, no cloud call. The runtime self-provisions on first use: a sha256-pinned `uv` release archive, uv's OWN managed CPython (`--python-preference only-managed` — the OS Python is never consulted), and the `manimgx==0.1.1` wheel, all under `<data_root>/manimgx/`; readiness is the `installed.json` marker, so `manimgx_status` is a file read. `manimgx_setup` streams the provisioning (uv → python → install → verify), `manimgx_render` streams the render (inspect preflight → render → office-store `import_as`) and drops the child on cancel (`kill_on_drop` + channel `closed()`). Desktop-only at RUNTIME (`supported()` answers false on Android/iOS — a Cargo feature cannot express desktop-only because `release-android` inherits `release-desktop` and `desktop` sits in `default`), and the lane has NO web route on purpose (same family as the device-wallet ops). Panel: the mode bar's Animation pill is gated by `platform.target === "desktop"` (`app/modes.ts`), the lane card handles status/setup/render/log UI, and the tool + step view registries render the flat `media_animation` envelope. `cargo run --example manimgx_smoke` runs the real path (provision → render → store) headless.
+   - ✅ Desktop speech (2026-12-06): the Workbench deliverable's toolbar carries a **Listen** control (`frontend/src/features/workbench/hooks/use-speech.ts`) that reads the body on screen — prose only, stripped by `lib/speech-text.ts` (markdown/code/tables/citation handles dropped) and capped at `MAX_SPEECH_CHARS` = 12,000 with a "first part" note — through the on-device Supertonic engine (`logic/tts.rs`), playing the returned base64 WAV as a Blob URL. The matching agent tool is `speech_synthesize` (`src-tauri/src/logic/tts_tools.rs` on `builtin.office`): no cloud call, no spend, not confirmation-gated; it stores the WAV as `ArtifactKind::Audio` in the office Library and returns a flat `speech_audio` envelope (`fileId`/`fileName`/`voice`/`language`/`sampleRate`/`durationSeconds`/`characters`, plus `truncated`+`note` when the cap cut the text). Both view registries render it (inline `<audio>` over the stored bytes, `registry-coverage.test.ts`-gated). Desktop-only at RUNTIME: `tts::available()` is `cfg!(all(feature = "tts", not(android), not(ios), not(feature = "web")))` — a feature cannot express it because `release-android` aliases `release-desktop`, and a build can carry `desktop` (the default) AND `web` at once (`cargo check --features web`), so both non-desktop surfaces can compile the crate — and the `tts_available` op (both wrappers, `false` on web/mobile) gates the control while the toolset is `None` there, so no surface offers a call that can only fail. The tool is deliberately absent from the planner catalog (`catalog-seed` skips the TTS/MNN link) and reaches the planner through `supervisor::plan_core_tools`.
 6. **Production auth.** ✅ Done (remote worker accounts): email+password accounts in the auth worker's D1, sign-up gated by a 6-digit email code, worker-minted Ed25519 bearers — web carries `kawai_session` (HttpOnly cookie), desktop persists `<user_data_dir>/auth.token` and auto-restores on launch. See Authentication.
 7. **Desktop/mobile session persistence — keychain hardening.** Core persistence is done (bearer at `<user_data_dir>/auth.token` + `restore_session()` at launch). Remaining: move the token into the OS keychain (`tauri-plugin-stronghold` / keyring) instead of a 0600 file.
 8. **Desktop/mobile DB token broker.** For sqld sync: `logic::mint_db_token` reads the Ed25519 private key locally — fine for dev, but the private key MUST NOT ship in a production app. Add a `db_token` op: kawai-web verifies the identity → mints a short EdDSA token → the device fetches it and feeds `Builder::new_remote_replica`. The private key stays server-side. **(Post-MVP — requires sqld setup)**

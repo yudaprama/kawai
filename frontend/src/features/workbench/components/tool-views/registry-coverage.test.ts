@@ -16,6 +16,7 @@ import {
   renderCivitaiSubmit,
 } from "@/components/ai-elements/tool-renderers/media-generation";
 import { renderMarketStructure, renderMexcFuturesPositions } from "@/components/ai-elements/tool-renderers/finance";
+import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 
 /**
  * The registry gate: every tool kawai can dispatch in a plan must CLAIM its
@@ -713,6 +714,63 @@ describe("dispatch gate: civitai generation tools claim their output", () => {
     expect(renderCivitaiImage({ kind: "security_scan", files: [] })).toBeNull();
     expect(renderCivitaiWorkflow({ kind: "media_image", files: [] })).toBeNull();
     expect(renderCivitaiSubmit({ kind: "media_video", workflowId: "wf" })).toBeNull();
+  });
+});
+
+/** speech_synthesize envelope, verbatim from `src-tauri/src/logic/tts_tools.rs`. */
+const SPEECH_AUDIO = {
+  kind: "speech_audio",
+  fileId: "doc_s1",
+  fileName: "speech-halo-dunia.wav",
+  voice: "F2",
+  language: "ind",
+  sampleRate: 24000,
+  durationSeconds: 12.3,
+  characters: 210,
+  note: "Saved to the Library.",
+};
+
+const SPEECH_AUDIO_TRUNCATED = {
+  ...SPEECH_AUDIO,
+  fileId: "doc_s2",
+  fileName: "speech-long.wav",
+  truncated: true,
+  note: "Saved to the Library. The text was longer than the speech limit, so only the beginning was read.",
+};
+
+describe("dispatch gate: speech synthesis claims its output", () => {
+  it.each([
+    ["speech_synthesize", SPEECH_AUDIO],
+    ["speech_synthesize", SPEECH_AUDIO_TRUNCATED],
+  ])("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("names the voice and the stored clip", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("speech_synthesize", JSON.stringify(SPEECH_AUDIO)) as React.ReactElement,
+    );
+    expect(html).toContain("speech-halo-dunia.wav");
+    expect(html).toContain("F2");
+    expect(html).toContain("ind");
+  });
+
+  it("surfaces the truncation note instead of pretending the whole text was read", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("speech_synthesize", JSON.stringify(SPEECH_AUDIO_TRUNCATED)) as React.ReactElement,
+    );
+    expect(html).toContain("only the beginning was read");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderSpeechAudio(SPEECH_AUDIO)).not.toBeNull();
+    expect(renderToolOutput("speech_synthesize", SPEECH_AUDIO)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload", () => {
+    expect(renderSpeechAudio({ kind: "media_animation", fileId: "x" })).toBeNull();
+    expect(renderSpeechAudio({ kind: "speech_audio" })).toBeNull();
   });
 });
 

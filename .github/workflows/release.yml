@@ -824,18 +824,18 @@ jobs:
           # Keep the dependency cache when a build fails — the automatic
           # resume retry starts warm instead of recompiling the dep graph.
           cache-on-failure: true
-      # The kawai lib crate depends on tauri unconditionally (glib-sys et al.
-      # need the GTK/webkit dev headers even when building only kawai-web).
-      - name: Install Tauri Linux system deps
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       # office feature on: kawai-web exposes the office ops. The engines are
       # NOT bundled — deploy them as siblings of the binary (or set
       # KAWAI_OFFICE_BIN_DIR / KAWAI_OFFICE_RUNTIME_DIR); without them
       # office_capabilities reports them absent and the agent degrades.
+      # SAME LEAN SHAPE as the deployed kawai-web crate
+      # (default-features = false, features = ["web"]): office + graph + the
+      # hybrid cloud tier — no Tauri shell, no mexc, no TTS (tts_available
+      # answers false: the server must not spend its CPU on a caller's text).
+      # No GTK/webkit system deps needed: the distroless Dockerfile builds
+      # this exact graph on bare bookworm.
       - name: Build kawai-web binary
-        run: cargo build --release --bin kawai-web --features web,tts
+        run: cargo build --release --bin kawai-web --no-default-features --features web
         working-directory: src-tauri
       - name: Attach to release
         uses: softprops/action-gh-release@v2

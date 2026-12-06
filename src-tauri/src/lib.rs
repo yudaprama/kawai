@@ -315,6 +315,7 @@ pub fn run() {
         commands::graph_stats,
         commands::frontend_log,
         commands::synthesize_speech,
+        commands::tts_available,
 
         // ── QRIS top-up ─────────────────────
         commands::topup_qris_preview,
