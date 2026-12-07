@@ -50,6 +50,16 @@ sebelum menyentuh disk (tes: file nyata di luar workspace tertolak, isi tak
 berubah). Kaps: read 512 KB/2.000 baris window, grep 200 match/200 kolom,
 glob 5.000, write/edit 2 MB.
 
+Pratinjau konfirmasi: kedua tool gated mengimplementasikan
+`AgentTool::preview` (dry-run tanpa tulis) — scheduler menghitungnya di gerbang
+konfirmasi (`SchedulerLimits::preview_handler` di kawai-router) dan kartu
+persetujuan di halaman Coding menampilkan diff yang diusulkan
+(`code_edit`: `Session::preview` per mode; `code_write`: diff
+`generate_diff_string` atau ringkasan ukuran untuk file biner). Pratinjau
+gagal dihitung `None` — kartu tetap tampil tanpa diff, step tidak pernah
+gagal karena pratinjau. Cap 120 baris / 6.000 karakter dengan penanda
+truncated.
+
 Verifikasi: `cargo test -p code-tools` — 3 unit + 10 integrasi via jalur
 dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
 

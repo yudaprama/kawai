@@ -20,20 +20,18 @@ const DEFAULT_VOICE: &str = "M1";
 /// Whether speech synthesis can run on this build + host.
 ///
 /// Compile-time `tts` alone is not enough:
-/// - `release-android` aliases `release-desktop` (one release feature set by
-///   construction), so Android carries the crate but not the supported lane;
 /// - the release `kawai-web` binary is built with `--features web,tts` plus
 ///   the default desktop set, so `feature = "tts"` is true there too, while
 ///   the web surface must never advertise it (no frontend, and synthesis
-///   would spend the SERVER's CPU on a caller's text).
+///   would spend the SERVER's CPU on a caller's text);
+/// - iOS builds carry no `tts` lane in their feature set yet.
 ///
-/// The engine is desktop-only for now — the UI hides the control and the
-/// agent toolset is `None` everywhere else, so no surface offers a call that
-/// can only fail or bill the wrong machine.
+/// Desktop and Android releases carry the engine. Everywhere else the UI
+/// hides the control and the agent toolset is `None`, so no surface offers a
+/// call that can only fail or bill the wrong machine.
 pub const fn available() -> bool {
     cfg!(all(
         feature = "tts",
-        not(target_os = "android"),
         not(target_os = "ios"),
         not(feature = "web")
     ))
@@ -284,10 +282,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn availability_matches_the_desktop_tts_build() {
+    fn availability_matches_the_shipped_lanes() {
         let expected = cfg!(all(
             feature = "tts",
-            not(target_os = "android"),
             not(target_os = "ios"),
             not(feature = "web")
         ));

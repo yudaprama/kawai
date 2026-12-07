@@ -364,6 +364,16 @@ export function CodingPage({ active }: { active: boolean }) {
                 <p className="text-foreground text-sm font-medium">{t("coding.confirmationTitle")}</p>
                 <p className="text-muted-foreground text-xs">{confirmation.task}</p>
                 <p className="text-muted-foreground font-mono text-xs break-words">{confirmation.description}</p>
+                {confirmation.preview && (
+                  <div className="space-y-1">
+                    <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
+                      {t("coding.proposedChanges")}
+                    </p>
+                    <pre className="bg-muted/50 text-foreground max-h-64 overflow-auto rounded-md border p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                      {confirmation.preview}
+                    </pre>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <Button onClick={() => void respond(true)} size="sm">
                     {t("coding.approve")}

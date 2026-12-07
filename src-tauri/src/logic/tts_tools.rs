@@ -11,8 +11,8 @@
 //! `supervisor::plan_core_tools`. Without that entry the tool would exist in
 //! the registry and never be planned — the silently-dead-tool failure.
 //!
-//! Desktop-only at RUNTIME: `release-android` aliases `release-desktop`, so a
-//! feature flag cannot express "desktop only". [`toolset`] answers `None`
+//! Not on iOS/web at RUNTIME: `release-android` aliases `release-desktop`, so a
+//! feature flag cannot express the platform rule. [`toolset`] answers `None`
 //! wherever [`crate::logic::tts::available`] is false.
 
 use kawai_tools::{terr, AgentTool, ToolError, ToolSet};

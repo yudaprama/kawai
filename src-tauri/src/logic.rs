@@ -636,7 +636,7 @@ pub mod risk_guard;
 // TTS via supertonic (neural MNN TTS, multilingual). Feature-gated internally;
 // always compiled so the command stays registered in generate_handler!.
 pub mod tts;
-// The `speech_synthesize` agent tool (desktop TTS lane → Library WAV). Needs
+// The `speech_synthesize` agent tool (desktop + Android TTS lane → Library WAV). Needs
 // the office store to land the file, so it rides both features.
 #[cfg(all(feature = "tts", feature = "office"))]
 pub mod tts_tools;

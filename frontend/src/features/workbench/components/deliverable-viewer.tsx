@@ -308,7 +308,7 @@ function DeliverableBody({
   const shown = translated?.text ?? markdown;
   const shownLanguage = translated == null ? null : translateLabel(translated.language);
   // Read the body on screen (a translated view reads the translation). The
-  // hook hides itself off desktop and on builds without the engine.
+  // hook hides itself on web and on builds without the engine.
   const speech = useSpeech(shown);
   const speechLabel =
     speech.status === "playing"

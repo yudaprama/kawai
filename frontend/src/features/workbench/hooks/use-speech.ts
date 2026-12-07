@@ -1,10 +1,10 @@
 /** "Listen" — read the deliverable aloud with the on-device speech engine.
  *
- *  Desktop-only for now: the engine has no Android/iOS lane, and the web build
- *  runs no TTS feature at all. `release-android` aliases `release-desktop`, so a
- *  Cargo feature cannot express "desktop only" — the backend answers
- *  `tts_available`, and this hook hides the control unless BOTH that probe and
- *  the platform say yes. A control that can only fail must never be offered.
+ *  Desktop and Android ship the engine; iOS and the web build do not.
+ *  `release-android` aliases `release-desktop`, so a Cargo feature cannot
+ *  express the platform rule — the backend answers `tts_available`, and this
+ *  hook hides the control unless BOTH that probe and the platform say yes.
+ *  A control that can only fail must never be offered.
  *
  *  Playback is plain `<audio>` over a Blob URL built from the base64 WAV the
  *  backend returns; the previous URL is revoked whenever playback ends so a
@@ -76,7 +76,7 @@ export function useSpeech(markdown: string): SpeechController {
   }, [teardown]);
 
   useEffect(() => {
-    if (platform.target !== "desktop") return;
+    if (platform.target === "web") return;
     let cancelled = false;
     void probeAvailability().then((ok) => {
       if (!cancelled) setAvailable(ok);

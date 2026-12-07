@@ -2943,9 +2943,9 @@ pub async fn run_youtube_analysis(
 
 // ── TTS (supertonic, feature "tts") ─────────────────────────────────────
 
-/// Whether this build can synthesize speech. Desktop releases ship the
-/// engine; mobile/web builds answer `false` so the UI never offers a control
-/// that can only fail.
+/// Whether this build can synthesize speech. Desktop and Android releases ship
+/// the engine; iOS and web builds answer `false` so the UI never offers a
+/// control that can only fail.
 #[tauri::command]
 pub fn tts_available() -> bool {
     logic::tts::available()
@@ -2961,6 +2961,10 @@ pub async fn synthesize_speech(
     voice: Option<String>,
     length_scale: Option<f32>,
 ) -> Result<String, String> {
+    // Hold Android out of the cached-app freezer for the download + inference
+    // (the first call fetches ~191 MB of model). No-op off Android.
+    let _run = crate::android_foreground::RunGuard::acquire();
+
     let (samples, sample_rate) = logic::tts::synthesize(
         &text,
         voice.as_deref(),

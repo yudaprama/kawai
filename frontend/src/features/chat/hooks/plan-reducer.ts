@@ -291,6 +291,7 @@ export function supervisorReducer(
           stepId: event.stepId,
           task: event.task,
           description: event.description,
+          preview: event.preview ?? null,
         },
       };
     }

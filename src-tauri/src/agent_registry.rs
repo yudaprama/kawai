@@ -63,9 +63,9 @@ pub fn office_tools(
         context.session_id,
     ));
     kawai_knowledge::graph::extend_toolset(&mut set, context.user_id);
-    // Speech synthesis: on-device, free, desktop-only at runtime — the slice
-    // is `None` wherever the engine cannot run, so the tool is never offered
-    // on a device that can only fail it.
+    // Speech synthesis: on-device, free, desktop + Android at runtime — the
+    // slice is `None` wherever the engine cannot run, so the tool is never
+    // offered on a device that can only fail it.
     #[cfg(all(feature = "tts", feature = "office"))]
     if let Some(mut speech) = crate::logic::tts_tools::toolset(context.user_id) {
         set.merge(&mut speech);

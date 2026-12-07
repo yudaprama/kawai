@@ -144,6 +144,10 @@ export interface SupervisorPlanState {
     stepId: string;
     task: string;
     description: string;
+    /** Proposed effect of the gated step (the tool's own preview — a diff
+     *  for code_edit, a size summary for code_write). null when the tool has
+     *  no preview or it cannot be computed. */
+    preview: string | null;
   } | null;
   finalOutput: string | null;
   /** Office-store file id the final markdown deliverable was persisted under

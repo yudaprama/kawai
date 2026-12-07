@@ -876,6 +876,7 @@
     "failed": "Run gagal",
     "stopped": "Dihentikan",
     "confirmationTitle": "Langkah ini butuh persetujuanmu",
+    "proposedChanges": "Perubahan yang diusulkan",
     "approve": "Setuju",
     "decline": "Tolak",
     "loadFailed": "Gagal memuat workspace"

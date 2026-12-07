@@ -126,7 +126,13 @@ videoId: string | null } | { type: "stepStarted"; stepId: string; tool: string;
  *  arguments — the transparency layer's "what did this actually run
  *  with". Char-truncated on the backend (never a payload dump).
  */
-argsSummary: string } | { type: "confirmationRequested"; streamId: string; stepId: string; task: string; description: string } | 
+argsSummary: string } | { type: "confirmationRequested"; streamId: string; stepId: string; task: string; description: string; 
+/**
+ *  Proposed effect of the gated step, rendered by the tool's preview
+ *  (a diff for `code_edit`, a size summary for `code_write`).
+ *  `null` when the tool has no preview or it cannot be computed.
+ */
+preview: string | null } | 
 /**
  *  A live text line from a long-running tool (the NeuroSploit deep audit).
  *  Forwarded lossily from the harness channel; the complete bounded tail

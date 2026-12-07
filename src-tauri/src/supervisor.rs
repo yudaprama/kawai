@@ -4140,6 +4140,14 @@ pub(crate) async fn build_registry_from_toolset(
 
     // Build the dispatch closure — captures a cloned ToolSet.
     let dispatch_toolset = toolset;
+    // Confirmation-card previews: the tool's own `preview` (no write, no
+    // dispatch). Unknown tools and tools without a preview answer `None`,
+    // and the gate falls back to its text-only card — never an error.
+    let preview_toolset = dispatch_toolset.clone();
+    let preview: kawai_router::PreviewHandler = std::sync::Arc::new(move |tool, args| {
+        let toolset = preview_toolset.clone();
+        Box::pin(async move { toolset.preview(&tool, &args.to_string()).await })
+    });
     // Idempotency memo: an identical COMPLETED call earlier in this plan
     // execution is served from the memo, never re-executed. Failed attempts
     // are not memoized, so scheduler retry semantics are untouched. Seeded
@@ -4350,7 +4358,7 @@ pub(crate) async fn build_registry_from_toolset(
         })
     });
 
-    let mut registry = ToolRegistry::new(dispatch);
+    let mut registry = ToolRegistry::new(dispatch).with_preview(preview);
     for def in &definitions {
         registry.register(tool_meta_from_definition(def));
     }
@@ -4833,8 +4841,8 @@ fn log_scheduler_event(stream_id: &str, event: kawai_router::SchedulerEvent) -> 
             input_tokens,
             output_tokens,
         },
-        kawai_router::SchedulerEvent::ConfirmationRequested { step_id, task, description } => {
-            SupervisorEvent::ConfirmationRequested { stream_id: stream_id.to_string(), step_id, task, description }
+        kawai_router::SchedulerEvent::ConfirmationRequested { step_id, task, description, preview } => {
+            SupervisorEvent::ConfirmationRequested { stream_id: stream_id.to_string(), step_id, task, description, preview }
         }
         kawai_router::SchedulerEvent::StepCompleted { step_id, output, retries_used } => {
             let artifacts = artifact_infos(&output);
@@ -6726,6 +6734,7 @@ pub fn execute_plan_stream_with_cancel(
         let limits = kawai_router::SchedulerLimits {
             observer: Some(observer),
             confirmation_handler: Some(gate),
+            preview_handler: registry.preview_handler(),
             ..Default::default()
         };
         let dispatch = registry.step_dispatch();

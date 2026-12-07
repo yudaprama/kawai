@@ -154,6 +154,17 @@ pub trait AgentTool: Sized + Send + Sync {
     fn produces(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Render the effect of one call WITHOUT performing it — the confirmation
+    /// card's proposed-changes preview. The default has nothing to show.
+    ///
+    /// Runs on the scheduler's gate path before dispatch, so it must be fast
+    /// and must never mutate state; a preview that cannot be computed (bad
+    /// args, missing file, unresolved upstream refs) answers `None` and the
+    /// gate falls back to the tool description.
+    fn preview(&self, _arguments: Self::Args) -> impl Future<Output = Option<String>> + Send {
+        std::future::ready(None)
+    }
+
 
     /// Execute one owned invocation.
     fn call(
@@ -208,12 +219,16 @@ impl ToolResult {
 }
 
 type BoxedToolFuture = Pin<Box<dyn Future<Output = ToolResult> + Send>>;
+type BoxedPreviewFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
-/// Type-erased tool entry: its definition plus a JSON-string dispatch closure.
+/// Type-erased tool entry: its definition, dispatch closure, and pre-dispatch
+/// preview closure (both driven by model-written JSON args).
 struct ErasedEntry {
     definition: ToolDefinition,
     #[allow(clippy::type_complexity)]
     invoke: Box<dyn Fn(&str) -> BoxedToolFuture + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    preview: Box<dyn Fn(&str) -> BoxedPreviewFuture + Send + Sync>,
 }
 
 /// Model-written args that mean "no arguments" — normalized to `{}` so an
@@ -269,7 +284,24 @@ fn erase<T: AgentTool + 'static>(tool: T) -> ErasedEntry {
             }
         }) as BoxedToolFuture
     });
-    ErasedEntry { definition, invoke }
+    let preview_captured = Arc::clone(&tool);
+    let preview = Box::new(move |raw: &str| {
+        let tool = Arc::clone(&preview_captured);
+        let args = normalize_args(raw);
+        Box::pin(async move {
+            // A preview that cannot parse its args has nothing honest to
+            // show; the gate keeps its text-only card.
+            match parse_args::<T::Args>(&args) {
+                Ok(parsed) => tool.preview(parsed).await,
+                Err(_) => None,
+            }
+        }) as BoxedPreviewFuture
+    });
+    ErasedEntry {
+        definition,
+        invoke,
+        preview,
+    }
 }
 
 /// A name-keyed set of [`AgentTool`]s. Insertion order is preserved for the
@@ -353,6 +385,15 @@ impl ToolSet {
                     "tool {name:?} does not exist. Available tools: {available}"
                 ))
             }
+        }
+    }
+    /// Compute a tool's proposed effect without executing it — the
+    /// confirmation card's diff. Unknown tools and tools without a preview
+    /// answer `None`: this feeds a card, it never gates a step.
+    pub async fn preview(&self, name: &str, args: impl Into<String>) -> Option<String> {
+        match self.entries.get(name) {
+            Some(entry) => (entry.preview)(&args.into()).await,
+            None => None,
         }
     }
 }
@@ -499,6 +540,52 @@ mod tests {
         async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
             Ok(serde_json::json!({"ok": true}))
         }
+    }
+
+    #[tokio::test]
+    async fn preview_defaults_to_none_and_unknown_tool_is_none() {
+        let mut set = ToolSet::new();
+        set.add_tool(EchoTool);
+        // A tool that does not implement `preview` has nothing to show.
+        let preview = set.preview("echo", r#"{"text": "hi"}"#).await;
+        assert_eq!(preview, None);
+        // Unknown tools never error here — the gate keeps its text card.
+        let preview = set.preview("nope", "{}").await;
+        assert_eq!(preview, None);
+    }
+
+    #[tokio::test]
+    async fn preview_surfaced_tool_renders_without_executing() {
+        struct PreviewTool;
+        impl AgentTool for PreviewTool {
+            const NAME: &'static str = "preview_me";
+            type Args = EchoArgs;
+            type Output = String;
+            type Error = EchoError;
+
+            fn description(&self) -> String {
+                "Would side-effect.".into()
+            }
+
+            fn parameters(&self) -> Value {
+                serde_json::json!({"type": "object", "properties": {}})
+            }
+
+            async fn preview(&self, args: Self::Args) -> Option<String> {
+                Some(format!("would echo {}", args.text))
+            }
+
+            async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+                Ok(args.text)
+            }
+        }
+        let mut set = ToolSet::new();
+        set.add_tool(PreviewTool);
+        let preview = set.preview("preview_me", r#"{"text": "hi"}"#).await;
+        assert_eq!(preview.as_deref(), Some("would echo hi"));
+        // Unparseable args: no preview, not an error.
+        let preview = set.preview("preview_me", r#"{"repeat": "x"}"#).await;
+        assert_eq!(preview, None);
     }
 
     #[tokio::test]

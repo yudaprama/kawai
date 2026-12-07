@@ -42,10 +42,14 @@ function makePlan(
  *  confirmation-clearing behavior (planRevising, planCompleted). */
 function requestConfirmation(
   s: SupervisorPlanState,
-  overrides: Partial<{ stepId: string; task: string; description: string; t: number }> = {},
+  overrides: Partial<{ stepId: string; task: string; description: string; preview: string | null; t: number }> = {},
 ): SupervisorPlanState {
-  const { stepId = "a", task = "t", description = "d", t = NOW + 100 } = overrides;
-  return supervisorReducer(s, { type: "confirmationRequested", streamId: "s1", stepId, task, description }, { now: t });
+  const { stepId = "a", task = "t", description = "d", preview = null, t = NOW + 100 } = overrides;
+  return supervisorReducer(
+    s,
+    { type: "confirmationRequested", streamId: "s1", stepId, task, description, preview },
+    { now: t },
+  );
 }
 
 describe("initialSupervisorState", () => {
@@ -322,7 +326,14 @@ describe("supervisorReducer — confirmation gate", () => {
     let s = makePlan([step("a")]);
     s = supervisorReducer(
       s,
-      { type: "confirmationRequested", streamId: "s1", stepId: "a", task: "deploy", description: "confirm deploy" },
+      {
+        type: "confirmationRequested",
+        streamId: "s1",
+        stepId: "a",
+        task: "deploy",
+        description: "confirm deploy",
+        preview: "- old\n+ new",
+      },
       { now: NOW + 100 },
     );
     expect(s.status).toBe("awaitingConfirmation");
@@ -331,8 +342,15 @@ describe("supervisorReducer — confirmation gate", () => {
       stepId: "a",
       task: "deploy",
       description: "confirm deploy",
+      preview: "- old\n+ new",
     });
     expect(s.steps[0].state).toBe("running");
+  });
+
+  it("confirmationRequested keeps a null preview when the tool has none", () => {
+    let s = makePlan([step("a")]);
+    s = requestConfirmation(s, { preview: null });
+    expect(s.pendingConfirmation?.preview).toBeNull();
   });
 
   it("planRevising clears pendingConfirmation", () => {
