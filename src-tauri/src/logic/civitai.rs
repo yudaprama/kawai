@@ -2931,7 +2931,7 @@ mod gallery_ranking_tests {
                 (0..images)
                     .map(|i| civitai::V1ModelImage {
                         url: Some(format!("https://image.civitai.com/{id}-{i}.jpeg")),
-                        nsfw_level: Some("None".into()),
+                        nsfw_level: Some(civitai::NsfwRating::Bits(1)),
                     })
                     .collect(),
             ),
