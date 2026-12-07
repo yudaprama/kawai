@@ -52,6 +52,11 @@ import {
 
 type ToolRenderer = (output: unknown) => ReactNode;
 
+// The memory tier (memory_search / memory_graph_search / memory_save /
+// memory_forget) has no card here on purpose: it renders in the step registry
+// (features/workbench/components/tool-views), which is the surface results
+// actually reach — the deliverable viewer, not a chat transcript.
+
 const registry: Record<string, ToolRenderer> = {
   cli_run: renderCliRun,
   web_search: renderWebSearch,

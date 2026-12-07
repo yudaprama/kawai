@@ -323,7 +323,15 @@ mod tests {
             );
         }
         // Sanity: expected dispatchable tools must still be present
-        for must in ["office_create_document", "web_search", "memory_search"] {
+        for must in [
+            "office_create_document",
+            "web_search",
+            "memory_search",
+            // Write side of the memory tier — the planner must see the save
+            // path or "ingat ya…" can never become a step.
+            "memory_save",
+            "memory_forget",
+        ] {
             assert!(
                 defs.iter().any(|d| d.name == must),
                 "merged_definitions missing expected dispatchable tool {must:?}"

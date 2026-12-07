@@ -139,6 +139,14 @@ fn add_runtime_tools(
     set.add_tool(kawai_memory::tools::MemoryGraphSearchTool(
         context.user_id.to_string(),
     ));
+    // Write side of the memory tier: explicit save/forget. Bound to the same
+    // user; `memory_forget` is confirmation-gated at the tool itself.
+    set.add_tool(kawai_memory::tools::MemorySaveTool(
+        context.user_id.to_string(),
+    ));
+    set.add_tool(kawai_memory::tools::MemoryForgetTool(
+        context.user_id.to_string(),
+    ));
     set.add_tool(kawai_agent::ArtifactRecall);
     // Cross-run memory: lets a run read earlier runs' step outputs (the
     // deliverable chain — "enhance the previous analysis"). Identity is

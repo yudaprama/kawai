@@ -92,3 +92,48 @@ export function MemoryGraphView({ text }: { text: string }) {
     </div>
   );
 }
+
+// ── explicit memory writes (memory_save / memory_forget) ───────────────────
+
+/** memory_save → flat envelope {kind:"memory_saved", memoryId, memoryKind, title, namespace, pinned}. */
+export function MemorySavedView({ data }: { data: Record<string, unknown> }) {
+  if (data.kind !== "memory_saved") return null;
+  const title = typeof data.title === "string" ? data.title : "";
+  if (!title) return null;
+  const kind = typeof data.memoryKind === "string" ? data.memoryKind : null;
+  const id = typeof data.memoryId === "string" ? data.memoryId : null;
+  const namespace = typeof data.namespace === "string" ? data.namespace : null;
+  const pinned = data.pinned === true;
+  return (
+    <div className="bg-card rounded-lg border p-3">
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground text-[0.6875rem] tracking-wide uppercase">Saved to memory</span>
+        {kind && <Pill>{kind}</Pill>}
+        {pinned && <Pill>pinned</Pill>}
+        {id && <span className="text-muted-foreground ml-auto font-mono text-[0.625rem]">{id}</span>}
+      </div>
+      <div className="text-foreground mt-1.5 text-sm font-medium">{title}</div>
+      {namespace && <div className="text-muted-foreground text-xs">namespace: {namespace}</div>}
+    </div>
+  );
+}
+
+/** memory_forget → flat envelope {kind:"memory_forgotten", memoryId, deleted, note}. */
+export function MemoryForgottenView({ data }: { data: Record<string, unknown> }) {
+  if (data.kind !== "memory_forgotten") return null;
+  const id = typeof data.memoryId === "string" ? data.memoryId : "";
+  if (!id) return null;
+  const deleted = data.deleted === true;
+  const note = typeof data.note === "string" ? data.note : null;
+  return (
+    <div className="bg-card rounded-lg border p-3">
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground text-[0.6875rem] tracking-wide uppercase">
+          {deleted ? "Forgotten" : "Nothing to forget"}
+        </span>
+        <span className="text-muted-foreground ml-auto font-mono text-[0.625rem]">{id}</span>
+      </div>
+      {note && <div className="text-muted-foreground mt-1.5 text-xs">{note}</div>}
+    </div>
+  );
+}

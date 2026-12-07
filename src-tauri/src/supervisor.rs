@@ -2212,7 +2212,10 @@ const PLAN_SEARCH_ROUNDS: usize = 2;
 const PLAN_MAX_CALLS: usize = 6;
 /// Cross-cutting tools retrieval misses disproportionately — always visible.
 /// `memory_search`: user context must be recalled before acting on nearly
-/// every goal. `web_search`: goals about current events, markets, and news
+/// every goal. `memory_save`/`memory_forget`: the write side of that same
+/// tier — a stated preference ("ingat ya, laporanku selalu dalam IDR") has to
+/// become a step, and a wrong stored memory has to be correctable. `web_search`:
+/// goals about current events, markets, and news
 /// must always be able to plan an up-to-date-information step even when
 /// catalog retrieval ranks only domain specialists (measured: the cosine
 /// gate crowds the generic web_search description out of crypto/market
@@ -2225,8 +2228,13 @@ const PLAN_MAX_CALLS: usize = 6;
 /// artifact_recall) are deliberately absent — the scheduler executes steps
 /// via `ToolSet::execute`, where those tools return an "unavailable here"
 /// error text instead of doing their work.
-const PLAN_CORE_TOOLS: [&str; 4] = [
+const PLAN_CORE_TOOLS: [&str; 6] = [
     "memory_search",
+    // Write side of the same tier. Cross-cutting like recall, so both stay
+    // always-visible: a goal that says "ingat ya…" must be plannable without
+    // depending on catalog retrieval ranking these two in.
+    "memory_save",
+    "memory_forget",
     "web_search",
     "session_step_results",
     // Per-device CLI executor. Present in the registry

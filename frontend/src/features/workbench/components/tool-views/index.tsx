@@ -99,7 +99,13 @@ import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderC
 import { FileCreatedView, FileListView } from "./file-views";
 import { BrowserView, CalculationView, CodeGraphView, GenericHumanView, ImageExtractView } from "./generic-views";
 import { MarkdownView, PdfPagesView } from "./markdown-views";
-import { MemoryGraphView, MemoryLinesView, SessionStepResultsView } from "./memory-views";
+import {
+  MemoryForgottenView,
+  MemoryGraphView,
+  MemoryLinesView,
+  MemorySavedView,
+  SessionStepResultsView,
+} from "./memory-views";
 import { MarketSquawkView, NewsListView } from "./news-views";
 import {
   CountryView,
@@ -173,6 +179,8 @@ const registry: Record<string, StepView> = {
   // memory
   memory_search: (_, raw) => <MemoryLinesView text={raw} />,
   memory_graph_search: (_, raw) => <MemoryGraphView text={raw} />,
+  memory_save: (p) => (isRecord(p) ? <MemorySavedView data={p} /> : null),
+  memory_forget: (p) => (isRecord(p) ? <MemoryForgottenView data={p} /> : null),
 
   // session history — earlier runs' step outputs (cross-run read surface)
   session_step_results: (p) => (isRecord(p) ? <SessionStepResultsView data={p} /> : null),

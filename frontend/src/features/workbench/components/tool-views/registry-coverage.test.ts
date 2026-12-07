@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { renderStepReport } from "@/features/workbench/components/tool-views";
 import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderCodeWrite } from "./code-views";
+import { MemoryForgottenView, MemorySavedView } from "./memory-views";
 import { renderToolOutput } from "@/components/ai-elements/tool-renderers";
 
 import { renderMexcFuturesFillSync, renderVenueFillsImport } from "@/components/ai-elements/tool-renderers/accounting";
@@ -908,5 +909,61 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeGlob({ kind: "code_grep", matches: [] })).toBeNull();
     expect(renderCodeEdit({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();
+  });
+});
+
+/** Memory write envelopes, verbatim from `crates/foundation/memory/src/tools.rs`. */
+const MEMORY_SAVED = {
+  kind: "memory_saved",
+  memoryId: "mem-4f2a9c1b7d3e",
+  memoryKind: "preference",
+  title: "Laporan bulanan dalam IDR",
+  namespace: "general",
+  pinned: false,
+};
+
+const MEMORY_FORGOTTEN = {
+  kind: "memory_forgotten",
+  memoryId: "mem-4f2a9c1b7d3e",
+  deleted: true,
+  note: "Removed from long-term memory.",
+};
+
+const MEMORY_FORGET_MISS = {
+  kind: "memory_forgotten",
+  memoryId: "mem-missing",
+  deleted: false,
+  note: "No memory with that id — run memory_search first to get the right handle.",
+};
+
+describe("dispatch gate: memory writes claim their output", () => {
+  it.each([
+    ["memory_save", MEMORY_SAVED],
+    ["memory_forget", MEMORY_FORGOTTEN],
+    ["memory_forget", MEMORY_FORGET_MISS],
+  ])("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("memory_save names the stored fact and its handle", () => {
+    const html = renderToStaticMarkup(MemorySavedView({ data: MEMORY_SAVED }) as React.ReactElement);
+    expect(html).toContain("Laporan bulanan dalam IDR");
+    expect(html).toContain("mem-4f2a9c1b7d3e");
+    expect(html).toContain("preference");
+  });
+
+  it("memory_forget distinguishes a real delete from a miss", () => {
+    expect(renderToStaticMarkup(MemoryForgottenView({ data: MEMORY_FORGOTTEN }) as React.ReactElement)).toContain(
+      "Forgotten",
+    );
+    expect(renderToStaticMarkup(MemoryForgottenView({ data: MEMORY_FORGET_MISS }) as React.ReactElement)).toContain(
+      "Nothing to forget",
+    );
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(MemorySavedView({ data: { ...MEMORY_SAVED, kind: "memory_forgotten" } })).toBeNull();
+    expect(MemoryForgottenView({ data: { ...MEMORY_FORGOTTEN, kind: "memory_saved" } })).toBeNull();
   });
 });
