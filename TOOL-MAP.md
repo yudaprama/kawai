@@ -40,6 +40,8 @@ Source: `src-tauri/src/agent_registry.rs` → `add_runtime_tools`.
 |---|---|---|---|
 | `memory_search` | `kawai-memory` (`memory::tools`) | always | hybrid semantic recall over L1 memories |
 | `memory_graph_search` | `kawai-memory` | always | entity lookup over `memory_entities` mentions |
+| `memory_save` | `kawai-memory` (`memory::tools`) | always | explicit write path into L1: store ONE durable item (`kind`, `title`, `content`, `namespace`, `pinned`), source `"chat"`, embedded + entity-extracted on write |
+| `memory_forget` | `kawai-memory` | always | delete one stored memory by id; its embedding, entity mentions and scene links go with it. Confirmation-gated (destructive); a missing id answers as a miss, not an error |
 | `session_step_results` | `kawai-agent` (`session_history.rs`) | always | cross-run memory: read earlier runs' persisted step outputs (incl. each run's `deliverable_writer` answer) in the same session — user+session bound at toolset build |
 | `artifact_recall` | `kawai-agent` | always | page back oversized TurnMemory results (`handle, offset`) |
 | `codegraph_explore` / `codegraph_status` | `kawai-codegraph` (`crates/toolsets/codegraph`) | feature `codegraph` | surgical code context via sidecar (15m LRU, 12/min) |
@@ -47,8 +49,10 @@ Source: `src-tauri/src/agent_registry.rs` → `add_runtime_tools`.
 | `plan_task` / `plan_revise` | `kawai-agent` | remote configured | planner subagents (multi-step decomposition / revision) |
 | `draft_document` | `kawai-agent` | remote configured **and** agent capability (`document_drafter`) | cloud document drafting; office only, presentation explicitly opts out |
 
-Planner core whitelist (always visible to `plan_task`, no search needed): `web_search`,
-`memory_search`, `artifact_recall`, `deep_write`, `draft_document`.
+Planner core whitelist (always visible to `plan_task`, no search needed — `supervisor::plan_core_tools`):
+`memory_search`, `memory_save`, `memory_forget`, `web_search`, `session_step_results`, `cli_run`,
+plus `speech_synthesize` where `tts::available()`. Names the build does not carry (a non-desktop
+host, a feature-gated domain) are filtered out of the registry downstream.
 
 ## 2. Office + PDF (`builtin.office`) — `kawai-office`
 
@@ -97,6 +101,7 @@ webread/knowledge.
 | `data_ta` | TA indicator folds (SMA/EMA/RSI/MACD/BBands), final values only; output marked `kind:"ta"` + `_meta.lastClose`/`_meta.source` |
 | `data_fetch` | Binance public klines → typed csv in the office store, returns `fileId` (keyless, DoH) — the chain entry for crypto TA |
 | `data_chart` | charton SVG render; saved into the office store as session-associated svg |
+| `data_export` | persist a structured query's FULL result (same AST as `data_query`) as a new stored file: `csv`/`parquet` when it is input to a next analysis step, `xlsx` when a person opens or sends it (typed cells, bold header, clamped column widths). Row cap 1,000,000 |
 | `office_list_files` | id discovery (same tool as office) |
 | `data_tables` | registered SQL source → typed parquet snapshot (only when `sql_profiles` non-empty) |
 | `data_import` | snapshot a validated SQL source into the office store (same gate) |
@@ -751,6 +756,8 @@ Memory / knowledge (`kawai-memory`, `kawai-knowledge`):
 |---|---|---|
 | `memory_search` | text lines `- (kind \| mem_id) Title: content` | `MemoryLinesView` — badge = kind |
 | `memory_graph_search` | `## Entity` sections of the same lines | `MemoryGraphView` |
+| `memory_save` | `{kind:"memory_saved", memoryId, memoryKind, title, namespace, pinned}` | `MemorySavedView` — "Saved to memory" + kind/pinned pills, title, id |
+| `memory_forget` | `{kind:"memory_forgotten", memoryId, deleted, note}` | `MemoryForgottenView` — "Forgotten" vs "Nothing to forget", id + note |
 | `knowledge_search` | `{"hits":[{source, locator, content, fileId}], "note"?}` — empty search → `hits: []` with retry guidance in `note`; a bare hit array is the pre-envelope shape of already-persisted rows | `renderKnowledgeSearch` (shared via `tool-renderers/knowledge.tsx`) — count line + source/locator/content cards, `note` as footnote |
 | `session_step_results` | `{"entries":[{run, is_last_run, tool, finished_at, output, truncated}], "note"?}` | `SessionStepResultsView` — card per entry, markdown body, "last run" pill, truncation note |
 
@@ -812,7 +819,7 @@ Analytics export & runtime notes:
 
 | Tool | Output shape | View |
 |---|---|---|
-| `data_export` | `{fileId, filename, format, rows, bytes}` | `FileCreatedView` — stored-file card, click opens the preview |
+| `data_export` | `{fileId, filename, format: csv\|parquet\|xlsx, rows, bytes}` | `FileCreatedView` — stored-file card, click opens the preview (xlsx previews as a typed table) |
 | `data_fetch` | `{kind:"data", fileId, filename, symbol, interval, periodsPerYear, rows, bytes, columns, nextStep}` | `renderDataFetch` — candles card (symbol · rows · interval · bars/yr · size), click opens the csv preview |
 | `deep_write` / `draft_document` / `plan_task` / `plan_revise` / `artifact_recall` | loop-intercepted by the agent engine before dispatch (`subagents.rs`) — never produce step outputs; nothing to register | — |
 | `memory_search` / `memory_graph_search` / `session_step_results` | see Memory/knowledge above (already registered) | — |
