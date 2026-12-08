@@ -73,14 +73,18 @@ impl AgentTool for RenderAnimationTool {
 
     fn description(&self) -> String {
         format!(
-            "Render a Manim scene (Python source, Manim Community API) into an MP4 video with the \
-             local ManimGX engine, on this device — no cloud call, no cost. Pass the FULL scene \
-             file as `script`; define exactly one Scene class, or name it with `scene`. Optional: \
-             `resolution` (\"WIDTHxHEIGHT\", default 1920x1080, even numbers), `fps` (1-120, \
-             default 60), `preset` (x264 speed: {presets}), `crf` (0-51 quality, default 23). \
-             The video and its storyboard image are saved to the Library and returned as file ids. \
-             A render takes MINUTES and the runtime is installed on this device on first use — a \
-             plan step dispatching this tool must set timeout_ms above {} minutes.",
+            "Render a Manim scene (Python source, Manim Community API — import it as \
+             `import manimgx as m`, so classes are `m.Scene`, `m.Text`, `m.MathTex`, …) into an \
+             MP4 video with the local ManimGX engine, on this device — no cloud call, no cost. \
+             Pass the FULL scene file as `script`; define exactly one Scene class, or name it \
+             with `scene`. Optional: `resolution` (\"WIDTHxHEIGHT\", default 1920x1080, even \
+             numbers), `fps` (1-120, default 60), `preset` (x264 speed: {presets}), `crf` \
+             (0-51 quality, default 23). The scene is inspected before it renders: `issues` \
+             lists every layout problem with its `file:line` — text overlapping, content past \
+             an edge — so fix the script and call the tool again; the video is still saved. \
+             The video and its storyboard sheet(s) are saved to the Library and returned as \
+             file ids. A render takes MINUTES and the runtime is installed on this device on \
+             first use — a plan step dispatching this tool must set timeout_ms above {} minutes.",
             TOOL_BUDGET.as_secs() / 60,
             presets = manimgx::PRESETS.join(" / "),
         )
@@ -133,6 +137,15 @@ impl AgentTool for RenderAnimationTool {
 /// The flat, `kind`-tagged envelope the chat inspector and the step view read
 /// (`media_animation` in both view registries).
 fn envelope(outcome: &RenderOutcome) -> String {
+    let note = if outcome.layout_ok {
+        "Video + storyboard tersimpan di Library.".to_string()
+    } else {
+        format!(
+            "Video + storyboard tersimpan di Library, tapi ada {} masalah layout — perbaiki \
+             `issues` (bawaannya berisi file:line dan objeknya) lalu render ulang.",
+            outcome.issues.len()
+        )
+    };
     let mut body = json!({
         "kind": "media_animation",
         "lane": "animation",
@@ -140,6 +153,7 @@ fn envelope(outcome: &RenderOutcome) -> String {
         "fileId": outcome.file_id,
         "fileName": outcome.file_name,
         "storyboardFileId": outcome.storyboard_file_id,
+        "storyboardFileIds": outcome.storyboard_file_ids,
         "report": outcome.report,
         "durationSeconds": outcome.duration_seconds,
         "resolution": outcome.resolution,
@@ -147,7 +161,8 @@ fn envelope(outcome: &RenderOutcome) -> String {
         "scene": outcome.scene,
         "layoutOk": outcome.layout_ok,
         "layout": outcome.layout,
-        "note": "Video + storyboard tersimpan di Library.",
+        "issues": outcome.issues,
+        "note": note,
     });
     if let serde_json::Value::Object(map) = &mut body {
         if outcome.layout_ok {
@@ -240,6 +255,7 @@ mod tests {
             file_id: "f1".to_string(),
             file_name: "SquareToCircle.mp4".to_string(),
             storyboard_file_id: Some("f2".to_string()),
+            storyboard_file_ids: vec!["f2".to_string(), "f3".to_string()],
             report: "clip.mp4  3.00 s, 640x360 at 15 fps".to_string(),
             duration_seconds: Some(3.0),
             resolution: Some("640x360".to_string()),
@@ -247,6 +263,9 @@ mod tests {
             scene: Some("SquareToCircle".to_string()),
             layout_ok: false,
             layout: "2 problems in 3 samples".to_string(),
+            issues: vec![
+                "[1] t=0.5–1.5s (scene.py:9)  t1 (...): 17.51 past the left edge".to_string(),
+            ],
         };
         let body: Value = serde_json::from_str(&envelope(&outcome)).expect("valid json");
         assert_eq!(body["kind"], "media_animation");
@@ -254,14 +273,24 @@ mod tests {
         assert_eq!(body["engine"], "ManimGX");
         assert_eq!(body["fileId"], "f1");
         assert_eq!(body["storyboardFileId"], "f2");
+        assert_eq!(body["storyboardFileIds"][0], "f2");
+        assert_eq!(body["storyboardFileIds"][1], "f3");
         assert_eq!(body["layoutOk"], false);
         assert!(body["layoutWarning"].as_str().is_some());
+        // The self-healing loop reads these: the numbered file:line problems.
+        assert_eq!(
+            body["issues"][0],
+            "[1] t=0.5–1.5s (scene.py:9)  t1 (...): 17.51 past the left edge"
+        );
 
         let mut clean = outcome.clone();
         clean.layout_ok = true;
+        clean.issues.clear();
         let body: Value = serde_json::from_str(&envelope(&clean)).expect("valid json");
         assert_eq!(body["layoutOk"], true);
         assert!(body.get("layoutWarning").is_none());
+        assert_eq!(body["issues"].as_array().map(Vec::len), Some(0));
+        assert!(body["note"].as_str().unwrap().contains("Library"));
     }
 
     /// The toolset gate never fails open: no runtime, no tool.

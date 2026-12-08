@@ -1454,6 +1454,44 @@ pub async fn manimgx_render(
     .await
 }
 
+/// Auth streaming op: one prompt → the scene writer (with its inspect/repair
+/// loop) → the normal render. Desktop-only, like `manimgx_render`: no web
+/// route (the lane has no web surface). The writer is the app's shared one-shot
+/// LLM seam (`remote_llm::reason`) — cloud when configured, on-device
+/// otherwise — and emits each written `script` so the panel can show the code
+/// and the layout problems before the render starts.
+#[tauri::command]
+pub async fn manimgx_generate(
+    session: State<'_, Session>,
+    stream_id: String,
+    on_event: Channel<logic::manimgx::RenderEvent>,
+    registry: State<'_, StreamRegistry>,
+    prompt: String,
+    scene: Option<String>,
+    resolution: Option<String>,
+    fps: Option<u32>,
+    preset: Option<String>,
+    crf: Option<u8>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let request = logic::manimgx::RenderRequest {
+        script: String::new(),
+        scene,
+        resolution,
+        fps,
+        preset,
+        crf,
+    };
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::manimgx::generate_stream(user_id, prompt, request),
+        None,
+    )
+    .await
+}
+
 /// ── App self-update (Android builds; sideload + Play channels) ─────────────
 /// Public ops — the check runs at launch, possibly before sign-in (same as
 /// the desktop updater plugin). `logic::update` owns manifest + download;

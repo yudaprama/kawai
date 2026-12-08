@@ -6,10 +6,13 @@
 // Usage:
 //   cargo run --example manimgx_smoke
 //   KAWAI_DATA_DIR=/tmp/kawai-manimgx-smoke cargo run --example manimgx_smoke
+//   KAWAI_MANIMGX_PROMPT="a square becomes a circle" cargo run --example manimgx_smoke
 //
 // The runtime lives under the data root's manimgx/ dir, so a second run is
 // seconds (no re-download). With no KAWAI_DATA_DIR the headless default
-// (<temp>/kawai) is used, like every other smoke.
+// (<temp>/kawai) is used, like every other smoke. KAWAI_MANIMGX_PROMPT also
+// drives the prompt-first lane (scene writer → inspect/repair → render); it
+// is opt-in because it spends real model calls.
 
 use futures_util::StreamExt as _;
 use kawai_lib::logic::manimgx::{self, RenderEvent, SetupEvent};
@@ -69,6 +72,8 @@ async fn drain_render() -> manimgx::RenderOutcome {
         match event {
             RenderEvent::Stage { stage, message } => println!("[render] {stage}: {message}"),
             RenderEvent::Log { line } => println!("[render]   {line}"),
+            // Only `manimgx_generate` emits script events.
+            RenderEvent::Script { .. } => {},
             RenderEvent::Rendered {
                 file_id: id,
                 file_name,
@@ -77,6 +82,7 @@ async fn drain_render() -> manimgx::RenderOutcome {
                 duration_seconds,
                 resolution,
                 fps,
+                ..
             } => {
                 println!("[render] rendered {file_name} ({report})");
                 file_id = Some((id, storyboard_file_id, duration_seconds, resolution, fps));
@@ -104,6 +110,60 @@ async fn drain_render() -> manimgx::RenderOutcome {
     .expect("the tool path (no stream) must render the same scene")
 }
 
+/// Live proof of the prompt-first path (scene writer → inspect/repair → render).
+/// Opt-in via `KAWAI_MANIMGX_PROMPT` because it spends one or more real model
+/// calls, which the default smoke must not.
+async fn drain_generate(prompt: &str) {
+    let request = manimgx::RenderRequest {
+        script: String::new(),
+        resolution: Some("320x180".to_string()),
+        fps: Some(10),
+        preset: Some("ultrafast".to_string()),
+        crf: Some(30),
+        scene: None,
+    };
+    let mut stream = Box::pin(manimgx::generate_stream(
+        "smoke-user".to_string(),
+        prompt.to_string(),
+        request,
+    ));
+    let mut writes = 0u32;
+    let mut rendered = None;
+    while let Some(event) = stream.next().await {
+        match event {
+            RenderEvent::Stage { stage, message } => println!("[generate] {stage}: {message}"),
+            RenderEvent::Log { line } => println!("[generate]   {line}"),
+            RenderEvent::Script {
+                attempt,
+                scene,
+                compiles,
+                layout_ok,
+                issues,
+                ..
+            } => {
+                writes += 1;
+                println!(
+                    "[generate] write {attempt}: scene={scene:?} compiles={compiles} \
+                     layout_ok={layout_ok} issues={issues:?}"
+                );
+            },
+            RenderEvent::Rendered {
+                file_id,
+                file_name,
+                report,
+                ..
+            } => {
+                println!("[generate] rendered {file_name} ({report})");
+                rendered = Some(file_id);
+            },
+            RenderEvent::Error { message } => panic!("generate failed: {message}"),
+        }
+    }
+    assert!(writes > 0, "the writer must emit at least one script event");
+    let id = rendered.expect("generate must end in Rendered");
+    println!("[generate] stored video file id {id}");
+}
+
 async fn run() {
     kawai_lib::auth::load_dotenv();
 
@@ -123,7 +183,13 @@ async fn run() {
     assert!(outcome.file_id.starts_with("file_") || !outcome.file_id.is_empty());
     assert!(outcome.scene.as_deref() == Some("SmokeScene"), "scene must be learned from inspect");
     assert!(outcome.layout_ok, "layout must be clean on the smoke scene");
+    assert!(outcome.issues.is_empty(), "a clean scene has no layout issues");
     assert!(outcome.storyboard_file_id.is_some(), "storyboard must be stored");
+    assert_eq!(
+        outcome.storyboard_file_ids.len(),
+        1,
+        "a short scene writes one storyboard sheet"
+    );
     assert_eq!(outcome.resolution.as_deref(), Some("320x180"));
     assert_eq!(outcome.fps, Some(10));
 
@@ -148,5 +214,11 @@ async fn run() {
         std::fs::metadata(&storyboard).map(|m| m.len()).unwrap_or(0),
     );
     assert!(std::fs::metadata(&video).map(|m| m.len() > 0).unwrap_or(false));
+
+    // Prompt-first lane (opt-in): the writer is a real model call, so only run
+    // it when the operator asks for it.
+    if let Ok(prompt) = std::env::var("KAWAI_MANIMGX_PROMPT") {
+        drain_generate(&prompt).await;
+    }
     println!("[manimgx_smoke] OK");
 }

@@ -216,6 +216,7 @@ pub fn run() {
         commands::manimgx_status,
         commands::manimgx_setup,
         commands::manimgx_render,
+        commands::manimgx_generate,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

@@ -290,7 +290,12 @@ struct RenderOptions {
 pub struct RenderOutcome {
     pub file_id: String,
     pub file_name: String,
+    /// The first storyboard sheet (the poster the panel and the card show).
     pub storyboard_file_id: Option<String>,
+    /// Every storyboard sheet in order — the CLI writes one per six sampled
+    /// moments (`<Scene>.storyboard.png`, `<Scene>-2.png`, …). Empty when the
+    /// scene produced no sheets.
+    pub storyboard_file_ids: Vec<String>,
     /// The CLI's own summary line (duration/resolution/fps/size/render time).
     pub report: String,
     pub duration_seconds: Option<f64>,
@@ -302,8 +307,14 @@ pub struct RenderOutcome {
     /// False only when `inspect` reported layout problems (exit 1). Layout is
     /// a verdict, never a render blocker.
     pub layout_ok: bool,
-    /// The `layout:` line, verbatim.
+    /// The `layout:` head line, verbatim (`3 problems`, `no problems in 3
+    /// samples`).
     pub layout: String,
+    /// One entry per layout problem the CLI printed under the head line:
+    /// `[1] t=0.5–1.5s (scene.py:9) title (...): 17.51 past the left edge`.
+    /// This is the per-object, per-line feedback a model needs to fix the
+    /// scene — the head line alone only says how many there are.
+    pub issues: Vec<String>,
 }
 
 /// `manimgx_setup` stream events. Terminal: `ready` / `error`.
@@ -322,7 +333,10 @@ pub enum SetupEvent {
     Error { message: String },
 }
 
-/// `manimgx_render` stream events. Terminal: `rendered` / `error`.
+/// `manimgx_render` / `manimgx_generate` stream events. Terminal: `rendered` /
+/// `error`. `script` is the scene writer's intermediate result — one per write
+/// or repair attempt — so the panel can show the code and the layout problems
+/// while the run is still going.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RenderEvent {
@@ -331,14 +345,28 @@ pub enum RenderEvent {
     #[serde(rename_all = "camelCase")]
     Log { line: String },
     #[serde(rename_all = "camelCase")]
+    Script {
+        script: String,
+        scene: Option<String>,
+        /// 1 for the first write, 2.. for each repair.
+        attempt: u32,
+        /// False when the file does not even run (syntax/import error).
+        compiles: bool,
+        layout_ok: bool,
+        layout: String,
+        issues: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
     Rendered {
         file_id: String,
         file_name: String,
         storyboard_file_id: Option<String>,
+        storyboard_file_ids: Vec<String>,
         report: String,
         duration_seconds: Option<f64>,
         resolution: Option<String>,
         fps: Option<u32>,
+        issues: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     Error { message: String },
@@ -629,10 +657,12 @@ pub fn render_stream(user_id: String, request: RenderRequest) -> impl Stream<Ite
                         file_id: outcome.file_id,
                         file_name: outcome.file_name,
                         storyboard_file_id: outcome.storyboard_file_id,
+                        storyboard_file_ids: outcome.storyboard_file_ids,
                         report: outcome.report,
                         duration_seconds: outcome.duration_seconds,
                         resolution: outcome.resolution,
                         fps: outcome.fps,
+                        issues: outcome.issues,
                     });
                 },
                 Err(message) => {
@@ -685,10 +715,6 @@ async fn render_in_dir(
     run_dir: &Path,
     tx: Option<&UnboundedSender<RenderEvent>>,
 ) -> Result<RenderOutcome, String> {
-    let script_path = run_dir.join("scene.py");
-    std::fs::write(&script_path, request.script.as_bytes())
-        .map_err(|e| format!("gagal menulis scene: {e}"))?;
-
     // Preflight: no video, seconds. Teaches us the scene class (so the stored
     // file is named after it), gives the layout verdict, and fails fast on a
     // script that cannot compile — minutes before the renderer would.
@@ -699,26 +725,17 @@ async fn render_in_dir(
             message: "Memeriksa scene…".to_string(),
         },
     );
-    let mut inspect_args = vec!["inspect".to_string(), script_path.to_string_lossy().into_owned()];
-    if let Some(scene) = &request.scene {
-        inspect_args.push(scene.clone());
-    }
-    let inspected =
-        run_capture(&manimgx_bin(), &inspect_args, INSPECT_BUDGET, run_dir).await?;
-    for line in inspected
-        .stdout
-        .lines()
-        .chain(inspected.stderr.lines())
-        .take(60)
-    {
-        emit(tx, RenderEvent::Log { line: line.to_string() });
-    }
-    let report = parse_inspect(&inspected.stdout);
+    let inspected = inspect_in(run_dir, &request.script, request.scene.as_deref(), tx).await?;
+    let report = inspected.report.clone();
     // Exit 1 is a layout verdict (documented CLI contract) — only a run with
     // no summary at all is a failure (syntax/import errors land here).
     if report.scene.is_none() && report.layout.is_none() && inspected.status != 0 {
-        return Err(format!("scene tidak bisa diperiksa: {}", tail(&inspected.stderr)));
+        return Err(format!(
+            "scene tidak bisa diperiksa: {}",
+            tail(&inspected.stderr)
+        ));
     }
+    let script_path = run_dir.join("scene.py");
 
     let stem = report
         .scene
@@ -774,12 +791,11 @@ async fn render_in_dir(
 
     let video_bytes = std::fs::read(&output_path)
         .map_err(|e| format!("hasil render tidak ditemukan: {e}"))?;
-    let storyboard_bytes = rendered
-        .stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("storyboard: ").map(str::to_string))
+    let storyboard_sheets: Vec<Vec<u8>> = parse_storyboard_sheets(&rendered.stdout)
+        .into_iter()
         .map(|path| absolutize(run_dir, &path))
-        .and_then(|path| std::fs::read(path).ok());
+        .filter_map(|path| std::fs::read(path).ok())
+        .collect();
 
     emit(
         tx,
@@ -790,13 +806,23 @@ async fn render_in_dir(
     );
 
     // Landing in the office store is what makes the render a PRODUCT artifact
-    // (Library/files panel), not a temp path. Two imports, one blocking task.
+    // (Library/files panel), not a temp path. The video and every storyboard
+    // sheet (one per six sampled moments) are imported in one blocking task.
     let stamp = now_hex();
     let video_name = format!("manimgx-{stamp}-{stem}.mp4");
-    let storyboard_name = format!("manimgx-{stamp}-{stem}.storyboard.png");
+    let storyboard_names: Vec<String> = (0..storyboard_sheets.len())
+        .map(|index| {
+            let suffix = if index == 0 {
+                String::new()
+            } else {
+                format!("-{}", index + 1)
+            };
+            format!("manimgx-{stamp}-{stem}.storyboard{suffix}.png")
+        })
+        .collect();
     let owner = user_id.to_string();
-    let (file_id, file_name, storyboard_file_id) =
-        tokio::task::spawn_blocking(move || -> Result<(String, String, Option<String>), String> {
+    let (file_id, file_name, storyboard_file_ids) = tokio::task::spawn_blocking(
+        move || -> Result<(String, String, Vec<String>), String> {
             let video = kawai_office::store::import_as(
                 &owner,
                 &video_name,
@@ -805,27 +831,33 @@ async fn render_in_dir(
                 "manimgx",
                 None,
             )?;
-            let storyboard = storyboard_bytes
-                .map(|bytes| {
+            let storyboard_ids = storyboard_names
+                .into_iter()
+                .zip(storyboard_sheets)
+                .map(|(name, bytes)| {
                     kawai_office::store::import_as(
                         &owner,
-                        &storyboard_name,
+                        &name,
                         &bytes,
                         kawai_office::store::ArtifactKind::Image,
                         "manimgx",
                         None,
                     )
+                    .map(|file| file.id)
                 })
-                .transpose()?;
-            Ok((video.id, video_name, storyboard.map(|file| file.id)))
-        })
-        .await
-        .map_err(|e| format!("penyimpanan gagal: {e}"))??;
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((video.id, video_name, storyboard_ids))
+        },
+    )
+    .await
+    .map_err(|e| format!("penyimpanan gagal: {e}"))??;
 
+    let storyboard_file_id = storyboard_file_ids.first().cloned();
     Ok(RenderOutcome {
         file_id,
         file_name,
         storyboard_file_id,
+        storyboard_file_ids,
         report: summary,
         duration_seconds,
         resolution,
@@ -833,6 +865,459 @@ async fn render_in_dir(
         scene: report.scene,
         layout_ok,
         layout,
+        issues: report.issues,
+    })
+}
+
+// ── scene writer (prompt → scene → inspect → repair → render) ───────────────
+
+/// The scene writer's persona: the repo's `skills/manimgx/SKILL.md` distilled
+/// to what a model must not get wrong — the import (ManimGX is NOT the `manim`
+/// package), one class, time only through play/wait, and the layout discipline
+/// that keeps the first render out of the "clipped label" class of problems.
+const WRITER_SYSTEM: &str = r#"You write ManimGX animation scenes: complete, runnable Python files.
+ManimGX follows the Manim Community API but is imported as `import manimgx as m` — never `from manim import *`, which does not exist.
+
+Reply with ONE Python file and nothing else: no prose before or after, no ``` fence, no explanation.
+
+Rules:
+- Exactly one scene class: `class Name(m.Scene):` with `def construct(self) -> None:`.
+- Time advances only through `self.play(...)` and `self.wait(...)`; `self.add(...)` only places objects.
+- Prose is `m.Text("...")`; mathematics is `m.MathTex(r"...")` with raw strings.
+- Keep every object inside the frame: place with `next_to`, `arrange`, `to_edge`, and `VGroup(...).center()`. Keep labels short and lower `font_size` instead of letting text run past an edge.
+- Prefer 3-6 clear beats over many overlapping ones; the scene should run 5-20 seconds.
+- Use only common Manim names: Circle, Square, Rectangle, Line, Arrow, Dot, Text, MathTex, VGroup, Create, Write, FadeIn, FadeOut, Transform, ReplacementTransform, Indicate, Shift, Rotate, Scale, ThreeDScene, ValueTracker.
+- Never print, read files, use the network, or touch `m.config`."#;
+
+/// Agent Observability role for the writer — distinct from the negotiator/
+/// planner/deliverable agents, so its generations group on their own.
+const WRITER_AGENT_ROLE: &str = "manim-scene-writer";
+
+/// One write or repair attempt. A local model can spend a couple of minutes on
+/// a full scene; the panel's Stop cancels the stream (and this future) anyway.
+const WRITER_BUDGET: Duration = Duration::from_secs(240);
+
+/// First write plus repairs. ManimGX's own loop is write → inspect → fix →
+/// render; two repair passes catch the usual first-draft overlap/clipping
+/// without turning a bad prompt into an endless rewrite.
+const MAX_WRITES: u32 = 3;
+
+/// What the writer loop settled on, before any render.
+#[derive(Debug, Clone)]
+struct Composed {
+    script: String,
+    scene: Option<String>,
+    layout: String,
+    layout_ok: bool,
+    issues: Vec<String>,
+    /// False when the last attempt never ran (syntax/import error).
+    compiles: bool,
+    /// The engine's stderr tail for a file that never ran.
+    error: Option<String>,
+}
+
+/// The panel path: prompt → scene (with inspect/repair) → the normal render.
+/// One stream, so the UI has a single stage rail and one Stop.
+pub fn generate_stream(
+    user_id: String,
+    prompt: String,
+    request: RenderRequest,
+) -> impl Stream<Item = RenderEvent> {
+    worker_stream(
+        move |tx| async move {
+            match generate_inner(&user_id, &prompt, &request, Some(&tx)).await {
+                Ok(outcome) => {
+                    let _ = tx.send(RenderEvent::Rendered {
+                        file_id: outcome.file_id,
+                        file_name: outcome.file_name,
+                        storyboard_file_id: outcome.storyboard_file_id,
+                        storyboard_file_ids: outcome.storyboard_file_ids,
+                        report: outcome.report,
+                        duration_seconds: outcome.duration_seconds,
+                        resolution: outcome.resolution,
+                        fps: outcome.fps,
+                        issues: outcome.issues,
+                    });
+                },
+                Err(message) => {
+                    let _ = tx.send(RenderEvent::Error { message });
+                },
+            }
+        },
+        |message| RenderEvent::Error { message },
+    )
+}
+
+async fn generate_inner(
+    user_id: &str,
+    prompt: &str,
+    request: &RenderRequest,
+    tx: Option<&UnboundedSender<RenderEvent>>,
+) -> Result<RenderOutcome, String> {
+    if !supported() {
+        return Err(UNSUPPORTED_MESSAGE.to_string());
+    }
+    if prompt.trim().is_empty() {
+        return Err("tulis dulu animasi yang kamu mau".to_string());
+    }
+    // Validate the knobs up front — a bad fps must not cost a model call.
+    validate(&RenderRequest {
+        script: "pass".to_string(),
+        ..request.clone()
+    })?;
+
+    // The lane's install card is the primary setup path; self-provision here
+    // too so a first-ever Generate (or a tool-free retry) still works.
+    if !status().ready {
+        emit(
+            tx,
+            RenderEvent::Stage {
+                stage: "setup".to_string(),
+                message: "Menyiapkan mesin animasi (sekali saja, bisa beberapa menit)…".to_string(),
+            },
+        );
+        run_setup_reported(None).await?;
+    }
+
+    let composed = compose_scene(user_id, prompt, tx).await?;
+    if !composed.compiles {
+        return Err(format!(
+            "scene yang ditulis belum bisa dijalankan: {}",
+            composed
+                .error
+                .unwrap_or_else(|| "pemeriksaan scene gagal".to_string())
+        ));
+    }
+    // Hand the repaired script to the ONE render path — same validation, same
+    // store import, same events. The scene name is already known from inspect.
+    let render_request = RenderRequest {
+        script: composed.script,
+        scene: composed.scene,
+        ..request.clone()
+    };
+    render_inner(user_id, &render_request, tx).await
+}
+
+async fn compose_scene(
+    user_id: &str,
+    prompt: &str,
+    tx: Option<&UnboundedSender<RenderEvent>>,
+) -> Result<Composed, String> {
+    let run_dir = work_dir().join(format!("write-{}", now_millis()));
+    std::fs::create_dir_all(&run_dir)
+        .map_err(|e| format!("gagal membuat direktori kerja: {e}"))?;
+    let result = compose_in_dir(user_id, prompt, &run_dir, tx).await;
+    let _ = std::fs::remove_dir_all(&run_dir);
+    result
+}
+
+async fn compose_in_dir(
+    user_id: &str,
+    prompt: &str,
+    run_dir: &Path,
+    tx: Option<&UnboundedSender<RenderEvent>>,
+) -> Result<Composed, String> {
+    let mut script = String::new();
+    let mut hint: Option<String> = None;
+    let mut last: Option<Composed> = None;
+
+    for attempt in 1..=MAX_WRITES {
+        let message = match hint {
+            None => "Menulis scene…".to_string(),
+            Some(_) => format!("Memperbaiki scene ({} dari {})…", attempt - 1, MAX_WRITES - 1),
+        };
+        emit(
+            tx,
+            RenderEvent::Stage {
+                stage: if attempt == 1 { "write" } else { "repair" }.to_string(),
+                message,
+            },
+        );
+        let task = match &hint {
+            None => write_task(prompt),
+            Some(hint) => repair_task(prompt, &script, hint),
+        };
+        let response = write_scene(user_id, &task).await?;
+        let candidate = normalize_script(&response);
+
+        // A reply that is not a scene at all never reaches the CLI — asking
+        // again is cheaper than a compile, and the reason is the repair hint.
+        if let Some(problem) = script_problem(&candidate) {
+            script = candidate;
+            hint = Some(problem);
+            continue;
+        }
+        script = candidate;
+
+        emit(
+            tx,
+            RenderEvent::Stage {
+                stage: "inspect".to_string(),
+                message: "Memeriksa layout…".to_string(),
+            },
+        );
+        let inspected = inspect_in(run_dir, &script, None, tx).await?;
+        let report = inspected.report.clone();
+        let compiles = !(report.scene.is_none() && report.layout.is_none() && inspected.status != 0);
+        let layout = report.layout.clone().unwrap_or_else(|| {
+            if compiles {
+                "pemeriksaan layout tidak tersedia".to_string()
+            } else {
+                "scene tidak bisa dijalankan".to_string()
+            }
+        });
+        let layout_ok = compiles && inspected.status != 1 && report.issues.is_empty();
+        let composed = Composed {
+            script: script.clone(),
+            scene: report.scene.clone(),
+            layout,
+            layout_ok,
+            issues: report.issues.clone(),
+            compiles,
+            error: if compiles {
+                None
+            } else {
+                Some(tail(&inspected.stderr))
+            },
+        };
+        emit(
+            tx,
+            RenderEvent::Script {
+                script: composed.script.clone(),
+                scene: composed.scene.clone(),
+                attempt,
+                compiles,
+                layout_ok: composed.layout_ok,
+                layout: composed.layout.clone(),
+                issues: composed.issues.clone(),
+            },
+        );
+        let clean = composes_cleanly(&composed);
+        if !clean {
+            hint = Some(if composed.compiles {
+                format!(
+                    "The scene runs, but the layout check found problems — fix them:\n{}",
+                    composed.issues.join("\n")
+                )
+            } else {
+                format!(
+                    "The file did not run. The engine printed:\n{}",
+                    composed.error.clone().unwrap_or_default()
+                )
+            });
+        }
+        last = Some(composed);
+        if clean {
+            break;
+        }
+    }
+
+    last.ok_or_else(|| "penulis scene tidak menghasilkan file".to_string())
+}
+
+/// A scene good enough to render: it runs and the layout check is clean.
+fn composes_cleanly(composed: &Composed) -> bool {
+    composed.compiles && composed.layout_ok
+}
+
+async fn write_scene(user_id: &str, task: &str) -> Result<String, String> {
+    let call = remote_llm::reason::reason_in(
+        WRITER_SYSTEM,
+        task,
+        WRITER_AGENT_ROLE,
+        None,
+        Some(user_id.to_string()),
+    );
+    match tokio::time::timeout(WRITER_BUDGET, call).await {
+        Err(_) => Err("penulis scene melebihi batas waktu — coba lagi".to_string()),
+        Ok(Err(e)) => {
+            let text = e.to_string();
+            if text.contains("no LLM available") {
+                Err(
+                    "tidak ada model yang bisa menulis scene — muat model lokal atau sambungkan \
+                     tier cloud, atau tulis sendiri di tab Kode"
+                        .to_string(),
+                )
+            } else {
+                Err(format!(
+                    "penulis scene gagal: {text} — coba lagi, atau tulis sendiri di tab Kode"
+                ))
+            }
+        }
+        Ok(Ok(text)) => Ok(text),
+    }
+}
+
+fn write_task(prompt: &str) -> String {
+    format!(
+        "Write the animation this request describes. Keep it self-contained and \
+         renderable as-is. The scene is exported at 1280x720 and 30 fps.\n\n\
+         Request:\n{prompt}"
+    )
+}
+
+fn repair_task(prompt: &str, script: &str, hint: &str) -> String {
+    format!(
+        "The scene below failed the local check.\n\n\
+         Problems:\n{hint}\n\n\
+         Current file:\n```python\n{script}\n```\n\n\
+         Original request:\n{prompt}\n\n\
+         Reply with the COMPLETE corrected file. Keep everything that already works; \
+         change only what the problems need. No prose, no fence."
+    )
+}
+
+/// A model reply, reduced to the Python file it is supposed to be: the body of
+/// the first fence when it wrapped one, prose before the first statement
+/// dropped, and the CE import spellings rewritten to ManimGX's (the module is
+/// `manimgx`; `from manimgx import *` is supported, `from manim import *` is
+/// not — a local model reaches for the CE spelling constantly).
+fn normalize_script(response: &str) -> String {
+    let body = strip_code_fence(response);
+    let body = body
+        .replace("from manim import", "from manimgx import")
+        .replace("import manim as", "import manimgx as")
+        .replace("import manim\n", "import manimgx\n");
+    drop_preamble(&body).trim().to_string()
+}
+
+fn strip_code_fence(text: &str) -> String {
+    let trimmed = text.trim();
+    let Some(start) = trimmed.find("```") else {
+        return trimmed.to_string();
+    };
+    let after = &trimmed[start + 3..];
+    let after = after
+        .strip_prefix("python")
+        .or_else(|| after.strip_prefix("py"))
+        .unwrap_or(after);
+    let after = after.strip_prefix('\n').unwrap_or(after);
+    match after.find("```") {
+        Some(end) => after[..end].trim().to_string(),
+        None => after.trim().to_string(),
+    }
+}
+
+/// Drop "Here is the scene:" prose the model put before its code.
+fn drop_preamble(code: &str) -> &str {
+    let statement = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("import ")
+            || line.starts_with("from ")
+            || line.starts_with("class ")
+            || line.starts_with('#')
+            || line.starts_with("\"\"\"")
+            || line.starts_with("'''")
+    };
+    if code.lines().next().is_none_or(statement) {
+        return code;
+    }
+    let mut offset = 0;
+    for line in code.split_inclusive('\n') {
+        if statement(line) {
+            return &code[offset..];
+        }
+        offset += line.len();
+    }
+    code
+}
+
+/// Why a candidate file cannot be handed to `inspect`, if it cannot:
+/// no ManimGX import, no scene class, more than one scene class (the CLI
+/// refuses to guess), or no `construct`.
+fn script_problem(code: &str) -> Option<String> {
+    if code.trim().is_empty() {
+        return Some("The reply was empty.".to_string());
+    }
+    if code.len() > MAX_SCRIPT_BYTES {
+        return Some(format!(
+            "The file is too large ({} KB, limit {} KB).",
+            code.len() / 1024,
+            MAX_SCRIPT_BYTES / 1024
+        ));
+    }
+    let imports_manimgx = code.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("import manimgx") || line.starts_with("from manimgx import")
+    });
+    if !imports_manimgx {
+        return Some("The file must start with `import manimgx as m`.".to_string());
+    }
+    let scenes = scene_classes(code);
+    match scenes.len() {
+        0 => Some("The file defines no Scene class.".to_string()),
+        1 => {
+            if code.contains("def construct(") {
+                None
+            } else {
+                Some("The scene class has no `construct` method.".to_string())
+            }
+        }
+        count => Some(format!(
+            "The file defines {count} scene classes ({}) — define exactly one.",
+            scenes.join(", ")
+        )),
+    }
+}
+
+/// Every `class X(...Scene...):` in the file, in order.
+fn scene_classes(code: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in code.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("class ") else {
+            continue;
+        };
+        let Some((name, bases)) = rest.split_once('(') else {
+            continue;
+        };
+        let bases = bases.split(')').next().unwrap_or("");
+        if !bases.contains("Scene") {
+            continue;
+        }
+        let name = name.trim();
+        if valid_identifier(name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// What `inspect` said about one file: the parsed report, its exit status and
+/// the stderr tail (a file that never ran leaves no summary at all).
+struct InspectOutcome {
+    report: InspectReport,
+    status: i32,
+    stderr: String,
+}
+
+/// Write the scene and inspect it (no video, seconds). One definition serves
+/// both the writer's repair loop and the render preflight — a second copy here
+/// is how the two report shapes would drift apart.
+async fn inspect_in(
+    dir: &Path,
+    script: &str,
+    scene: Option<&str>,
+    tx: Option<&UnboundedSender<RenderEvent>>,
+) -> Result<InspectOutcome, String> {
+    let script_path = dir.join("scene.py");
+    std::fs::write(&script_path, script.as_bytes())
+        .map_err(|e| format!("gagal menulis scene: {e}"))?;
+    let mut args = vec![
+        "inspect".to_string(),
+        script_path.to_string_lossy().into_owned(),
+    ];
+    if let Some(scene) = scene {
+        args.push(scene.to_string());
+    }
+    let out = run_capture(&manimgx_bin(), &args, INSPECT_BUDGET, dir).await?;
+    for line in out.stdout.lines().chain(out.stderr.lines()).take(60) {
+        emit(tx, RenderEvent::Log { line: line.to_string() });
+    }
+    Ok(InspectOutcome {
+        report: parse_inspect(&out.stdout),
+        status: out.status,
+        stderr: out.stderr,
     })
 }
 
@@ -963,26 +1448,40 @@ async fn pump_lines<R: tokio::io::AsyncRead + Unpin>(
 
 // ── parsing ─────────────────────────────────────────────────────────────────
 
+#[derive(Debug, Clone)]
 struct InspectReport {
     scene: Option<String>,
     layout: Option<String>,
+    /// The numbered problem lines under the `layout:` head, in CLI order.
+    issues: Vec<String>,
 }
 
 /// `scene.py: SquareToCircle, 3.00 s, 3 plays` → `SquareToCircle`;
-/// `layout: no problems in 3 samples` → the verdict line.
+/// `layout: 3 problems` → the head line, then its `[n] …` problem lines.
 fn parse_inspect(stdout: &str) -> InspectReport {
     let mut scene = None;
     let mut layout = None;
+    let mut issues = Vec::new();
+    let mut in_layout = false;
     for line in stdout.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("layout: ") {
             layout = Some(rest.trim().to_string());
+            in_layout = true;
+            continue;
+        }
+        if in_layout {
+            // `[1] t=… (scene.py:9) title: 17.51 past the left edge` and the
+            // folded-run `[2–4] the same for …`; `note:` lines are the CLI's
+            // "likely meant" annotations and ride along unnumbered.
+            if line.starts_with('[') || line.starts_with("note: ") {
+                issues.push(line.to_string());
+            }
             continue;
         }
         if scene.is_none()
             && !line.starts_with('#')
             && !line.starts_with("storyboard:")
-            && !line.starts_with("layout:")
         {
             if let Some((_, after_colon)) = line.split_once(": ") {
                 if let Some(name) = after_colon.split(',').next() {
@@ -994,7 +1493,28 @@ fn parse_inspect(stdout: &str) -> InspectReport {
             }
         }
     }
-    InspectReport { scene, layout }
+    InspectReport {
+        scene,
+        layout,
+        issues,
+    }
+}
+
+/// `storyboard: a.png, b.png` → every sheet path, in order. The CLI joins the
+/// sheets it wrote with `, `; more than one means the scene has more than six
+/// sampled moments.
+fn parse_storyboard_sheets(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("storyboard: "))
+        .map(|rest| {
+            rest.split(',')
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `clip.mp4  3.00 s, 320x180 at 10 fps, 0.0 MB (rendered in 0.2 s)`
@@ -1270,12 +1790,48 @@ mod tests {
         let report = parse_inspect(RENDER_STDOUT);
         assert_eq!(report.scene.as_deref(), None); // the render summary is not an inspect line
         assert_eq!(report.layout.as_deref(), Some("no problems in 3 samples"));
+        assert!(report.issues.is_empty());
 
         let report = parse_inspect(
             "scene.py: SquareToCircle, 3.00 s, 3 plays\nstoryboard: scene.storyboard.png\nlayout: 2 problems in 3 samples\n",
         );
         assert_eq!(report.scene.as_deref(), Some("SquareToCircle"));
         assert_eq!(report.layout.as_deref(), Some("2 problems in 3 samples"));
+    }
+
+    /// The head line only counts; the numbered lines carry the file:line and
+    /// the object the model must move. They must survive parsing verbatim.
+    #[test]
+    fn inspect_keeps_every_numbered_problem_line() {
+        let report = parse_inspect(
+            "scene.py: BadScene, 1.50 s, 3 plays\n\
+             storyboard: BadScene.storyboard.png\n\
+             layout: 3 problems\n\
+             \x20 [1] t=0.5–1.5s (scene2.py:9)  t1 (Text 'OVERLAP…'): 17.51 past the left edge, 17.51 past the right edge\n\
+             \x20 [2] t=1–1.5s (scene2.py:10)  t2 (Text 'SECOND…'): 11.97 past the left edge\n\
+             \x20 note: (scene2.py:12)  a graph leaves the frame (likely meant)\n",
+        );
+        assert_eq!(report.layout.as_deref(), Some("3 problems"));
+        assert_eq!(report.issues.len(), 3);
+        assert_eq!(
+            report.issues[0],
+            "[1] t=0.5–1.5s (scene2.py:9)  t1 (Text 'OVERLAP…'): 17.51 past the left edge, 17.51 past the right edge"
+        );
+        assert!(report.issues[1].starts_with("[2]"));
+        assert!(report.issues[2].starts_with("note: "));
+    }
+
+    #[test]
+    fn storyboard_sheets_parse_every_sheet() {
+        assert_eq!(
+            parse_storyboard_sheets("storyboard: a.png, b.png, c.png\nlayout: no problems\n"),
+            vec!["a.png", "b.png", "c.png"]
+        );
+        assert_eq!(
+            parse_storyboard_sheets(RENDER_STDOUT),
+            vec!["r1/clip.storyboard.png"]
+        );
+        assert!(parse_storyboard_sheets("layout: no problems in 3 samples").is_empty());
     }
 
     #[test]
@@ -1375,5 +1931,63 @@ mod tests {
             assert!(status.version.is_none());
             assert!(status.error.is_none());
         }
+    }
+
+    /// The writer's reply is a chat message: fence, prose, or the CE import
+    /// spelling. All three must reduce to a file the CLI can run.
+    #[test]
+    fn writer_reply_normalizes_to_a_manimgx_file() {
+        let fenced = normalize_script(
+            "Here is the scene:\n```python\nfrom manim import *\n\nclass A(Scene):\n    def construct(self) -> None:\n        self.wait()\n```\nDone.",
+        );
+        assert!(fenced.starts_with("from manimgx import *"), "{fenced}");
+        assert!(!fenced.contains("```"));
+        assert!(!fenced.contains("Here is the scene"));
+
+        let prose = normalize_script("Sure! Here you go.\nimport manim as m\n\nclass A(m.Scene):\n    pass\n");
+        assert!(prose.starts_with("import manimgx as m"), "{prose}");
+
+        // A bare file passes through untouched, comments and all.
+        let bare = "import manimgx as m\n\n# a note\nclass A(m.Scene):\n    def construct(self) -> None:\n        self.wait()\n";
+        assert_eq!(normalize_script(bare).trim(), bare.trim());
+    }
+
+    /// The guards that keep a bad reply out of the CLI: missing ManimGX import,
+    /// no scene, two scenes (inspect refuses to guess), no construct.
+    #[test]
+    fn writer_guards_reject_files_the_cli_would_refuse() {
+        assert!(script_problem("").is_some());
+        assert!(script_problem("import manimgx as m\nx = 1\n")
+            .unwrap()
+            .contains("no Scene class"));
+        let two = "import manimgx as m\nclass A(m.Scene):\n    def construct(self) -> None:\n        pass\nclass B(m.Scene):\n    def construct(self) -> None:\n        pass\n";
+        assert_eq!(scene_classes(two), vec!["A", "B"]);
+        assert!(script_problem(two).unwrap().contains("2 scene classes"));
+        let no_construct = "import manimgx as m\nclass A(m.Scene):\n    pass\n";
+        assert!(script_problem(no_construct).unwrap().contains("construct"));
+        let good = "import manimgx as m\nclass A(m.Scene):\n    def construct(self) -> None:\n        self.wait()\n";
+        assert_eq!(script_problem(good), None);
+    }
+
+    /// Only a running scene with a clean layout ends the repair loop; a scene
+    /// that compiles with problems is worth one more pass.
+    #[test]
+    fn only_a_clean_layout_counts_as_composed() {
+        let mut composed = Composed {
+            script: "x".to_string(),
+            scene: Some("A".to_string()),
+            layout: "no problems in 3 samples".to_string(),
+            layout_ok: true,
+            issues: Vec::new(),
+            compiles: true,
+            error: None,
+        };
+        assert!(composes_cleanly(&composed));
+        composed.layout_ok = false;
+        composed.issues.push("[1] … past the left edge".to_string());
+        assert!(!composes_cleanly(&composed));
+        composed.layout_ok = true;
+        composed.compiles = false;
+        assert!(!composes_cleanly(&composed));
     }
 }
