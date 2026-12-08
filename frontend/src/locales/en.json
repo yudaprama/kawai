@@ -876,12 +876,11 @@
     "running": "Working…",
     "failed": "Run failed",
     "stopped": "Stopped",
-    "confirmationTitle": "This step needs your approval",
-    "proposedChanges": "Proposed change",
-    "approve": "Approve",
-    "decline": "Decline",
     "loadFailed": "Couldn't load the workspace",
-    "changedFiles": "Changed files"
+    "changedFiles": "Changed files",
+    "createdFile": "new",
+    "undo": "Undo",
+    "undoFailed": "Undo failed"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

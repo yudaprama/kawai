@@ -140,6 +140,55 @@ pub async fn active_workspace_root(user_id: &str) -> Option<String> {
         .map(|_| active.path)
 }
 
+/// `code_revert` payload: what happened to the file.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRevertOutcome {
+    /// Workspace-relative path, as requested.
+    pub path: String,
+    /// `restored` (pre-image written back) or `deleted` (created file removed).
+    pub action: String,
+    /// Restored byte length; absent for deletes.
+    pub bytes: Option<usize>,
+}
+
+/// `code_revert`: undo the code tier's change to one workspace file — restore
+/// the oldest retained pre-image, or delete a file the run created. The tier
+/// runs without write confirmations (autonomy by design), so this op is the
+/// review surface's action button, not a gate.
+///
+/// The undo history lives in the in-process shared edit store
+/// (`code_tools::CodeWorkspace::shared`), so the path resolves against the
+/// user's ACTIVE workspace here and the store itself re-checks the jail.
+///
+/// No web route, deliberately (same family as the device-wallet ops): the
+/// store is process-local desktop state and the `web` build does not compile
+/// the `code` feature at all — a route would always answer the stub error.
+pub async fn code_revert(user_id: &str, path: &str, remove: bool) -> Result<CodeRevertOutcome, String> {
+    #[cfg(feature = "code")]
+    {
+        let root = active_workspace_root(user_id)
+            .await
+            .ok_or_else(|| "no active workspace — pick a project folder in the Coding tab first".to_owned())?;
+        let root = std::path::PathBuf::from(root);
+        let outcome = if remove {
+            code_tools::forget_file(&root, path).await?
+        } else {
+            code_tools::revert_file(&root, path).await?
+        };
+        Ok(CodeRevertOutcome {
+            path: outcome.path,
+            action: outcome.action.to_owned(),
+            bytes: outcome.bytes,
+        })
+    }
+    #[cfg(not(feature = "code"))]
+    {
+        let _ = (user_id, path, remove);
+        Err("the coding lane is not available in this build".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

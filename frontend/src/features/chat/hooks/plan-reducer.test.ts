@@ -392,7 +392,10 @@ describe("supervisorReducer — confirmation gate", () => {
       },
       { now: NOW + 300 },
     );
-    expect(s.changedFiles).toEqual(["src/lib.rs", "docs/notes.md"]);
+    expect(s.changedFiles).toEqual([
+      { path: "src/lib.rs", created: false },
+      { path: "docs/notes.md", created: true },
+    ]);
   });
 
   it("stepCompleted dedups re-edited files and ignores non-JSON output", () => {
@@ -417,7 +420,7 @@ describe("supervisorReducer — confirmation gate", () => {
       { type: "stepCompleted", stepId: "b", output: '{"kind":"code_wr', artifacts: [], retriesUsed: 0 },
       { now: NOW + 300 },
     );
-    expect(s.changedFiles).toEqual(["src/lib.rs"]);
+    expect(s.changedFiles).toEqual([{ path: "src/lib.rs", created: false }]);
   });
 
   it("planRevising clears pendingConfirmation", () => {

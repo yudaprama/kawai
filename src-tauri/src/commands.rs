@@ -2377,6 +2377,20 @@ pub async fn code_get_workspace(
         .map_err(|e| e.to_string())
 }
 
+/// Authenticated RPC: undo one code-tier change (restore the pre-image, or
+/// delete a created file). Tauri only — see `logic::code::code_revert` for
+/// why there is no web route. Inner dispatch is cfg-gated like the graph ops
+/// so `generate_handler!` stays static.
+#[tauri::command]
+pub async fn code_revert(
+    path: String,
+    remove: bool,
+    session: State<'_, Session>,
+) -> Result<logic::code::CodeRevertOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code::code_revert(&user_id, &path, remove).await
+}
+
 #[tauri::command]
 pub async fn codegraph_is_available() -> bool {
     logic::codegraph::codegraph_is_available().await

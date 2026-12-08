@@ -8,12 +8,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/shared/icon";
 import { useI18n } from "@/hooks/use-i18n";
 import { getLocale } from "@/lib/i18n";
-import { call, callWithEvents, errText, respondSupervisorConfirmation, type ChatSession } from "@/lib/api";
+import { call, callWithEvents, errText, type ChatSession } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
-import { logWarn } from "@/lib/logger";
 import { platform, runningInTauri } from "@/platform";
 import { initialSupervisorState, supervisorReducer } from "@/features/chat/hooks/plan-reducer";
-import type { SupervisorEvent, SupervisorPlanState, SupervisorStep } from "@/features/chat/hooks/supervisor-types";
+import type {
+  ChangedFile,
+  SupervisorEvent,
+  SupervisorPlanState,
+  SupervisorStep,
+} from "@/features/chat/hooks/supervisor-types";
 import { renderStepReport } from "@/features/workbench/components/tool-views";
 import { cn } from "@/lib/utils";
 
@@ -29,8 +33,11 @@ import { cn } from "@/lib/utils";
  * Fase-1 limitations (deliberate): the session label stays the office default
  * (`create_chat_session` takes no title here), the transcript is not persisted
  * to session history, and there is no plan-review gate — a submitted goal
- * plans and runs straight through (write tools still stop at their backend
- * confirmation gate, surfaced as an approve/decline card).
+ * plans and runs straight through. Write tools are auto-approved (autonomy by
+ * design: leave a prompt, come back to finished work) — the changed-file rail
+ * below the transcript is the review surface, and every row carries an Undo
+ * action (`code_revert` restores the run's pre-image or deletes a created
+ * file).
  */
 
 const CODER_AGENT_ID = "builtin.coder";
@@ -150,21 +157,30 @@ export function CodingPage({ active }: { active: boolean }) {
     setPhase("stopping");
   }, []);
 
-  const respond = useCallback(
-    async (approved: boolean) => {
-      const current = runState.pendingConfirmation;
-      const streamId = streamIdRef.current;
-      if (!current || !streamId) return;
+  // Post-hoc review instead of a write gate: undo one rail row. `remove`
+  // rides the code_write envelope's `stats.created` — a created file is
+  // deleted, an edited one is restored to its pre-image. Gated to the idle
+  // phase so undo never races an in-flight run editing the same file.
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const undoFile = useCallback(
+    async (file: ChangedFile) => {
+      if (phase !== "idle" || undoing) return;
+      setUndoing(file.path);
+      setUndoError(null);
       try {
-        await respondSupervisorConfirmation(streamId, current.stepId, approved);
+        await call("code_revert", { path: file.path, remove: file.created });
+        setRunState((prev) => ({
+          ...prev,
+          changedFiles: prev.changedFiles.filter((f) => f.path !== file.path),
+        }));
       } catch (err) {
-        // The gate is already gone (run cancelled / resolved elsewhere) —
-        // re-sending cannot succeed; drop the card either way.
-        logWarn("coding.respond", errText(err));
+        setUndoError(errText(err));
+      } finally {
+        setUndoing(null);
       }
-      setRunState((prev) => ({ ...prev, pendingConfirmation: null, status: "running" }));
     },
-    [runState.pendingConfirmation],
+    [phase, undoing],
   );
 
   const submit = useCallback(async () => {
@@ -220,7 +236,6 @@ export function CodingPage({ active }: { active: boolean }) {
   }, [finishRun, fold, hasWorkspace, input, phase]);
 
   const busy = phase !== "idle";
-  const confirmation = phase === "running" ? runState.pendingConfirmation : null;
 
   // ── render ───────────────────────────────────────────────────────────────
 
@@ -332,7 +347,8 @@ export function CodingPage({ active }: { active: boolean }) {
               <StepCard key={step.stepId} step={step} />
             ))}
 
-            {/* changed-file rail — what this run touched on disk */}
+            {/* changed-file rail — what this run touched on disk, with per-file
+                undo (restore pre-image / delete created file) */}
             {runState.changedFiles.length > 0 && (
               <div className="bg-card rounded-lg border px-3 py-2">
                 <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
@@ -340,11 +356,36 @@ export function CodingPage({ active }: { active: boolean }) {
                 </p>
                 <ul className="mt-1 space-y-0.5">
                   {runState.changedFiles.map((file) => (
-                    <li key={file} className="text-foreground font-mono text-xs break-all">
-                      {file}
+                    <li key={file.path} className="flex items-center justify-between gap-2">
+                      <span className="text-foreground font-mono text-xs break-all">
+                        {file.path}
+                        {file.created && (
+                          <span className="text-muted-foreground ml-1.5 font-sans text-[10px] uppercase">
+                            {t("coding.createdFile")}
+                          </span>
+                        )}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 px-2 text-[11px]"
+                        disabled={phase !== "idle" || undoing !== null}
+                        onClick={() => void undoFile(file)}
+                      >
+                        {undoing === file.path ? (
+                          <Icon name="loader-circle" className="size-3 animate-spin" />
+                        ) : (
+                          t("coding.undo")
+                        )}
+                      </Button>
                     </li>
                   ))}
                 </ul>
+                {undoError && (
+                  <p className="text-destructive mt-1 text-xs" role="alert">
+                    {t("coding.undoFailed")}: {undoError}
+                  </p>
+                )}
               </div>
             )}
 
@@ -371,33 +412,6 @@ export function CodingPage({ active }: { active: boolean }) {
                   : phase === "stopping"
                     ? t("coding.stopped")
                     : t("coding.running")}
-              </div>
-            )}
-
-            {/* confirmation gate — code_edit/code_write stop here before touching disk */}
-            {confirmation && (
-              <div className="bg-card space-y-2 rounded-lg border border-amber-500/40 p-3">
-                <p className="text-foreground text-sm font-medium">{t("coding.confirmationTitle")}</p>
-                <p className="text-muted-foreground text-xs">{confirmation.task}</p>
-                <p className="text-muted-foreground font-mono text-xs break-words">{confirmation.description}</p>
-                {confirmation.preview && (
-                  <div className="space-y-1">
-                    <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
-                      {t("coding.proposedChanges")}
-                    </p>
-                    <pre className="bg-muted/50 text-foreground max-h-64 overflow-auto rounded-md border p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
-                      {confirmation.preview}
-                    </pre>
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  <Button onClick={() => void respond(true)} size="sm">
-                    {t("coding.approve")}
-                  </Button>
-                  <Button onClick={() => void respond(false)} size="sm" variant="outline">
-                    {t("coding.decline")}
-                  </Button>
-                </div>
               </div>
             )}
           </div>

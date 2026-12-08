@@ -7,7 +7,13 @@
  */
 
 import { hydrateArtifacts, hydrateSummary } from "./supervisor-types";
-import type { SupervisorEvent, SupervisorPlanState, SupervisorStep, PlanSummaryInfo } from "./supervisor-types";
+import type {
+  SupervisorEvent,
+  SupervisorPlanState,
+  SupervisorStep,
+  PlanSummaryInfo,
+  ChangedFile,
+} from "./supervisor-types";
 
 export type {
   SupervisorEvent,
@@ -204,9 +210,11 @@ const MAX_CHANGED_FILES = 64;
 
 /** Workspace paths a completed code tool touched, read off its step-completed
  *  output envelope. `code_edit` lists per-file paths in `files`; `code_write`
- *  names its target in `path`. Anything else (truncated or foreign output —
- *  the wire caps step output at 2000 chars) contributes nothing. */
-function changedPaths(output: string): string[] {
+ *  names its target in `path` and whether it CREATED the file in
+ *  `stats.created` (undo deletes created files instead of restoring).
+ *  Anything else (truncated or foreign output — the wire caps step output at
+ *  2000 chars) contributes nothing. */
+function changedFiles(output: string): ChangedFile[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
@@ -214,27 +222,39 @@ function changedPaths(output: string): string[] {
     return [];
   }
   if (!parsed || typeof parsed !== "object" || !("kind" in parsed)) return [];
-  if (parsed.kind === "code_write") {
-    if ("path" in parsed && typeof parsed.path === "string" && parsed.path) {
-      return [parsed.path];
+  const record = parsed as Record<string, unknown>;
+  if (record.kind === "code_write") {
+    if (typeof record.path === "string" && record.path) {
+      const stats = record.stats;
+      const created =
+        typeof stats === "object" && stats !== null && "created" in stats
+          ? (stats as Record<string, unknown>).created === true
+          : false;
+      return [{ path: record.path, created }];
     }
     return [];
   }
-  if (parsed.kind === "code_edit" && "files" in parsed && Array.isArray(parsed.files)) {
-    const paths: string[] = [];
-    for (const file of parsed.files) {
-      if (file && typeof file === "object" && "path" in file && typeof file.path === "string" && file.path) {
-        paths.push(file.path);
+  if (record.kind === "code_edit" && Array.isArray(record.files)) {
+    const files: ChangedFile[] = [];
+    for (const file of record.files) {
+      if (
+        file &&
+        typeof file === "object" &&
+        "path" in file &&
+        typeof (file as Record<string, unknown>).path === "string" &&
+        (file as Record<string, unknown>).path
+      ) {
+        files.push({ path: (file as Record<string, unknown>).path as string, created: false });
       }
     }
-    return paths;
+    return files;
   }
   return [];
 }
 
 /** Fold one step output into the rail list: dedup, first-appearance order. */
-function appendChangedFiles(existing: string[], output: string): string[] {
-  const fresh = changedPaths(output).filter((path) => !existing.includes(path));
+function appendChangedFiles(existing: ChangedFile[], output: string): ChangedFile[] {
+  const fresh = changedFiles(output).filter((file) => !existing.some((e) => e.path === file.path));
   if (fresh.length === 0 || existing.length >= MAX_CHANGED_FILES) return existing;
   return [...existing, ...fresh].slice(0, MAX_CHANGED_FILES);
 }

@@ -267,6 +267,7 @@ pub fn run() {
         commands::codegraph_status,
         commands::code_set_workspace,
         commands::code_get_workspace,
+        commands::code_revert,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,

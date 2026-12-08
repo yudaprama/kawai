@@ -509,7 +509,10 @@ pub fn coder_tools_for_supervisor(
     {
         let set = match context.code_workspace_root {
             Some(root) => code_tools::code_toolset(
-                code_tools::CodeWorkspace::new(root.into()).ok()?,
+                // SHARED, not fresh: one store per root for the process keeps
+                // read → edit provenance AND the undo pre-images alive across
+                // runs (the catalog stub below deliberately stays fresh).
+                code_tools::CodeWorkspace::shared(root.into()).ok()?,
             ),
             None => kawai_tools::ToolSet::new(),
         };

@@ -78,8 +78,8 @@ model tidak pernah suplai root):
 | `code_read` | std::fs (spawn_blocking) | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated, tag}` |
 | `code_grep` | `omp_xfs::grep` (gitignore-aware, dialect agent, pcre2→regex fallback) | auto | `code_grep` — `{pattern, matches:[{file,line,text,before,after}], totalMatches, filesWithMatches, filesSearched, truncated}` |
 | `code_glob` | `omp_xfs::glob` | auto | `code_glob` — `{pattern, files:[{path,size}], truncated}` |
-| `code_edit` | `omp_edit::Session` (mode `replace` default, `hashline`/`patch`/`apply_patch` opt-in) | **gated** | `code_edit` — `{text (respons engine), files:[{path,op,diff,firstChangedLine,warnings,parseRegressed}]}` |
-| `code_write` | std::fs | **gated** | `code_write` — `{stats:{bytes,created}, previousBytes}` |
+| `code_edit` | `omp_edit::Session` (mode `replace` default, `hashline`/`patch`/`apply_patch` opt-in) | auto | `code_edit` — `{text (respons engine), files:[{path,op,diff,firstChangedLine,warnings,parseRegressed}]}` |
+| `code_write` | std::fs | auto | `code_write` — `{path, stats:{bytes,created}, previousBytes}` |
 
 Jail: `resolve_in_root` (leksikal, tolak `..`/absolute di luar root) di semua
 tool + `EditWriter` host-side memeriksa ulang setiap `WriteRequest.absolute`
@@ -97,25 +97,40 @@ upstream: `allow_fuzzy: true` + `fuzzy_threshold: 0.95` dan
 `enforce_seen_lines: true` — anchor hashline di baris yang tidak pernah
 ditampilkan penuh ditolak dengan reveal, lalu payload yang sama bisa diulang
 tanpa baca ulang; tag tanpa provenance (store baru/evicted) tetap permisif.
-Pratinjau konfirmasi memakai `EditStore::fork()` supaya dry-run tidak
+Pratinjau tool memakai `EditStore::fork()` supaya dry-run tidak
 menghabiskan reveal yang dibutuhkan apply sebenarnya.
 
-Pratinjau konfirmasi: kedua tool gated mengimplementasikan
-`AgentTool::preview` (dry-run tanpa tulis) — scheduler menghitungnya di gerbang
-konfirmasi (`SchedulerLimits::preview_handler` di kawai-router) dan kartu
-persetujuan di halaman Coding menampilkan diff yang diusulkan
-(`code_edit`: `Session::preview` per mode; `code_write`: diff
-`generate_diff_string` atau ringkasan ukuran untuk file biner). Pratinjau
-gagal dihitung `None` — kartu tetap tampil tanpa diff, step tidak pernah
-gagal karena pratinjau. Cap 120 baris / 6.000 karakter dengan penanda
-truncated. Changed-file rail di halaman yang sama melipat setiap output
-`stepCompleted` (`code_edit` `files[].path`, `code_write` `path` — kunci
-envelope ditambah 2026-12-08): dedup urutan kemunculan pertama, cap 64 path,
-output terpotong/asing diabaikan.
+**Autonomi + undo (2026-12-08): write tools tidak pernah bertanya.** Target
+produknya "tinggal prompt, balik sudah jadi" — gerbang konfirmasi per-write
+menghentikan run di tengah dan menghasilkan produk yang ditinggalkan. Model
+keselamatannya bukan tanya, tapi batas + jejak + jalan balik: path jail
+mengurung semuanya di folder pilihan user, tidak ada tool eksekusi (shell)
+di toolset, write/edit terbatas 2 MB, dan setiap mutasi menyimpan pre-image
+di store (`code_edit` writer menynapshot file yang belum pernah dicatat —
+`record_edit` upstream hanya menyimpan hasilnya; `code_write` menynapshot
+file yang dioverwrite lalu mencatat konten authored). Rail changed-file di
+halaman Coding jadi permukaan review: setiap baris punya Undo
+(`code_revert`, Tauri-only — store proses-lokal, build `web` tidak kompilasi
+`code`) yang memulihkan snapshot TERtua yang masih tersimpan (kondisi file
+sebelum kawai menyentuhnya di proses ini) atau menghapus file yang dibuat
+run (`stats.created`; op menolak menghapus path yang tak pernah dicatat
+store). Batas diakui apa adanya: satu slot store per proses (ganti workspace
+= riwayat undo root lama hilang), 4 versi/path, file >4 MiB tidak
+di-snapshot. Kedua tool gated lama tetap mengimplementasikan
+`AgentTool::preview` (dry-run tanpa tulis; scheduler tak lagi memanggilnya
+sebagai gerbang). Cap pratinjau 120 baris / 6.000 karakter. Changed-file
+rail melipat setiap output `stepCompleted` (`code_edit` `files[].path`,
+`code_write` `path` + `stats.created` — kunci envelope ditambah 2026-12-08):
+dedup urutan kemunculan pertama, cap 64 path, output terpotong/asing
+diabaikan.
 
-Verifikasi: `cargo test -p code-tools` — 3 unit + 16 integrasi via jalur
+Verifikasi: `cargo test -p code-tools` — 3 unit + 20 integrasi via jalur
 dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend (termasuk
-tag hashline → edit, reveal unseen-line, dan provenance `code_write`).
+tag hashline → edit, reveal unseen-line, provenance `code_write`, dan rail
+undo: pre-image edit buta, restore lintas rebuild, hapus file buatan + tolak
+path tak dikenal, riwayat hilang saat ganti workspace). Gate CI:
+`linux-check` menjalankan `cargo test -p code-tools` + harness `agent_eval`
+dengan `--features code` (test manifest coder jalan di CI).
 
 ## Sisa fase 1 (✅ selesai 2026-11-29)
 

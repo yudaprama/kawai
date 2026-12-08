@@ -19,6 +19,14 @@ export type SupervisorStatus =
   | "completed"
   | "failed";
 
+/** One workspace file a run's code tools touched. `created` = the file did
+ *  not exist before the run (code_write `stats.created`) — undo deletes it
+ *  instead of restoring content. */
+export interface ChangedFile {
+  path: string;
+  created: boolean;
+}
+
 export interface SupervisorArtifact {
   kind: "text" | "file" | "structured" | "handle";
   handle?: string;
@@ -151,8 +159,9 @@ export interface SupervisorPlanState {
   } | null;
   /** Workspace files the run's code_edit/code_write steps touched — parsed
    *  from each stepCompleted output (dedup, first-appearance order, capped).
-   *  Drives the changed-file rail in the Coding page. */
-  changedFiles: string[];
+   *  Drives the changed-file rail in the Coding page; `created` marks a
+   *  code_write-made file (undo deletes it instead of restoring). */
+  changedFiles: ChangedFile[];
   finalOutput: string | null;
   /** Office-store file id the final markdown deliverable was persisted under
    *  (planCompleted.deliverableFileId) — the run view surfaces it. */
