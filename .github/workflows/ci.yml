@@ -251,6 +251,14 @@ jobs:
         run: cargo test -p codegraph
         working-directory: crates
 
+      # Vibe-coding toolset: the workspace edit policy — a hashline tag from
+      # code_read drives the matching code_edit, a windowed read never reveals
+      # the lines it cut off, and authored content survives a partial re-read.
+      # Pure filesystem, no model, no network.
+      - name: cargo test (crates/toolsets/code-tools)
+        run: cargo test -p code-tools
+        working-directory: crates
+
       # Monad crates: alloy Transfer decoder + range shrink/merge (pure, no
       # network) + the read-only tool arg resolution / registration contracts.
       - name: cargo test (crates/integrations/monad)
@@ -317,8 +325,12 @@ jobs:
       # a string-only == extraction here once made A03/A06/A07 unpassable.
       # Office-only (no litert) so the native .so is not needed — this stays in
       # the fast linux-check gate. The litert-dependent main is cfg-gated.
+      # `code` compiles the coder suite's manifest test, which diffs the
+      # hand-written CODER_TOOLS against the shipped code_* schemas — without
+      # the feature that test does not exist and the suite could grade the
+      # model against an API the toolset does not have.
       - name: cargo test (agent_eval harness)
-        run: cargo test --quiet --example agent_eval
+        run: cargo test --quiet --example agent_eval --features code
         working-directory: src-tauri
 
       # The tier-0 extractor JS must stay parseable — a syntax error fails

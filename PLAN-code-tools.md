@@ -75,7 +75,7 @@ model tidak pernah suplai root):
 
 | Tool | Engine | Confirmation | Envelope `kind` |
 |---|---|---|---|
-| `code_read` | std::fs (spawn_blocking) | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated}` |
+| `code_read` | std::fs (spawn_blocking) | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated, tag}` |
 | `code_grep` | `omp_xfs::grep` (gitignore-aware, dialect agent, pcre2→regex fallback) | auto | `code_grep` — `{pattern, matches:[{file,line,text,before,after}], totalMatches, filesWithMatches, filesSearched, truncated}` |
 | `code_glob` | `omp_xfs::glob` | auto | `code_glob` — `{pattern, files:[{path,size}], truncated}` |
 | `code_edit` | `omp_edit::Session` (mode `replace` default, `hashline`/`patch`/`apply_patch` opt-in) | **gated** | `code_edit` — `{text (respons engine), files:[{path,op,diff,firstChangedLine,warnings,parseRegressed}]}` |
@@ -86,6 +86,19 @@ tool + `EditWriter` host-side memeriksa ulang setiap `WriteRequest.absolute`
 sebelum menyentuh disk (tes: file nyata di luar workspace tertolak, isi tak
 berubah). Kaps: read 512 KB/2.000 baris window, grep 200 match/200 kolom,
 glob 5.000, write/edit 2 MB.
+
+Satu `EditStore` per `CodeWorkspace` (bukan per panggilan): `code_read`
+mencatat snapshot + baris yang tampil penuh, `code_write` mencatat konten
+sebagai authored (unrestricted), dan `code_edit` memakai store yang sama —
+jadi rangkaian read → edit → edit dalam satu run berbagi provenance hashline,
+tag, dan no-op guard. `code_read` mengembalikan `tag` 4-hex dari snapshot itu
+(header `[PATH#TAG]` untuk mode hashline). Policy edit mengikuti default
+upstream: `allow_fuzzy: true` + `fuzzy_threshold: 0.95` dan
+`enforce_seen_lines: true` — anchor hashline di baris yang tidak pernah
+ditampilkan penuh ditolak dengan reveal, lalu payload yang sama bisa diulang
+tanpa baca ulang; tag tanpa provenance (store baru/evicted) tetap permisif.
+Pratinjau konfirmasi memakai `EditStore::fork()` supaya dry-run tidak
+menghabiskan reveal yang dibutuhkan apply sebenarnya.
 
 Pratinjau konfirmasi: kedua tool gated mengimplementasikan
 `AgentTool::preview` (dry-run tanpa tulis) — scheduler menghitungnya di gerbang
@@ -100,8 +113,9 @@ truncated. Changed-file rail di halaman yang sama melipat setiap output
 envelope ditambah 2026-12-08): dedup urutan kemunculan pertama, cap 64 path,
 output terpotong/asing diabaikan.
 
-Verifikasi: `cargo test -p code-tools` — 3 unit + 13 integrasi via jalur
-dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
+Verifikasi: `cargo test -p code-tools` — 3 unit + 16 integrasi via jalur
+dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend (termasuk
+tag hashline → edit, reveal unseen-line, dan provenance `code_write`).
 
 ## Sisa fase 1 (✅ selesai 2026-11-29)
 

@@ -634,7 +634,7 @@ User: Create src/utils/date.ts exporting a today() helper.\ncall:code_write{\"pa
 /// `coder_suite_manifest_matches_the_code_tools` when the `code` feature is
 /// on — same hand-written-manifest convention as the other suites).
 const CODER_TOOLS: &str = r#"[
-  {"type":"function","function":{"name":"code_read","description":"Read a file in the project workspace with numbered lines (pass offset/limit to window through large files), or list a directory's entries when the path is a directory. Binary files are reported, not dumped.","parameters":{"type":"object","properties":{
+  {"type":"function","function":{"name":"code_read","description":"Read a file in the project workspace with numbered lines (pass offset/limit to window through large files), or list a directory's entries when the path is a directory. A file comes back with a 4-hex `tag` — the tag `code_edit`'s hashline mode names as `[PATH#TAG]`; only lines shown in full count as seen. Binary files are reported, not dumped.","parameters":{"type":"object","properties":{
     "path":{"type":"string","description":"Workspace-relative file or directory path"},
     "offset":{"type":"integer","description":"1-based first line (files only)"},
     "limit":{"type":"integer","description":"Max lines to return (default 300)"}
@@ -653,7 +653,7 @@ const CODER_TOOLS: &str = r#"[
     "exclude":{"type":"array","items":{"type":"string"},"description":"Exclude globs"},
     "max":{"type":"integer","description":"Max results (default 1000)"}
   },"required":["pattern"]}}},
-  {"type":"function","function":{"name":"code_edit","description":"Edit files in the project workspace. Default mode `replace` takes `edits` entries with exact old_string/new_string pairs (include enough context to be unique; replace_all: true for repeated text). Also speaks hashline (line-number ops against code_read output), patch, and apply_patch. Returns the edited region and a diff.","parameters":{"type":"object","properties":{
+  {"type":"function","function":{"name":"code_edit","description":"Edit files in the project workspace. Default mode `replace` takes `edits` entries with exact old_string/new_string pairs (include enough context to be unique; replace_all: true for repeated text); whitespace-only mismatches above 95% similarity are accepted. `hashline` takes `input` sections `[PATH#TAG]` — TAG is the 4-hex tag `code_read` returns for that file — followed by line ops (`PUT 2.=2:` + body). Also speaks patch and apply_patch. Returns the edited region and a diff.","parameters":{"type":"object","properties":{
     "path":{"type":"string","description":"Workspace-relative file path"},
     "mode":{"type":"string","enum":["replace","hashline","patch","apply_patch"],"description":"Edit dialect (default replace)"},
     "edits":{"type":"array","description":"replace mode: [{ old_string, new_string, replace_all? }]","items":{"type":"object"}},
