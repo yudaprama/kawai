@@ -301,7 +301,7 @@ tts = ["dep:supertonic"]
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code"]
 release-android = ["release-desktop"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go

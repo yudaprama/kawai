@@ -332,6 +332,22 @@ export function CodingPage({ active }: { active: boolean }) {
               <StepCard key={step.stepId} step={step} />
             ))}
 
+            {/* changed-file rail — what this run touched on disk */}
+            {runState.changedFiles.length > 0 && (
+              <div className="bg-card rounded-lg border px-3 py-2">
+                <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
+                  {t("coding.changedFiles")}
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {runState.changedFiles.map((file) => (
+                    <li key={file} className="text-foreground font-mono text-xs break-all">
+                      {file}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {runState.finalOutput && (
               <div className="bg-card text-foreground rounded-lg border px-3 py-2 text-sm whitespace-pre-wrap">
                 {runState.finalOutput}

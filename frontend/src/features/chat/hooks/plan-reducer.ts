@@ -182,6 +182,7 @@ export function initialSupervisorState(): SupervisorPlanState {
     planStartedAt: null,
     planCompletedAt: null,
     pendingConfirmation: null,
+    changedFiles: [],
     finalOutput: null,
     artifacts: [],
     deliverableFileId: null,
@@ -193,6 +194,49 @@ export function initialSupervisorState(): SupervisorPlanState {
     replansExhausted: false,
     revising: null,
   };
+}
+
+// ── Changed-file rail ────────────────────────────────────────────────────────
+
+/** Rail cap: a run that re-edits one file in many steps must not grow the
+ *  array without bound (dedup usually keeps this tiny). */
+const MAX_CHANGED_FILES = 64;
+
+/** Workspace paths a completed code tool touched, read off its step-completed
+ *  output envelope. `code_edit` lists per-file paths in `files`; `code_write`
+ *  names its target in `path`. Anything else (truncated or foreign output —
+ *  the wire caps step output at 2000 chars) contributes nothing. */
+function changedPaths(output: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object" || !("kind" in parsed)) return [];
+  if (parsed.kind === "code_write") {
+    if ("path" in parsed && typeof parsed.path === "string" && parsed.path) {
+      return [parsed.path];
+    }
+    return [];
+  }
+  if (parsed.kind === "code_edit" && "files" in parsed && Array.isArray(parsed.files)) {
+    const paths: string[] = [];
+    for (const file of parsed.files) {
+      if (file && typeof file === "object" && "path" in file && typeof file.path === "string" && file.path) {
+        paths.push(file.path);
+      }
+    }
+    return paths;
+  }
+  return [];
+}
+
+/** Fold one step output into the rail list: dedup, first-appearance order. */
+function appendChangedFiles(existing: string[], output: string): string[] {
+  const fresh = changedPaths(output).filter((path) => !existing.includes(path));
+  if (fresh.length === 0 || existing.length >= MAX_CHANGED_FILES) return existing;
+  return [...existing, ...fresh].slice(0, MAX_CHANGED_FILES);
 }
 
 // ── Pure upsert ─────────────────────────────────────────────────────────────
@@ -308,7 +352,7 @@ export function supervisorReducer(
           artifacts: hydrateArtifacts(event.artifacts),
         },
       );
-      return { ...state, steps };
+      return { ...state, steps, changedFiles: appendChangedFiles(state.changedFiles, event.output) };
     }
     case "stepFailed": {
       const steps = upsertStepPure(

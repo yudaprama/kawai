@@ -58,9 +58,12 @@ persetujuan di halaman Coding menampilkan diff yang diusulkan
 `generate_diff_string` atau ringkasan ukuran untuk file biner). Pratinjau
 gagal dihitung `None` — kartu tetap tampil tanpa diff, step tidak pernah
 gagal karena pratinjau. Cap 120 baris / 6.000 karakter dengan penanda
-truncated.
+truncated. Changed-file rail di halaman yang sama melipat setiap output
+`stepCompleted` (`code_edit` `files[].path`, `code_write` `path` — kunci
+envelope ditambah 2026-12-08): dedup urutan kemunculan pertama, cap 64 path,
+output terpotong/asing diabaikan.
 
-Verifikasi: `cargo test -p code-tools` — 3 unit + 10 integrasi via jalur
+Verifikasi: `cargo test -p code-tools` — 3 unit + 13 integrasi via jalur
 dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
 
 ## Sisa fase 1 (✅ selesai 2026-11-29)
@@ -99,32 +102,26 @@ dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
 5. Mobile: `agent-contract` (shared dep) berubah → `cargo ndk -t arm64-v8a
    -P 24 check` wajib sekali setelah ini.
 
-## Aktivasi / release gating (keputusan 2026-11-29)
+## Release gating
 
-Fitur vibe coding **sengaja TIDAK masuk** `release-desktop` /
-`release-android` / `release-android-play` — parked di luar semua surface
-rilis sampai diaktifkan (pola yang sama dengan accounting yang parked).
-Keadaan saat ini:
+Feature `code` masuk `release-desktop` di src-tauri/Cargo.toml;
+`release-android` / `release-android-play` ikut lewat alias. `kawai-web`
+tidak membawanya (set-nya `web` + `office` + `graph` saja). Keadaan per-surface:
 
-- **Backend**: feature `code` di src-tauri ada tapi tidak dirangkul set
-  rilis mana pun. CI (`cargo check --features release-desktop,web`,
-  android-check `release-android`) membuktikan graph rilis tetap kompilasi
-  tanpa code-tools — graph rilis tidak berubah.
-- **Frontend**: pill/mode Coding hanya muncul kalau katalog membawa
-  `builtin.coder` dengan `tools: true` (`visibleAppModes` +
-  `codingAvailable` di App/ModeBar; `selectMode` juga menolak). Build rilis
-  tanpa feature → bar kembali 5 pill, tidak ada surface mati.
-- **Dev**: `bun tauri dev` membawa `code` (scripts/tauri.sh) untuk dogfood.
-
-Aktivasi (saat siap rilis) = 3 langkah:
-
-1. Tambah `code` ke `release-desktop` di src-tauri/Cargo.toml
-   (`release-android`/`_play` ikut otomatis — alias).
-2. Seed katalog planner: `cargo run --example seed_tool_catalog
-   --features catalog-seed` (atau dispatch `.github/workflows/catalog-seed.yml`
-   di `main`; drift check menyusul).
-3. Jalankan checklist P1 UX yang tersisa (kartu diff proposed, rail
-   "Diubah sesi ini") + satu run agent_eval untuk kualitas coder.
+- **Backend**: graph rilis membawa code-tools; CI membuktikannya di setiap
+  push (`cargo check --features release-desktop,web` di linux-check,
+  android-check `release-android` untuk aarch64).
+- **Frontend**: pill/mode Coding muncul kalau `builtin.coder` terdaftar
+  dengan `tools: true` (`visibleAppModes` + `codingAvailable` di
+  App/ModeBar; `selectMode` juga menolak) — katalog planner membawa coder
+  sejak awal lewat union `catalog-seed`, jadi tidak ada langkah seed
+  tambahan.
+- **Gerbang kualitas**: suite eval `EVAL_SUITE=coder` (10 skenario routing
+  `builtin.coder` — orient grep/glob vs read, arg `replace`-mode `code_edit`
+  vs `code_write`, penolakan no-shell/no-delete) berjalan sebagai job
+  `coder-eval` di `.github/workflows/evals.yml`, floor 8/10 (baseline E4B
+  lokal 9/10, 2026-12-08). Floor diperketat setelah beberapa run CI hijau
+  (preseden screener).
 
 ## Fase 2 (setelah fase 1 utuh)
 

@@ -879,7 +879,8 @@
     "proposedChanges": "Proposed change",
     "approve": "Approve",
     "decline": "Decline",
-    "loadFailed": "Couldn't load the workspace"
+    "loadFailed": "Couldn't load the workspace",
+    "changedFiles": "Changed files"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

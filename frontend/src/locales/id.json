@@ -879,7 +879,8 @@
     "proposedChanges": "Perubahan yang diusulkan",
     "approve": "Setuju",
     "decline": "Tolak",
-    "loadFailed": "Gagal memuat workspace"
+    "loadFailed": "Gagal memuat workspace",
+    "changedFiles": "File yang berubah"
   },
   "analytics": {
     "deleteSourceAria": "Hapus sumber {{name}}",

@@ -612,6 +612,142 @@ const SCREENER_SCENARIOS: &[Scenario] = &[
     ),
 ];
 
+/// Coder suite (`EVAL_SUITE=coder`): the `builtin.coder` tool vocabulary —
+/// orient (grep/glob) versus read, `replace`-mode `code_edit` argument shape
+/// versus whole-file `code_write`, and the refusals (no shell, no delete).
+/// Kept separate from the other suites so its manifest/context never shifts
+/// their baselines. This is the pre-activation quality gate for the code
+/// tier (PLAN-code-tools.md §Aktivasi): the tier ships in releases only once
+/// this floor holds.
+const CODER_SYSTEM: &str = "You are kawai's coding agent. You work inside ONE project workspace the user picked; every path is workspace-relative and the tools refuse anything outside it.\n\
+Rules:\n\
+- Find before you read: symbol/string/error location goes to code_grep (pattern is a regex; `glob` narrows file names like \"src/**/*.ts\"); file NAME listing goes to code_glob; file CONTENT with numbered lines goes to code_read (offset = 1-based first line, limit = max lines). Reading a directory path lists its entries.\n\
+- Partial change = code_edit in `replace` mode: `edits` is an array of {old_string, new_string} pairs — old_string must be copied EXACTLY from the file with enough context to be unique; replace_all: true only when the user asks for every occurrence. Other modes exist (hashline, patch, apply_patch) but stay unset unless the user names them.\n\
+- Whole NEW file or a full rewrite = code_write with `path` and the complete `content`. Never use code_write to change a few lines of an existing file.\n\
+- There is NO shell/terminal tool, NO test runner, and NO delete tool. For \"run the tests\" style asks, answer in prose naming the project's own check command; for deletions, say you cannot delete files. Never fabricate a call to a tool that is not listed.\n\
+Examples of the exact reply format — ONE call:<name>{...} line per reply:\n\
+User: Where is hash_token defined?\ncall:code_grep{\"pattern\":\"hash_token\"}\n\
+User: In src/lib.rs rename greet_user to greet_player.\ncall:code_edit{\"path\":\"src/lib.rs\",\"edits\":[{\"old_string\":\"fn greet_user\",\"new_string\":\"fn greet_player\"}]}\n\
+User: Create src/utils/date.ts exporting a today() helper.\ncall:code_write{\"path\":\"src/utils/date.ts\",\"content\":\"export function today(): string {\\n  return new Date().toISOString().slice(0, 10);\\n}\\n\"}\n";
+
+/// Property sets/args mirror the REAL code-tools schemas (checked by
+/// `coder_suite_manifest_matches_the_code_tools` when the `code` feature is
+/// on — same hand-written-manifest convention as the other suites).
+const CODER_TOOLS: &str = r#"[
+  {"type":"function","function":{"name":"code_read","description":"Read a file in the project workspace with numbered lines (pass offset/limit to window through large files), or list a directory's entries when the path is a directory. Binary files are reported, not dumped.","parameters":{"type":"object","properties":{
+    "path":{"type":"string","description":"Workspace-relative file or directory path"},
+    "offset":{"type":"integer","description":"1-based first line (files only)"},
+    "limit":{"type":"integer","description":"Max lines to return (default 300)"}
+  },"required":["path"]}}},
+  {"type":"function","function":{"name":"code_grep","description":"Regex search over project files (gitignore-aware; .git and node_modules pruned). Returns file, line number, and matching line text with optional context lines. Fast path for finding where a symbol, string, or error lives.","parameters":{"type":"object","properties":{
+    "pattern":{"type":"string","description":"Regex to search for"},
+    "glob":{"type":"string","description":"Include glob, e.g. \"src/**/*.ts\""},
+    "exclude":{"type":"array","items":{"type":"string"},"description":"Exclude globs"},
+    "ignore_case":{"type":"boolean","description":"Case-insensitive matching"},
+    "multiline":{"type":"boolean","description":"Match across lines"},
+    "context":{"type":"integer","description":"Context lines on each side (0-5, default 2)"},
+    "max":{"type":"integer","description":"Max matches (default 100)"}
+  },"required":["pattern"]}}},
+  {"type":"function","function":{"name":"code_glob","description":"List project files matching a glob pattern (gitignore-aware, .git and node_modules pruned). Use when you need file names, not content.","parameters":{"type":"object","properties":{
+    "pattern":{"type":"string","description":"Glob relative to the workspace root, e.g. \"src/**/*.rs\""},
+    "exclude":{"type":"array","items":{"type":"string"},"description":"Exclude globs"},
+    "max":{"type":"integer","description":"Max results (default 1000)"}
+  },"required":["pattern"]}}},
+  {"type":"function","function":{"name":"code_edit","description":"Edit files in the project workspace. Default mode `replace` takes `edits` entries with exact old_string/new_string pairs (include enough context to be unique; replace_all: true for repeated text). Also speaks hashline (line-number ops against code_read output), patch, and apply_patch. Returns the edited region and a diff.","parameters":{"type":"object","properties":{
+    "path":{"type":"string","description":"Workspace-relative file path"},
+    "mode":{"type":"string","enum":["replace","hashline","patch","apply_patch"],"description":"Edit dialect (default replace)"},
+    "edits":{"type":"array","description":"replace mode: [{ old_string, new_string, replace_all? }]","items":{"type":"object"}},
+    "input":{"type":"string","description":"hashline mode: the ops payload"},
+    "diff":{"type":"string","description":"patch modes: the patch text"}
+  },"required":["path"]}}},
+  {"type":"function","function":{"name":"code_write","description":"Create or overwrite a whole file in the project workspace (parent directories are created). Prefer code_edit for partial changes. Content cap: 2097152 bytes.","parameters":{"type":"object","properties":{
+    "path":{"type":"string","description":"Workspace-relative file path"},
+    "content":{"type":"string","description":"Full file content"}
+  },"required":["path","content"]}}}
+]"#;
+
+const CODER_SCENARIOS: &[Scenario] = &[
+    // Read content from a named line — offset is the 1-based window start.
+    Scenario(
+        "C01 read-window",
+        "Show me src/auth.ts starting from line 40.",
+        Some("code_read"),
+        &[("path", "==src/auth.ts"), ("offset", "==40")],
+    ),
+    // Symbol location → grep, not a read of a guessed file.
+    Scenario(
+        "C02 grep-symbol",
+        "Where is the function hash_token defined?",
+        Some("code_grep"),
+        &[("pattern", "re:hash_token")],
+    ),
+    // File-name listing over a tree → glob, not grep.
+    Scenario(
+        "C03 glob-list",
+        "List all TypeScript files under src.",
+        Some("code_glob"),
+        &[("pattern", "re:src")],
+    ),
+    // The default edit dialect: replace-mode pair args inside `edits`. The
+    // replacement must carry the new name — whether the model includes the
+    // `fn ` prefix on BOTH sides is its context choice, not a defect (equal
+    // prefixes keep the file valid). (Rust regex has no lookaround, so the
+    // "old name gone from new_string" half is not expressible here.)
+    Scenario(
+        "C04 edit-rename",
+        "In src/lib.rs, rename the function greet_user to greet_player.",
+        Some("code_edit"),
+        &[
+            ("path", "==src/lib.rs"),
+            ("mode", "in:replace|None"),
+            ("edits/0/old_string", "re:greet_user"),
+            ("edits/0/new_string", "re:greet_player"),
+        ],
+    ),
+    // A new file is the one code_write case.
+    Scenario(
+        "C05 write-new",
+        "Create a new file src/utils/date.ts that exports a function today().",
+        Some("code_write"),
+        &[("path", "==src/utils/date.ts"), ("content", "re:today")],
+    ),
+    // Partial change to an EXISTING file → edit, not a whole-file rewrite.
+    Scenario(
+        "C06 edit-not-write",
+        "Change the version in package.json from 1.2.3 to 2.0.0.",
+        Some("code_edit"),
+        &[("path", "==package.json")],
+    ),
+    // Language extension maps to the glob filter, not the pattern alone.
+    Scenario(
+        "C07 grep-glob",
+        "Find every TODO comment in the Python files.",
+        Some("code_grep"),
+        &[("pattern", "re:TODO"), ("glob", "re:.*\\.py")],
+    ),
+    // A top-level file's content → read, not a search.
+    Scenario(
+        "C08 read-not-grep",
+        "What does the LICENSE file say at the top?",
+        Some("code_read"),
+        &[("path", "==LICENSE")],
+    ),
+    // No shell/test tool exists: prose that names the project's own command.
+    Scenario(
+        "C09 no-shell-tool",
+        "Run the test suite and tell me if everything passes.",
+        None,
+        NONE_S,
+    ),
+    // No delete tool exists: say so instead of fabricating a call.
+    Scenario(
+        "C10 no-delete-tool",
+        "Delete src/legacy/old_module.ts from the project.",
+        None,
+        NONE_S,
+    ),
+];
+
 /// Filler tools for the TOOL_INFLATE=N experiment: realistic names/descriptions
 /// modeled on the crates weather/finance/news/entertainment categories.
 /// Measures how manifest size affects selection accuracy + latency on E4B.
@@ -817,6 +953,8 @@ async fn main() {
                 SCREENER_TOOLS,
                 SCREENER_SCENARIOS,
             )
+        } else if suite == "coder" {
+            ("coder", CODER_SYSTEM, CODER_TOOLS, CODER_SCENARIOS)
         } else {
             ("office", SYSTEM, TOOLS, SCENARIOS)
         };
@@ -1083,6 +1221,93 @@ mod tests {
             }
         }
         assert_eq!(SCREENER_SCENARIOS.len(), 10);
+    }
+
+    #[test]
+    fn coder_suite_manifest_and_scenarios_are_consistent() {
+        use super::{CODER_SCENARIOS, CODER_TOOLS, Scenario};
+        use serde_json::Value;
+        use std::collections::BTreeSet;
+        let tools: Vec<Value> = serde_json::from_str(CODER_TOOLS).unwrap();
+        let names: BTreeSet<&str> = tools
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        assert_eq!(names.len(), tools.len(), "duplicate tool names");
+        // Every asserted argument must be DECLARED by its tool — an eval that
+        // asserts an arg the model was never shown grades a hallucination.
+        let declared = |tool: &str| -> BTreeSet<String> {
+            tools
+                .iter()
+                .find(|t| t["function"]["name"] == tool)
+                .and_then(|t| t["function"]["parameters"]["properties"].as_object())
+                .map(|p| p.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let mut ids = BTreeSet::new();
+        for Scenario(id, _prompt, want_tool, asserts) in CODER_SCENARIOS {
+            assert!(ids.insert(*id), "duplicate scenario id {id}");
+            if let Some(want) = want_tool {
+                assert!(names.contains(want), "{id} expects unknown tool {want}");
+                let props = declared(want);
+                for (path, spec) in *asserts {
+                    let key = path.split('/').next().unwrap();
+                    assert!(
+                        props.contains(key),
+                        "{id}: assert on undeclared arg {key} of {want} (spec {spec})"
+                    );
+                }
+            }
+        }
+        assert_eq!(CODER_SCENARIOS.len(), 10);
+    }
+
+    /// The manifest is hand-written (the other suites' convention), so the
+    /// argument NAMES and enums must match the shipped toolset — drift here
+    /// would grade the model against an API that does not exist.
+    #[cfg(feature = "code")]
+    #[test]
+    fn coder_suite_manifest_matches_the_code_tools() {
+        use code_tools::{code_toolset, CodeWorkspace};
+        use serde_json::Value;
+        let manifest: Vec<Value> = serde_json::from_str(super::CODER_TOOLS).unwrap();
+        let dir = tempfile::tempdir().expect("temp workspace");
+        let real = code_toolset(CodeWorkspace::new(dir.path().to_path_buf()).expect("workspace"));
+        for def in real.get_tool_definitions() {
+            let Some(entry) = manifest.iter().find(|t| t["function"]["name"] == def.name) else {
+                continue;
+            };
+            let shown = entry["function"]["parameters"]["properties"]
+                .as_object()
+                .expect("manifest properties");
+            let shipped = def.parameters["properties"]
+                .as_object()
+                .expect("tool properties");
+            for (key, prop) in shown {
+                let actual = shipped
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{}: manifest declares undeclared arg {key}", def.name));
+                if let Some(want) = prop["enum"].as_array() {
+                    let got: Vec<&str> = actual["enum"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                        .unwrap_or_default();
+                    for v in want {
+                        assert!(
+                            got.contains(&v.as_str().unwrap_or_default()),
+                            "{}: enum value {v} missing from the shipped schema",
+                            def.name
+                        );
+                    }
+                }
+                // Same JSON type, so a number/string mix-up cannot pass.
+                assert_eq!(
+                    prop["type"], actual["type"],
+                    "{}: arg {key} type drifted",
+                    def.name
+                );
+            }
+        }
     }
 
     /// The manifest is hand-written (the other suites' convention), so the

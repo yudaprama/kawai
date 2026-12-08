@@ -29,7 +29,7 @@ Short-term focus is a **desktop MVP** — macOS, Linux and Windows are all built
 - Remaining MVP gaps, in order (details in Roadmap):
   1. Chat history persistence — ✅ Done 2026-08-16 (sessions + messages in SQLite).
   2. Distributable build — ✅ Done 2026-08-17 (litert dylibs bundled into .app).
-   3. `local_llm_smoke` streaming regression gate — ✅ Done 2026-08-20 (fixture swapped 2026-10-25: the smoke now runs the PRODUCTION model, litert-community/gemma-4-E4B-it · 3.5 GB, verified streaming+turn-2 locally): `.github/workflows/ci.yml` runs `local_llm_smoke` (E4B fixture, cached) + `remote_smoke` + `draft_smoke` on a macos runner that first bazel-builds the LiteRT dylib; the `agent_eval` quality suites run as three parallel jobs in `.github/workflows/evals.yml` — `office-eval` (gate 19/20), `analytics-eval` (16/18) and `screener-eval` (market-structure vocabulary, 8/10; a provisional floor to tighten once CI shows headroom) — in parallel with ci and the release build. The harness also carries `EVAL_SUITE=accounting`, runnable on demand (`cargo run --release --example agent_eval --features litert,office -- models/gemma-4-E4B-it.litertlm`), not CI-gated.
+   3. `local_llm_smoke` streaming regression gate — ✅ Done 2026-08-20 (fixture swapped 2026-10-25: the smoke now runs the PRODUCTION model, litert-community/gemma-4-E4B-it · 3.5 GB, verified streaming+turn-2 locally): `.github/workflows/ci.yml` runs `local_llm_smoke` (E4B fixture, cached) + `remote_smoke` + `draft_smoke` on a macos runner that first bazel-builds the LiteRT dylib; the `agent_eval` quality suites run as four parallel jobs in `.github/workflows/evals.yml` — `office-eval` (gate 19/20), `analytics-eval` (16/18), `screener-eval` (market-structure vocabulary, 8/10; a provisional floor to tighten once CI shows headroom) and `coder-eval` (builtin.coder routing vocabulary, 8/10 floor; local E4B baseline 9/10 — the code tier's quality gate) — in parallel with ci and the release build. The harness also carries `EVAL_SUITE=accounting`, runnable on demand (`cargo run --release --example agent_eval --features litert,office -- models/gemma-4-E4B-it.litertlm`), not CI-gated.
 
 **Deferred — do NOT start without the user asking (tracked in Roadmap):**
 - Mobile LLM bazel builds + mobile UI; web frontend; LoRA; GPU/Metal; production hardening. (The agent tier — the `kawai_tools::AgentTool` tool seam, the three-pane catalog UI, and the hybrid cloud-subagent delegation — shipped 2026-08-20; see Roadmap 5 ✅.)
@@ -69,7 +69,7 @@ bun run typecheck      # tsc -b --force
 # `dev` = on-device LLM stack: litert + binance + accounting + mexc +
 # security + code + tts features + native/ rpath + profraw off (needs the
 # Bazel-built dylibs; run bundle:litert once). `code` is the vibe-coding
-# tier — dev-only until activation (PLAN-code-tools.md §Aktivasi). `tts`
+# tier (PLAN-code-tools.md). `tts`
 # links the local speech engine, so the Listen control + speech_synthesize
 # work in dev exactly as in a desktop release.
 # `build` and everything else pass through unchanged.
@@ -297,7 +297,7 @@ the same alias.
 | Surface | Built with | Extra tiers on top of `default` (`desktop`: office, graph, web read, mexc) |
 |---|---|---|
 | **dev** — `bun tauri dev` | `scripts/tauri.sh`: `litert,binance,accounting,mexc,security,code,tts` | on-device LLM, binance, accounting, security, **code**, **tts** |
-| **desktop release** — macOS / Linux / Windows | `release-desktop` | on-device LLM, **tts**, binance, accounting, security, **neurosploit** |
+| **desktop release** — macOS / Linux / Windows | `release-desktop` | on-device LLM, **tts**, binance, accounting, security, **neurosploit**, **code** |
 | **android release** — QRIS APK | `release-android` (= `release-desktop`) | the identical set by construction; platform differences live inside the crates, not in the feature list |
 | **android release** — Play AAB | `release-android-play` (= `release-android` + `iap` + `civitai/sfw`) | the same, with Google Play Billing replacing the QRIS + voucher channel; Civitai galleries clamp to SFW (`browsingLevel=3`, hits rated above Soft dropped — Play bans sexually explicit content) |
 | **web** — `kawai-web` crate (`kawai-web/Dockerfile`, the deployed server) | `default-features = false, features = ["web"]` | `web` + `office` + `graph` ONLY |
@@ -320,7 +320,7 @@ Capability by surface (compile-time, unless the row says runtime):
 | security (`security`) | ✅ | ✅ | ✅ — lonkero's headless-Chrome paths are compiled out | ❌ |
 | neurosploit deep audit | ❌ — not in the dev set | ✅ (needs a configured remote tier) | compiled, nothing registered (`not(target_os = "android")` + remote gate) | ❌ |
 | tts + `speech_synthesize` | ✅ | ✅ | ✅ | ❌ |
-| code — vibe coding | ✅ dev-only (until PLAN-code-tools activation) | ❌ | ❌ | ❌ |
+| code — vibe coding | ✅ | ✅ | ✅ | ❌ |
 | monad | ❌ | ❌ — opt-in variant only | ❌ | ❌ |
 | iap — Play Billing | ❌ | ❌ | Play AAB only | ❌ |
 
@@ -538,7 +538,7 @@ crates/lonkero/                  # vendored web-security scanner (own .git, excl
 crates/NeuroSploit/              # vendored NeuroSploit upstream (submodule inside the crates repo, workspace-excluded; origin = yudaprama/NeuroSploit, branch `kawai/core` @ 975b847): the deep-audit harness — kawai patches add the kawai-gateway provider + bearer injection, the `core` feature (c2/webshell/pivot/sandbox/browser/neo4j/mcp compiled out), workdir-scoped caches, reqwest 0.13, and a usage-snapshot API
 crates/integrations/neurosploit-agents/ # downloads + verifies the NeuroSploit `agents_md/` specialist library at a pinned commit ref (lazy-on-use `ensure_agents_md`, per-user dir, truncated-tree refusal)
 crates/toolsets/neurosploit-tools/ # the `neurosploit_audit` deep-audit AgentTool + single-step plan builder (feature `neurosploit`; confirmation-gated, token-budgeted, 45-min backstop, resumable envelopes, process-global run slot, per-user ledger + recap metering)
-crates/toolsets/code-tools/      # vibe-coding tools (feature `code`, builtin.coder): code_read/grep/glob/edit/write over one user-picked workspace; edit/write confirmation-gated and both implement `AgentTool::preview` (no-write dry run) — the scheduler's confirmation gate (`SchedulerLimits::preview_handler`) attaches it to `ConfirmationRequested`, and the Coding page's approval card renders the proposed diff; flat kind-tagged envelopes (`code_*`). UI: the Coding mode tab + tool-views/code-views (both registries). DEV-ONLY for now — intentionally NOT in release-desktop/release-android (PLAN-code-tools.md §Aktivasi; frontend hides the Coding pill unless the catalog carries an enabled coder). Design + phases: PLAN-code-tools.md
+crates/toolsets/code-tools/      # vibe-coding tools (feature `code`, builtin.coder): code_read/grep/glob/edit/write over one user-picked workspace; edit/write confirmation-gated and both implement `AgentTool::preview` (no-write dry run) — the scheduler's confirmation gate (`SchedulerLimits::preview_handler`) attaches it to `ConfirmationRequested`, and the Coding page's approval card renders the proposed diff; the same page folds each `stepCompleted` output into a changed-file rail (`code_edit` `files[].path`, `code_write` `path`); flat kind-tagged envelopes (`code_*`). UI: the Coding mode tab + tool-views/code-views (both registries). Ships in `release-desktop` (Android rides the alias); the `coder-eval` suite gates its quality. Design + phases: PLAN-code-tools.md
 crates/vendor/omp-*              # kawai copies of the oh-my-pi engines behind code-tools: omp-edit (5-mode edit engine, error strings byte-identical upstream), omp-xfs (ignore-aware walker + grep; pcre2 optional feature), omp-ast (ast-grep + 17 linked tree-sitter grammars, wasm off), omp-vfs, omp-diff, tree-sitter-go (Go 1.26 fix), plus vendor/xutf — a STABLE-RUST shim of the nightly-only upstream xutf, wired via [patch.crates-io] in BOTH workspaces (crates/ + src-tauri/). Upstream source of truth: the oh-my-pi checkout; resync = per-crate diff + re-apply the header `kawai vendor diff` markers. Details: PLAN-code-tools.md
 crates/                          # split-out first-party crates (foundation / engines / toolsets / integrations / generated-tools / vendor); crates/vendor/accounting-core is a vendored copy of accounting-blue (double-entry ledger + Indian GST) whose invoice PDF renders through pdf_oxide; exposed as the `builtin.accounting` agent via the `accounting` feature and crates/toolsets/accounting
 nautilus_trader/                # submodule, REFERENCE-ONLY: never a workspace member or path dep. nautilus-binance does NOT replace binance-sdk in-app — see PLAN-nautilus-integration.md §5.1

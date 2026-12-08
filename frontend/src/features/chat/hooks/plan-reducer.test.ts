@@ -353,6 +353,73 @@ describe("supervisorReducer — confirmation gate", () => {
     expect(s.pendingConfirmation?.preview).toBeNull();
   });
 
+  it("stepCompleted collects changed files from code_edit/code_write outputs", () => {
+    let s = makePlan([step("a", { tool: "code_edit" }), step("b", { tool: "code_write" }), step("c")]);
+    s = supervisorReducer(
+      s,
+      {
+        type: "stepCompleted",
+        stepId: "a",
+        output: JSON.stringify({
+          kind: "code_edit",
+          text: "ok",
+          files: [{ path: "src/lib.rs", op: "Update", diff: "-a\n+b" }],
+        }),
+        artifacts: [],
+        retriesUsed: 0,
+      },
+      { now: NOW + 100 },
+    );
+    s = supervisorReducer(
+      s,
+      {
+        type: "stepCompleted",
+        stepId: "b",
+        output: JSON.stringify({ kind: "code_write", path: "docs/notes.md", stats: { bytes: 8, created: true } }),
+        artifacts: [],
+        retriesUsed: 0,
+      },
+      { now: NOW + 200 },
+    );
+    s = supervisorReducer(
+      s,
+      {
+        type: "stepCompleted",
+        stepId: "c",
+        output: JSON.stringify({ kind: "code_read", path: "src/lib.rs" }),
+        artifacts: [],
+        retriesUsed: 0,
+      },
+      { now: NOW + 300 },
+    );
+    expect(s.changedFiles).toEqual(["src/lib.rs", "docs/notes.md"]);
+  });
+
+  it("stepCompleted dedups re-edited files and ignores non-JSON output", () => {
+    let s = makePlan([step("a", { tool: "code_edit" }), step("b")]);
+    const editOutput = JSON.stringify({
+      kind: "code_edit",
+      files: [{ path: "src/lib.rs", op: "Update" }],
+    });
+    s = supervisorReducer(
+      s,
+      { type: "stepCompleted", stepId: "a", output: editOutput, artifacts: [], retriesUsed: 0 },
+      { now: NOW + 100 },
+    );
+    s = supervisorReducer(
+      s,
+      { type: "stepCompleted", stepId: "a", output: editOutput, artifacts: [], retriesUsed: 0 },
+      { now: NOW + 200 },
+    );
+    // A truncated (wire-capped) or foreign output contributes nothing.
+    s = supervisorReducer(
+      s,
+      { type: "stepCompleted", stepId: "b", output: '{"kind":"code_wr', artifacts: [], retriesUsed: 0 },
+      { now: NOW + 300 },
+    );
+    expect(s.changedFiles).toEqual(["src/lib.rs"]);
+  });
+
   it("planRevising clears pendingConfirmation", () => {
     let s = makePlan([step("a")]);
     s = requestConfirmation(s);

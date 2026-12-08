@@ -3,13 +3,16 @@ name: evals
 # agent_eval quality gates — the orchestration-quality suites, run in
 # PARALLEL with ci.yml and the release build (this is why ci no longer
 # carries them: an on-device eval battery must not serialize the
-# push→draft-release pipeline). Two suites, one macOS job each:
+# push→draft-release pipeline). Four suites, one macOS job each:
 #
 #   office-eval     20 office scenarios, gate 19/20 (PLAN H1/L12)
 #   analytics-eval  18 data-agent scenarios, gate 16/18 (2-attempt retry —
 #                   temp=1.0 sampling can drop an assert cluster in one run;
 #                   a real regression fails both attempts)
 #   screener-eval   10 crypto-screener/structure scenarios, gate 8/10
+#   coder-eval      10 vibe-coding routing scenarios (builtin.coder
+#                   vocabulary), gate 8/10 — the code tier's quality signal
+#                   (PLAN-code-tools.md)
 #
 # All run on-device against the E4B fixture (same model, CPU inference →
 # the quality signal is OS-independent, so one platform suffices; the
@@ -53,7 +56,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # One shared cache for the three eval jobs — same workspace, so the
+          # One shared cache for the four eval jobs — same workspace, so the
           # per-job default keys saved three ~1 GB copies of the same tree,
           # and that churn pushed the repo over the 10 GB Actions-cache quota
           # which evicted linux-build's litert dylibs between runs (the
@@ -163,7 +166,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # One shared cache for the three eval jobs — same workspace, so the
+          # One shared cache for the four eval jobs — same workspace, so the
           # per-job default keys saved three ~1 GB copies of the same tree,
           # and that churn pushed the repo over the 10 GB Actions-cache quota
           # which evicted linux-build's litert dylibs between runs (the
@@ -294,7 +297,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # One shared cache for the three eval jobs — same workspace, so the
+          # One shared cache for the four eval jobs — same workspace, so the
           # per-job default keys saved three ~1 GB copies of the same tree,
           # and that churn pushed the repo over the 10 GB Actions-cache quota
           # which evicted linux-build's litert dylibs between runs (the
@@ -385,4 +388,126 @@ jobs:
         with:
           name: agent-eval-report-screener
           path: agent-eval-report-screener.md
+          if-no-files-found: warn
+
+  # Coder suite (EVAL_SUITE=coder): the builtin.coder vocabulary — orient
+  # (code_grep/code_glob) versus read (code_read), replace-mode code_edit
+  # argument shape versus whole-file code_write, and the no-shell /
+  # no-delete refusals. GATED at 8/10: provisional floor until CI runs pin
+  # the real headroom (screener precedent) — this suite is the code tier's
+  # quality gate (PLAN-code-tools.md). Same 2-attempt retry as
+  # analytics/screener (temp=1.0 sampling).
+  coder-eval:
+    runs-on: macos-26
+    timeout-minutes: 120
+    # Bot bump commits (chore(release): vX) only move the version string —
+    # nothing to eval. The bot's own bump commit is pushed with GITHUB_TOKEN
+    # (no push event), so this gate only ever skips for a hand-pushed
+    # chore(release) commit.
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # One shared cache for the four eval jobs — same workspace, so the
+          # per-job default keys saved three ~1 GB copies of the same tree,
+          # and that churn pushed the repo over the 10 GB Actions-cache quota
+          # which evicted linux-build's litert dylibs between runs (the
+          # rebuild-litert-every-time loop, 2026-10-26/27).
+          shared-key: eval-suites
+          cache-on-failure: true
+
+      - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+
+      # Cached LiteRT-LM dylib set — same key + path as ci.yml macos-smoke,
+      # so repo-wide actions/cache shares one entry and the ~15-30 min bazel
+      # build only runs when the engine source or its bundling moves.
+      - name: LiteRT-LM dylib cache key
+        id: litert-lib-key
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C cognee-litert-lm/vendor/LiteRT-LM rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore litert-lm dylibs
+        id: litert-lib
+        uses: actions/cache@v4
+        with:
+          path: cognee-litert-lm/native
+          key: litert-lib-macos26-arm64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('scripts/bundle-litert-dylibs.sh') }}
+
+      # Bazel is only needed on a dylib-cache miss — skip the multi-GB
+      # restore and the build together on a hit. Mounted after the submodule
+      # init so the WORKSPACE hash in the key resolves (pre-init it
+      # hashed an empty tree → constant key disjoint from ci.yml).
+      - name: Mount bazel cache
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            /private/var/tmp/_bazel_runner
+          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-macos26-arm64-
+
+      - name: Build litert-lm dylib
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm --config=macos_arm64 --jobs=6
+          mkdir -p ../../native
+          cp bazel-bin/c/liblitert-lm.dylib ../../native/
+          install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
+          bash ../../../scripts/bundle-litert-dylibs.sh
+
+      - name: Download E4B eval model
+        run: |
+          mkdir -p eval-model
+          curl -fL --retry 3 --retry-all-errors --continue-at - -o eval-model/gemma-4-E4B-it.litertlm \
+            https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm
+
+      - name: agent_eval (coder suite)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+          KAWAI_LLM_MAX_TOKENS: "8192"
+          EVAL_SUITE: coder
+          EVAL_DEBUG: "1"
+          EVAL_MIN_PASS: "8"
+        run: |
+          status=1
+          for attempt in 1 2; do
+            if cargo run --release --example agent_eval --features litert -- \
+              ${{ github.workspace }}/eval-model/gemma-4-E4B-it.litertlm \
+              ${{ github.workspace }}/agent-eval-report-coder.md; then
+              status=0
+              break
+            fi
+            echo "::warning::agent_eval (coder suite) attempt ${attempt}/2 failed — retrying (sampling flake vs regression is told apart by attempt 2)"
+          done
+          if [ -f "${{ github.workspace }}/agent-eval-report-coder.md" ]; then
+            cat "${{ github.workspace }}/agent-eval-report-coder.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload coder eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-report-coder
+          path: agent-eval-report-coder.md
           if-no-files-found: warn

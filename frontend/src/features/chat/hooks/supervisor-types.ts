@@ -149,6 +149,10 @@ export interface SupervisorPlanState {
      *  no preview or it cannot be computed. */
     preview: string | null;
   } | null;
+  /** Workspace files the run's code_edit/code_write steps touched — parsed
+   *  from each stepCompleted output (dedup, first-appearance order, capped).
+   *  Drives the changed-file rail in the Coding page. */
+  changedFiles: string[];
   finalOutput: string | null;
   /** Office-store file id the final markdown deliverable was persisted under
    *  (planCompleted.deliverableFileId) — the run view surfaces it. */
