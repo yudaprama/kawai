@@ -100,6 +100,21 @@ const PRESETS: readonly Preset[] = [
   "veryslow",
   "placebo",
 ];
+/** Wire values stay ffmpeg-native (the backend passes them through); only the
+ *  display names are user-facing — "placebo" is x264 insider slang. */
+const PRESET_LABELS: Record<Preset, string> = {
+  ultrafast: "Fastest",
+  superfast: "Super fast",
+  veryfast: "Very fast",
+  faster: "Faster",
+  fast: "Fast",
+  medium: "Balanced",
+  slow: "Slow",
+  slower: "Slower",
+  veryslow: "Very slow",
+  placebo: "Slowest",
+};
+
 const RESOLUTIONS = ["854x480", "1280x720", "1920x1080"] as const;
 const FRAME_RATES = [15, 30, 60] as const;
 /** Keeps a runaway render/verbose backend from growing the DOM without bound. */
@@ -622,16 +637,21 @@ export function AnimationGenerator() {
         <Label className="text-muted-foreground text-[0.8125rem] font-medium">{t("generator.animation.preset")}</Label>
         <Select onValueChange={(value) => setPreset(value as Preset)} value={preset}>
           <SelectTrigger className="h-9 w-full rounded-[8px] text-xs max-md:h-11">
-            {preset === "medium" ? t("generator.animation.presetDefault", { preset }) : preset}
+            {preset === "medium"
+              ? t("generator.animation.presetDefault", { preset: PRESET_LABELS[preset] })
+              : PRESET_LABELS[preset]}
           </SelectTrigger>
           <SelectContent className="z-[60] rounded-[8px]" position="popper">
             {PRESETS.map((value) => (
               <SelectItem key={value} value={value}>
-                {value === "medium" ? t("generator.animation.presetDefault", { preset: value }) : value}
+                {value === "medium"
+                  ? t("generator.animation.presetDefault", { preset: PRESET_LABELS[value] })
+                  : PRESET_LABELS[value]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        <p className="text-muted-foreground text-[0.6875rem]">{t("generator.animation.presetHint")}</p>
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -676,9 +696,11 @@ export function AnimationGenerator() {
       header={
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">{t("generator.animation.output")}</span>
-          <span className="text-muted-foreground font-mono text-[0.6875rem]">
-            {status.version ? t("generator.animation.version", { version: status.version }) : "ManimGX"}
-          </span>
+          {status.version && (
+            <span className="text-muted-foreground font-mono text-[0.6875rem]">
+              {t("generator.animation.version", { version: status.version })}
+            </span>
+          )}
         </div>
       }
       onSurfaceChange={pane.surface.set}

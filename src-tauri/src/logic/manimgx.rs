@@ -408,10 +408,7 @@ async fn run_setup(tx: Option<&UnboundedSender<SetupEvent>>) -> Result<String, S
             .map(|text| text.trim() == UV_VERSION)
             .unwrap_or(false);
     if !uv_current {
-        stage(
-            "uv",
-            &format!("Mengunduh runtime uv {UV_VERSION} (sekali saja)…"),
-        );
+        stage("uv", "Mengunduh komponen mesin animasi (sekali saja)…");
         download_uv(tx).await?;
     }
 
@@ -419,10 +416,7 @@ async fn run_setup(tx: Option<&UnboundedSender<SetupEvent>>) -> Result<String, S
     //    "not OS Python" guarantee: uv downloads CPython even when a matching
     //    system one exists, so nothing about the user's machine leaks in.
     if !python_bin().exists() {
-        stage(
-            "python",
-            &format!("Menyiapkan Python {PYTHON_VERSION} terkelola…"),
-        );
+        stage("python", "Menyiapkan komponen Python (sekali saja)…");
         if env_dir().exists() {
             // A half-created venv from a failed attempt: uv refuses to
             // overwrite an existing directory, so clear it and start over.
@@ -444,7 +438,7 @@ async fn run_setup(tx: Option<&UnboundedSender<SetupEvent>>) -> Result<String, S
     }
 
     // 3. the pinned ManimGX wheel (idempotent when already installed)
-    stage("install", "Memasang ManimGX…");
+    stage("install", "Memasang mesin animasi…");
     let output = run_uv(&[
         "pip".to_string(),
         "install".to_string(),
@@ -463,7 +457,7 @@ async fn run_setup(tx: Option<&UnboundedSender<SetupEvent>>) -> Result<String, S
     let version = probed.stdout.trim().to_string();
     if probed.status != 0 || version.is_empty() {
         return Err(format!(
-            "ManimGX tidak bisa dijalankan setelah pemasangan: {}",
+            "Mesin animasi tidak bisa dijalankan setelah pemasangan: {}",
             tail(&probed.stderr)
         ));
     }
@@ -667,7 +661,7 @@ async fn render_inner(
             tx,
             RenderEvent::Stage {
                 stage: "setup".to_string(),
-                message: "Menyiapkan runtime animasi (sekali saja, bisa beberapa menit)…".to_string(),
+                message: "Menyiapkan mesin animasi (sekali saja, bisa beberapa menit)…".to_string(),
             },
         );
         run_setup_reported(None).await?;

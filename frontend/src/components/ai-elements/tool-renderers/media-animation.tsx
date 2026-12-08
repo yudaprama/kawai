@@ -47,7 +47,6 @@ export function renderMediaAnimation(output: unknown): ReactNode {
   const note = str(d.note);
 
   const metrics: Metric[] = [
-    { label: "Engine", value: str(d.engine) ?? "ManimGX" },
     { label: "Duration", value: duration != null ? `${fmtNum(duration)}s` : "—" },
     { label: "Resolution", value: str(d.resolution) ?? "—" },
     { label: "FPS", value: fps != null ? fmtNum(fps) : "—" },
