@@ -294,15 +294,17 @@ tts = ["dep:supertonic"]
 # workflow lines.
 # `office`, `graph`, `mexc` and the tauri shell ride the `desktop` default, so
 # they are uniform on every platform without being listed. `monad` stays out of
-# both sets (regulatory — see release.yml). The two release sets are IDENTICAL
-# by construction — release-android aliases release-desktop, so a tier added
-# to one ships everywhere. The platform difference lives inside lonkero, not
-# here: its headless_chrome dep is target-gated out of the Android graph (no
-# Chromium executable exists in the app sandbox — Chrome ships as an APK;
-# targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
-# vendored for the android target.
+# both sets (regulatory — see release.yml). The sets differ in ONE tier:
+# release-android omits `code` — the vendor omp-vfs existence probe calls
+# `libc::AT_EACCESS`, a glibc constant bionic does not define (android-check
+# fails on aarch64), and the Coding workspace picker is a desktop dialog, so
+# the Android catalog carries no coder and the pill is hidden. The other
+# platform difference lives inside lonkero, not here: its headless_chrome dep
+# is target-gated out of the Android graph (no Chromium executable exists in
+# the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
+# writable dirs) and its openssl chain is vendored for the android target.
 release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code"]
-release-android = ["release-desktop"]
+release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
 # through Play Billing, so this build's UI swaps the QRIS panel for the IAP

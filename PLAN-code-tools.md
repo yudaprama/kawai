@@ -105,12 +105,17 @@ dispatch nyata `ToolSet::execute`, pin JSON path yang dibaca frontend.
 ## Release gating
 
 Feature `code` masuk `release-desktop` di src-tauri/Cargo.toml;
-`release-android` / `release-android-play` ikut lewat alias. `kawai-web`
-tidak membawanya (set-nya `web` + `office` + `graph` saja). Keadaan per-surface:
+`release-android` / `release-android-play` TIDAK membawanya: vendor omp-vfs
+memakai `libc::AT_EACCESS` (konstanta glibc — bionic tidak mendefinisikannya,
+android-check gagal di aarch64), dan pemilih workspace Coding adalah dialog
+desktop — katalog Android tidak membawa coder, pill Coding absen di sana.
+`kawai-web` juga tidak membawanya (set-nya `web` + `office` + `graph` saja).
+Keadaan per-surface:
 
-- **Backend**: graph rilis membawa code-tools; CI membuktikannya di setiap
-  push (`cargo check --features release-desktop,web` di linux-check,
-  android-check `release-android` untuk aarch64).
+- **Backend**: graph rilis desktop membawa code-tools; CI membuktikannya di
+  setiap push (`cargo check --features release-desktop,web` di linux-check).
+  android-check `release-android` membuktikan graph Android kompilasi tanpa
+  code-tools.
 - **Frontend**: pill/mode Coding muncul kalau `builtin.coder` terdaftar
   dengan `tools: true` (`visibleAppModes` + `codingAvailable` di
   App/ModeBar; `selectMode` juga menolak) — katalog planner membawa coder
