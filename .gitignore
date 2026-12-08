@@ -49,3 +49,7 @@ jscpd-report/jscpd-report.json
 # local reference clone of upstream civitai (NOT a submodule — the Rust dep is
 # crates/integrations/civitai); keep ignored so its gitlink can never be re-added
 /civitai/
+
+# local reference clone of upstream oh-my-pi (the vendored crates/omp-* engines'
+# source of truth; resync procedure in PLAN-code-tools.md)
+/oh-my-pi/

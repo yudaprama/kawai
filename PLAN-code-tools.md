@@ -7,7 +7,7 @@ user, dengan preview diff di UI.
 ## Mesin: crate vendor dari oh-my-pi (✅ fase 1 — selesai 2026-11-29)
 
 Copy kawai dari crate oh-my-pi di `crates/vendor/` (upstream: oh-my-pi
-checkout, versi 19.3.0; resync = diff per crate + terapkan kembali header
+checkout, versi 19.4.9; resync = diff per crate + terapkan kembali header
 `kawai vendor diff`):
 
 | Crate kawai | Isi | Bedah kawai |
@@ -20,16 +20,21 @@ checkout, versi 19.3.0; resync = diff per crate + terapkan kembali header
 | `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
 | `vendor/tree-sitter-go` | Grammar Go + fix `new(expr)` Go 1.26 | patch crates-io (pola vendor upstream sendiri) |
 
-Bedah source kecil (semua bertanda komentar `kawai vendor diff`): 3 panggilan
-std API newer-stable → padanan stable (`from_utf8_lossy_owned`,
-`Box::into_non_null`, `NumBuffer`), `transcoded_len` → shim `Text`.
+Bedah source kecil (semua bertanda komentar `kawai vendor diff`): panggilan
+std API newer-stable → padanan stable (`from_utf8_lossy_owned` di omp-xfs
+`mounts.rs` + omp-vfs `path.rs` [jalur `cfg(not(unix))]`, `Box::into_non_null`,
+`NumBuffer`), `transcoded_len`/`utf16_len` → hitung langsung lewat
+`encode_utf16().count()`; import trait `xutf::Text` yang menganggur dihapus
+(`floor_char_boundary` sudah inherent `str` di toolchain stable kawai).
 `[profile.dev/test.package.omp-xfs] opt-level` di `crates/Cargo.toml` — tes
 walk upstream menuntut walk 300–400 level dalam stack 256 KiB; frame debug
 tanpa opt overflow (resep yang sama untuk `omp-shell` di workspace upstream).
 
-Verifikasi vendor (semua hijur): xutf 10 tes, omp-vfs 21, omp-diff 11,
-omp-xfs 199, omp-ast 153, omp-edit 161 + semua suite integrasi
-patch/apply_patch/parity — suite upstream, bukan tes kawai.
+Verifikasi vendor (semua hijur): `cargo test -p omp-diff -p omp-vfs -p
+omp-xfs -p omp-ast -p omp-edit` — 940 tes, 25 suite (+ semua suite integrasi
+patch/apply_patch/parity) — suite upstream, bukan tes kawai; gate
+`cargo check -p omp-xfs --no-default-features` (bentuk Android) dan cek
+silang windows `cargo check -p omp-vfs --target aarch64-pc-windows-msvc`.
 
 ## Toolset: `crates/toolsets/code-tools` (✅ fase 1 — selesai 2026-11-29)
 
