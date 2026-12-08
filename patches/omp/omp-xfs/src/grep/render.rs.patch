@@ -1,0 +1,28 @@
+diff --git a/src/grep/render.rs b/src/grep/render.rs
+index c5e5e2c..170761e 100644
+--- a/src/grep/render.rs
++++ b/src/grep/render.rs
+@@ -5,7 +5,9 @@
+ use std::borrow::Cow;
+ 
+ use grep_matcher::Matcher;
+-use xutf::Text;
++// kawai vendor diff: upstream's `use xutf::Text;` is dropped —
++// `floor_char_boundary` is an inherent `str` method on kawai's stable
++// toolchain, so the trait import is unused.
+ 
+ /// `bytes` as text without trailing Unicode whitespace, invalid UTF-8
+ /// replaced per maximal subpart. Borrowed when `bytes` is valid UTF-8.
+@@ -50,7 +52,11 @@ pub fn window_matched_line(
+ 		return (head(), None);
+ 	};
+ 	let start = line.floor_char_boundary(start);
+-	let column = Some(u32::try_from(line[..start].transcoded_len::<u32>() + 1).unwrap_or(u32::MAX));
++	// kawai vendor diff: upstream gets this from xutf's `Text` trait
++	// (`transcoded_len::<u32>()` — the char count for a `str`); the shim's
++	// generic names the `Utf8`/`Utf16` tokens, so the char count is spelled
++	// out directly.
++	let column = Some(u32::try_from(line[..start].chars().count() + 1).unwrap_or(u32::MAX));
+ 	let body = max.saturating_sub(6);
+ 	if end <= head_end || body == 0 {
+ 		return (head(), column);

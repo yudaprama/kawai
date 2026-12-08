@@ -1,0 +1,16 @@
+diff --git a/src/path.rs b/src/path.rs
+index 0134fe5..6c85082 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -173,7 +173,10 @@ fn os_from_bytes(bytes: Vec<u8>) -> OsString {
+ 	}
+ 	#[cfg(not(unix))]
+ 	{
+-		String::from_utf8_lossy_owned(bytes).into()
++		// kawai vendor diff: upstream calls the newer-stable
++		// `String::from_utf8_lossy_owned`; the `&[u8]` form is the stable
++		// equivalent on kawai's toolchain.
++		String::from_utf8_lossy(&bytes).into_owned().into()
+ 	}
+ }
+ 

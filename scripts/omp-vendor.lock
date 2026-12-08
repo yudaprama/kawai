@@ -1,0 +1,20 @@
+# Pinned upstream commit for the vendored oh-my-pi crates
+# (crates/vendor/omp-{edit,xfs,ast,vfs,diff}, consumed by
+# crates/toolsets/code-tools).
+#
+# OMP_REF is the identity we pin and OMP_SHA is the commit it must resolve to.
+# Both are a SHA, never a tag: upstream re-cuts releases (v19.4.9 was force-
+# moved to a new commit 31 minutes after it was first pushed), so a tag name
+# is not a stable identity — `scripts/omp-drift.sh` flags a moved tag and
+# `scripts/omp-resync.sh --ref <tag>` records the SHA it resolved at copy time.
+# OMP_TAG is the human label the pin corresponds to.
+#
+# Consumers:
+#   scripts/omp-resync.sh --check        is the vendor tree reproducible?
+#   scripts/omp-resync.sh --ref <tag>    move the pin, copy + patch
+#   scripts/omp-resync.sh --emit-patches after fixing a patch by hand
+#   scripts/omp-drift.sh                 is upstream ahead of us?
+OMP_REPO="https://github.com/can1357/oh-my-pi.git"
+OMP_TAG="v19.4.9"
+OMP_REF="67e3ac158b31c811b126d7e0e201ce62c60001b7"
+OMP_SHA="67e3ac158b31c811b126d7e0e201ce62c60001b7"

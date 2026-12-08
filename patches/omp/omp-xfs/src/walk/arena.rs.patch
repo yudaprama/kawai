@@ -1,0 +1,30 @@
+diff --git a/src/walk/arena.rs b/src/walk/arena.rs
+index e264174..42d9454 100644
+--- a/src/walk/arena.rs
++++ b/src/walk/arena.rs
+@@ -59,7 +59,12 @@ unsafe impl Sync for Chunk {}
+ impl Chunk {
+ 	fn new(cap: usize) -> Self {
+ 		let boxed: Box<[MaybeUninit<u8>]> = Box::new_uninit_slice(cap);
+-		let chunk = Self { ptr: Box::into_non_null(boxed).cast::<MaybeUninit<u8>>(), cap };
++		// kawai vendor diff: upstream uses `Box::into_non_null`
++		// (`box_vec_non_null`, newer-stable); `into_raw` + the data-pointer
++		// cast is the stable equivalent.
++		let ptr =
++			unsafe { NonNull::new_unchecked(Box::into_raw(boxed) as *mut MaybeUninit<u8>) };
++		let chunk = Self { ptr, cap };
+ 		#[cfg(test)]
+ 		seam::born(&chunk);
+ 		chunk
+@@ -71,9 +76,9 @@ impl Drop for Chunk {
+ 		#[cfg(test)]
+ 		seam::died(self);
+ 		let slice = NonNull::slice_from_raw_parts(self.ptr, self.cap);
+-		// SAFETY: `ptr`/`cap` came from `Box::into_non_null` of a slice of this
++		// SAFETY: `ptr`/`cap` came from `Box::into_raw` of a slice of this
+ 		// length in `Chunk::new`, and are released exactly once.
+-		drop(unsafe { Box::from_non_null(slice) });
++		drop(unsafe { Box::from_raw(slice.as_ptr()) });
+ 	}
+ }
+ 

@@ -1,0 +1,31 @@
+diff --git a/src/text.rs b/src/text.rs
+index c6490bb..0d65f71 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -5,7 +5,9 @@
+ //! Ports `packages/hashline/src/normalize.ts` and
+ //! `packages/coding-agent/src/edit/normalize.ts`.
+ 
+-use xutf::{IntoUnicodeNormalized, LineEnds, Text};
++// kawai vendor diff: upstream's import carries `Text` for `utf16_len`'s
++// fast path; the shim answers with `encode_utf16().count()` directly.
++use xutf::{IntoUnicodeNormalized, LineEnds};
+ 
+ /// Line-ending style of a file.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -96,11 +98,10 @@ pub fn js_trim_end(text: &str) -> &str {
+ 
+ /// Length in UTF-16 code units — JS `string.length`.
+ pub fn utf16_len(text: &str) -> usize {
+-	if text.len() < 64 {
+-		text.encode_utf16().count()
+-	} else {
+-		text.transcoded_len::<u16>()
+-	}
++	// kawai vendor diff: upstream fast-paths ≥64-byte strings through xutf's
++	// `transcoded_len::<u16>()`; the shim answers with the same UTF-16 count
++	// directly.
++	text.encode_utf16().count()
+ }
+ 
+ /// Split on `\n` exactly like JS `text.split("\n")` (keeps a trailing empty

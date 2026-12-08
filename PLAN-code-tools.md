@@ -6,9 +6,37 @@ user, dengan preview diff di UI.
 
 ## Mesin: crate vendor dari oh-my-pi (✅ fase 1 — selesai 2026-11-29)
 
-Copy kawai dari crate oh-my-pi di `crates/vendor/` (upstream: oh-my-pi
-checkout, versi 19.4.9; resync = diff per crate + terapkan kembali header
-`kawai vendor diff`):
+Copy kawai dari crate oh-my-pi di `crates/vendor/`. Pin upstream ada di satu
+tempat, `scripts/omp-vendor.lock` — sebuah **commit SHA**, bukan tag: upstream
+memotong ulang rilis (tag `v19.4.9` di-force-move 31 menit setelah push
+pertama), jadi nama tag bukan identitas yang stabil.
+
+Kontrak yang dijaga dua script di `scripts/`:
+
+- **`omp-resync.sh --check`** mereproduksi tree vendor dari
+  `upstream@pin + patches/omp/**` lalu `diff -rq` terhadap yang ter-commit.
+  Inilah gate reproduksibilitas: hijau berarti vendor = upstream + patch, bukan
+  salinan yang membeku. Tidak butuh cargo; checkout upstream di-clone blobless
+  ke `~/.cache/kawai/oh-my-pi` kalau tidak ada (`--src` menunjuk checkout lokal,
+  `--no-network` melarang fetch).
+- **`omp-resync.sh --ref <tag|sha>`** memindahkan pin: copy `src/`, `prompts/`,
+  `grammars/`, `tests/` per crate, terapkan patch, tulis ulang header
+  `Cargo.toml` + lock (lock tetap menyimpan SHA hasil resolve). `--emit-patches`
+  meregenerasi `patches/omp/**` dari tree vendor saat ini (dipakai setelah
+  memperbaiki hunk yang ditolak), `--manifests` membandingkan key dependency
+  manifest upstream vs vendor, `--cargo` menjalankan check+test setelahnya.
+- **`omp-drift.sh`** (dijadwalkan mingguan oleh `.github/workflows/omp-drift.yml`,
+  non-blocking) membandingkan pin dengan tag terbaru upstream, mendeteksi tag
+  yang di-cut ulang, menghitung commit yang menyentuh kelima crate, lalu membuka/
+  memperbarui satu issue pelacak. Bump tetap keputusan manusia.
+
+`Cargo.toml` tiap crate **milik kawai** dan tidak pernah di-copy atau
+diregenerasi: inheritance workspace di-inline, `[lints]` dibuang, sibling
+menunjuk path `crates/vendor/omp-*`, kebijakan feature (`pcre2`, `wasm`)
+ditetapkan di sana. Semua bedah source ada di `patches/omp/<crate>/<path>.patch`
+(satu file per file yang berubah, diterapkan dengan `git apply -p1` di dalam
+crate). Isi patch membawa komentar `kawai vendor diff` yang menjelaskan alasan
+tiap perubahan:
 
 | Crate kawai | Isi | Bedah kawai |
 |---|---|---|
@@ -20,21 +48,25 @@ checkout, versi 19.4.9; resync = diff per crate + terapkan kembali header
 | `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
 | `vendor/tree-sitter-go` | Grammar Go + fix `new(expr)` Go 1.26 | patch crates-io (pola vendor upstream sendiri) |
 
-Bedah source kecil (semua bertanda komentar `kawai vendor diff`): panggilan
-std API newer-stable → padanan stable (`from_utf8_lossy_owned` di omp-xfs
-`mounts.rs` + omp-vfs `path.rs` [jalur `cfg(not(unix))]`, `Box::into_non_null`,
-`NumBuffer`), `transcoded_len`/`utf16_len` → hitung langsung lewat
-`encode_utf16().count()`; import trait `xutf::Text` yang menganggur dihapus
-(`floor_char_boundary` sudah inherent `str` di toolchain stable kawai).
-`[profile.dev/test.package.omp-xfs] opt-level` di `crates/Cargo.toml` — tes
-walk upstream menuntut walk 300–400 level dalam stack 256 KiB; frame debug
-tanpa opt overflow (resep yang sama untuk `omp-shell` di workspace upstream).
+Bedah source kecil (semua bertanda komentar `kawai vendor diff` di dalam
+patch-nya): panggilan std API newer-stable → padanan stable
+(`from_utf8_lossy_owned` di omp-xfs `mounts.rs` + omp-vfs `path.rs` [jalur
+`cfg(not(unix))]`, `Box::into_non_null`, `NumBuffer`), `transcoded_len`/
+`utf16_len` → hitung langsung lewat `encode_utf16().count()`; import trait
+`xutf::Text` yang menganggur dihapus (`floor_char_boundary` sudah inherent
+`str` di toolchain stable kawai). `[profile.dev/test.package.omp-xfs]
+opt-level` di `crates/Cargo.toml` — tes walk upstream menuntut walk 300–400
+level dalam stack 256 KiB; frame debug tanpa opt overflow (resep yang sama
+untuk `omp-shell` di workspace upstream).
 
-Verifikasi vendor (semua hijur): `cargo test -p omp-diff -p omp-vfs -p
+Verifikasi vendor (semua hijau): `cargo test -p omp-diff -p omp-vfs -p
 omp-xfs -p omp-ast -p omp-edit` — 940 tes, 25 suite (+ semua suite integrasi
 patch/apply_patch/parity) — suite upstream, bukan tes kawai; gate
 `cargo check -p omp-xfs --no-default-features` (bentuk Android) dan cek
 silang windows `cargo check -p omp-vfs --target aarch64-pc-windows-msvc`.
+Resync ditutup dengan `scripts/omp-resync.sh --check` (tree harus reproduksi),
+`cargo test --manifest-path crates/Cargo.toml -p code-tools`, dan
+`agent_eval` suite `coder`.
 
 ## Toolset: `crates/toolsets/code-tools` (✅ fase 1 — selesai 2026-11-29)
 

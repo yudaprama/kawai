@@ -1,0 +1,8 @@
+# The vendored-engine patch series must be byte-exact: `scripts/omp-resync.sh`
+# replays it with `git apply` over upstream's LF sources, and a CRLF checkout
+# (Git for Windows defaults to `core.autocrlf=true`) makes every hunk fail to
+# match. Pinning the working-tree form to LF keeps `--check` green on any host.
+patches/omp/** text eol=lf
+
+# Same reason, weaker: a CRLF shebang line makes a shell script unrunnable.
+*.sh text eol=lf

@@ -1,0 +1,157 @@
+name: omp-drift
+
+# Awareness for the vendored oh-my-pi engine crates (crates/vendor/omp-*,
+# behind `builtin.coder`). Two independent questions, both cheap and both
+# NON-BLOCKING — a newer upstream release must never fail a kawai build, it
+# only has to be visible:
+#
+#   upstream  has oh-my-pi tagged a release newer than the pin (or re-cut the
+#             tag the pin carries)? No submodules, no cargo — seconds.
+#   vendor    is the committed vendor tree still upstream + patches/omp/**?
+#             Clones oh-my-pi blobless (~25 s) and diffs the five crates.
+#
+# The pin lives in scripts/omp-vendor.lock (a commit SHA, never a tag: upstream
+# re-cuts releases). Bumping is `scripts/omp-resync.sh --ref <tag>`; see
+# PLAN-code-tools.md. A `behind` result opens or updates ONE tracking issue and
+# annotates the run; it never fails a check that gates a merge or a release.
+#
+# Weekly rather than per-push: upstream moves daily, resync is deliberate.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  push:
+    paths:
+      - "scripts/omp-vendor.lock"
+      - "scripts/omp-resync.sh"
+      - "scripts/omp-drift.sh"
+      - "patches/omp/**"
+      - ".github/workflows/omp-drift.yml"
+
+concurrency:
+  group: omp-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  upstream:
+    name: upstream pin
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare the pin with upstream
+        id: drift
+        # Exit 1 (behind) / 2 (could not tell) are the answer, not an error.
+        continue-on-error: true
+        run: |
+          set +e
+          ./scripts/omp-drift.sh --json >drift.json 2>drift.err
+          rc=$?
+          cat drift.err
+          cat drift.json
+          echo "status=$(jq -r .status drift.json)" >>"$GITHUB_OUTPUT"
+          ok=$(jq -r '.status == "current"' drift.json)
+          [ "$ok" = true ] || echo "::warning title=oh-my-pi drift::$(jq -r '.reason + " — run scripts/omp-resync.sh --ref " + .upstream.tag' drift.json)"
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### oh-my-pi pin"
+            echo
+            if [ -s drift.json ] && jq -e .status drift.json >/dev/null 2>&1; then
+              jq -r '"| | |\n|---|---|\n| pinned | `" + .pinned.tag + "` (" + (.pinned.sha[0:12]) + ") |\n| upstream | `" + (.upstream.tag // "?") + "` (" + ((.upstream.sha // "?")[0:12]) + ") |\n| status | **" + .status + "**" + (if .reason == "" then "" else " — " + .reason end) + " |\n| commits behind | " + (.commits // "?" | tostring) + " |\n| engines touched | `" + (.crates // "" | if . == "" then "none" else . end) + "` |"' drift.json
+              echo
+              echo "Bump: \`scripts/omp-resync.sh --ref $(jq -r .upstream.tag drift.json)\`"
+            else
+              echo '```'
+              cat drift.json drift.err 2>/dev/null || true
+              echo '```'
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Open or refresh the drift issue
+        if: steps.drift.outputs.status == 'behind'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(jq -r .upstream.tag drift.json)
+          pinned=$(jq -r .pinned.tag drift.json)
+          commits=$(jq -r '(.commits // "?") | tostring' drift.json)
+          engines=$(jq -r 'if (.crates // "") == "" then "none of the vendored crates" else .crates end' drift.json)
+          title="oh-my-pi drift: $tag available (pinned $pinned)"
+          body=$(printf '%s\n' \
+            "Upstream moved past the vendored pin." \
+            "" \
+            "| | |" \
+            "|---|---|" \
+            "| pinned | \`$pinned\` (\`$(jq -r '.pinned.sha[0:12]' drift.json)\`) |" \
+            "| upstream | \`$tag\` (\`$(jq -r '.upstream.sha[0:12]' drift.json)\`) |" \
+            "| commits | $commits |" \
+            "| engines touched | $engines |" \
+            "" \
+            "Resync (vendor tree lives in the \`crates\` submodule, patches live here):" \
+            "" \
+            '```sh' \
+            "scripts/omp-resync.sh --ref $tag" \
+            "scripts/omp-resync.sh --check" \
+            "cargo test --manifest-path crates/Cargo.toml -p code-tools" \
+            '```' \
+            "" \
+            "A resync is deliberate, not automatic: only take it when a fix or API is worth it." \
+            "Close this issue once the pin moved.")
+          existing=$(gh issue list --state open --search 'oh-my-pi drift in:title' --limit 50 \
+            --json number,title --jq '[.[] | select(.title | startswith("oh-my-pi drift:"))][0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+
+  vendor:
+    name: vendor reproducible
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - name: Init the crates submodule (vendor tree only)
+        run: git submodule update --init --depth 1 crates
+
+      - name: Rebuild the vendor tree from the pin + patches
+        id: check
+        # The oh-my-pi checkout is absent here, so the script clones it
+        # blobless into ~/.cache/kawai/oh-my-pi (~180 MB) and archives the
+        # pinned commit. A rejection means a patch no longer applies — that is
+        # a resync to do by hand, not a build failure.
+        continue-on-error: true
+        run: |
+          set +e
+          ./scripts/omp-resync.sh --check 2>&1 | tee omp-check.log
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" >>"$GITHUB_OUTPUT"
+          [ "$rc" = 0 ] || echo "::warning title=vendor drift::the committed vendor tree is not the pinned upstream + patches/omp/**"
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### vendor reproducibility"
+            echo '```'
+            cat omp-check.log 2>/dev/null || true
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

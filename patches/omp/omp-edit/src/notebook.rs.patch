@@ -1,0 +1,24 @@
+diff --git a/src/notebook.rs b/src/notebook.rs
+index 899723d..a6ec068 100644
+--- a/src/notebook.rs
++++ b/src/notebook.rs
+@@ -6,7 +6,7 @@
+ 
+ use std::{
+ 	collections::HashSet,
+-	fmt::{NumBuffer, Write as _},
++	fmt::Write as _,
+ 	path::Path,
+ };
+ 
+@@ -439,7 +439,9 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
+ 		if scientific_exponent >= 0 {
+ 			output.push('+');
+ 		}
+-		output.push_str(scientific_exponent.format_into(&mut NumBuffer::new()));
++		// kawai vendor diff: upstream formats through the newer-stable
++		// `std::fmt::NumBuffer`; `to_string()` is the stable equivalent.
++		output.push_str(&scientific_exponent.to_string());
+ 	}
+ 	output
+ }

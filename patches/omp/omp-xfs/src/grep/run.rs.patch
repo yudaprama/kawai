@@ -1,0 +1,12 @@
+diff --git a/src/grep/run.rs b/src/grep/run.rs
+index 7298c14..e54d79c 100644
+--- a/src/grep/run.rs
++++ b/src/grep/run.rs
+@@ -571,6 +571,7 @@ macro_rules! with_search {
+ 				};
+ 				$body
+ 			},
++			#[cfg(feature = "pcre2")]
+ 			Engine::Pcre(m) => {
+ 				let $search = Search {
+ 					matcher:   m,

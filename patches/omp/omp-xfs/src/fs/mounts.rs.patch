@@ -1,0 +1,16 @@
+diff --git a/src/fs/mounts.rs b/src/fs/mounts.rs
+index 9abb97c..ea1d748 100644
+--- a/src/fs/mounts.rs
++++ b/src/fs/mounts.rs
+@@ -362,7 +362,10 @@ fn unescape_octal(field: &str) -> String {
+ 			i += 1;
+ 		}
+ 	}
+-	String::from_utf8_lossy_owned(out)
++	// kawai vendor diff: upstream calls the newer-stable
++	// `String::from_utf8_lossy_owned`; the `&[u8]` form is the stable
++	// equivalent on kawai's toolchain.
++	String::from_utf8_lossy(&out).into_owned()
+ }
+ 
+ #[cfg(test)]

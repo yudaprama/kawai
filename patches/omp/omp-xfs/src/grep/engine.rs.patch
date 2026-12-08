@@ -1,0 +1,106 @@
+diff --git a/src/grep/engine.rs b/src/grep/engine.rs
+index 7ac962f..dc1fc65 100644
+--- a/src/grep/engine.rs
++++ b/src/grep/engine.rs
+@@ -7,14 +7,18 @@
+ //! `grep` build their engines with their own flags; [`Engine::compile`] is the
+ //! agent dialect with its repairs.
+ 
+-use std::{borrow::Cow, fmt, sync::LazyLock};
++use std::{borrow::Cow, fmt};
++#[cfg(feature = "pcre2")]
++use std::sync::LazyLock;
+ 
+ use grep_matcher::Matcher;
+ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
+ 
++#[cfg(feature = "pcre2")]
+ use super::pcre::{RegexMatcher as PcreMatcher, RegexMatcherBuilder as PcreMatcherBuilder};
+ 
+ /// `OMP_PCRE2_JIT` from the process environment, read once.
++#[cfg(feature = "pcre2")]
+ static PCRE2_JIT: LazyLock<bool> =
+ 	LazyLock::new(|| pcre2_jit_enabled(std::env::var("OMP_PCRE2_JIT").ok().as_deref()));
+ 
+@@ -22,7 +26,8 @@ static PCRE2_JIT: LazyLock<bool> =
+ pub enum Engine {
+ 	/// Rust `regex`.
+ 	Rust(RegexMatcher),
+-	/// PCRE2.
++	/// PCRE2 (feature `pcre2`).
++	#[cfg(feature = "pcre2")]
+ 	Pcre(PcreMatcher),
+ }
+ 
+@@ -32,6 +37,7 @@ pub enum EngineError {
+ 	/// Rust `regex` (never fails at search time).
+ 	Rust(grep_matcher::NoError),
+ 	/// PCRE2 (match limits, JIT stack exhaustion).
++	#[cfg(feature = "pcre2")]
+ 	Pcre(super::pcre::Error),
+ }
+ 
+@@ -39,6 +45,7 @@ impl fmt::Display for EngineError {
+ 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+ 		match self {
+ 			Self::Rust(err) => err.fmt(f),
++			#[cfg(feature = "pcre2")]
+ 			Self::Pcre(err) => err.fmt(f),
+ 		}
+ 	}
+@@ -58,6 +65,7 @@ impl Engine {
+ 						.non_matching_bytes()
+ 						.is_none_or(|bytes| !bytes.contains(b'\n'))
+ 			},
++			#[cfg(feature = "pcre2")]
+ 			Self::Pcre(m) => {
+ 				m.line_terminator().is_none()
+ 					&& m
+@@ -79,6 +87,7 @@ impl Matcher for Engine {
+ 	) -> Result<Option<grep_matcher::Match>, Self::Error> {
+ 		match self {
+ 			Self::Rust(matcher) => matcher.find_at(haystack, at).map_err(EngineError::Rust),
++			#[cfg(feature = "pcre2")]
+ 			Self::Pcre(matcher) => matcher.find_at(haystack, at).map_err(EngineError::Pcre),
+ 		}
+ 	}
+@@ -90,6 +99,7 @@ impl Matcher for Engine {
+ 	fn is_match_at(&self, haystack: &[u8], at: usize) -> Result<bool, Self::Error> {
+ 		match self {
+ 			Self::Rust(matcher) => matcher.is_match_at(haystack, at).map_err(EngineError::Rust),
++			#[cfg(feature = "pcre2")]
+ 			Self::Pcre(matcher) => matcher.is_match_at(haystack, at).map_err(EngineError::Pcre),
+ 		}
+ 	}
+@@ -130,6 +140,7 @@ impl Engine {
+ 			Err(err) => err,
+ 		};
+ 		// PCRE2 has what Rust `regex` omits: look-around, back-references.
++		#[cfg(feature = "pcre2")]
+ 		if let Ok(matcher) = build_pcre(&sanitized, ignore_case) {
+ 			return Ok(Self::Pcre(matcher));
+ 		}
+@@ -142,6 +153,7 @@ impl Engine {
+ 				if let Ok(matcher) = build_rust(&escaped, ignore_case, multiline) {
+ 					return Ok(Self::Rust(matcher));
+ 				}
++				#[cfg(feature = "pcre2")]
+ 				if let Ok(matcher) = build_pcre(&escaped, ignore_case) {
+ 					return Ok(Self::Pcre(matcher));
+ 				}
+@@ -175,6 +187,7 @@ fn build_rust(
+ }
+ 
+ /// PCRE2 with UTF and Unicode properties, JIT per [`PCRE2_JIT`].
++#[cfg(feature = "pcre2")]
+ fn build_pcre(pattern: &str, ignore_case: bool) -> Result<PcreMatcher, super::pcre::Error> {
+ 	PcreMatcherBuilder::new()
+ 		.caseless(ignore_case)
+@@ -371,6 +384,7 @@ mod tests {
+ 		assert!(!engine.is_match(b"bar").unwrap());
+ 	}
+ 
++	#[cfg(feature = "pcre2")]
+ 	#[test]
+ 	fn pcre2_serves_lookaround_and_backreferences() {
+ 		for (pattern, hit, miss) in [
