@@ -28,6 +28,9 @@ import androidx.core.app.NotificationCompat
 class KawaiForegroundService : Service() {
   private var wakeLock: PowerManager.WakeLock? = null
 
+  /** What the run is, as joined by the Rust guard ("generating a reply · …"). */
+  private var lastDetail: String? = null
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onCreate() {
@@ -36,7 +39,8 @@ class KawaiForegroundService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val notification = notification()
+    intent?.getStringExtra(EXTRA_DETAIL)?.let { lastDetail = it }
+    val notification = notification(lastDetail)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     } else {
@@ -54,7 +58,7 @@ class KawaiForegroundService : Service() {
     super.onDestroy()
   }
 
-  private fun notification(): Notification {
+  private fun notification(detail: String?): Notification {
     val open = PendingIntent.getActivity(
       this,
       0,
@@ -64,7 +68,10 @@ class KawaiForegroundService : Service() {
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_kawai)
       .setContentTitle(getString(R.string.kawai_run_notification_title))
-      .setContentText(getString(R.string.kawai_run_notification_text))
+      .setContentText(
+        detail?.replaceFirstChar { it.uppercase() }
+          ?: getString(R.string.kawai_run_notification_text)
+      )
       .setContentIntent(open)
       .setOngoing(true)
       .setSilent(true)
@@ -108,8 +115,10 @@ class KawaiForegroundService : Service() {
     if (lock.isHeld) lock.release()
   }
 
-  private companion object {
+  // internal (not private): KawaiForeground.start references EXTRA_DETAIL
+  companion object {
     const val CHANNEL_ID = "kawai_run"
+    const val EXTRA_DETAIL = "detail"
     const val NOTIFICATION_ID = 1001
     const val WAKE_LOCK_TAG = "kawai:run"
   }

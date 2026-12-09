@@ -18,34 +18,36 @@
 //! `main` returns — process gone, service gone with it. Minimize /
 //! back-to-recents / screen-off are the states this holds.
 
-/// RAII handle for one in-flight run. The first live handle starts the
-/// foreground service; the last one to drop stops it.
-pub struct RunGuard(());
+/// RAII handle for one in-flight run, carrying WHAT the run is — the label
+/// feeds the foreground-service notification's text. The first live handle
+/// starts the service; the last one to drop stops it.
+pub struct RunGuard(&'static str);
 
 impl RunGuard {
-    pub fn acquire() -> Self {
-        imp::acquire();
-        RunGuard(())
+    pub fn acquire(label: &'static str) -> Self {
+        imp::acquire(label);
+        RunGuard(label)
     }
 }
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        imp::release();
+        imp::release(self.0);
     }
 }
 
 #[cfg(target_os = "android")]
 mod imp {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::OnceLock;
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
 
-    use jni::objects::{Global, JClass, JClassLoader, JObject};
+    use jni::objects::{Global, JClass, JClassLoader, JObject, JValue};
     use jni::vm::JavaVM;
     use jni::{jni_sig, jni_str, Env};
 
-    /// Live guards. The service runs iff this is non-zero.
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    /// Live guards, counted per task label; the labels are joined into the
+    /// notification's text. The service runs iff this is non-empty.
+    static ACTIVE: Mutex<BTreeMap<&'static str, usize>> = Mutex::new(BTreeMap::new());
 
     /// `KawaiForeground` as a global class ref. `Env::find_class` cannot see APK
     /// classes from a native thread (it searches the SYSTEM class loader); the
@@ -54,32 +56,67 @@ mod imp {
     /// every attached thread.
     static CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 
-    pub fn acquire() {
-        ACTIVE.fetch_add(1, Ordering::SeqCst);
-        // Start on EVERY acquire, not just the 0→1 transition: the service's
-        // notification can be cancelled while it stays up across runs (zen
-        // mode/DND cancels a posted notification outright), and only
-        // startForeground re-posts it. Re-delivering the start intent is
-        // idempotent (KawaiForeground.start) and re-runs startForeground.
-        // A refused start (background-start restriction, service already
-        // torn down) must never take the generation down with it.
-        if let Err(e) = start() {
+    pub fn acquire(label: &'static str) {
+        let detail = {
+            let mut live = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+            *live.entry(label).or_insert(0) += 1;
+            join_live(&live)
+        };
+        // Start on EVERY acquire, not just the first: re-delivering the start
+        // intent is idempotent (KawaiForeground.start) and re-runs
+        // startForeground, which re-posts the notification with the updated
+        // task text. A refused start (background-start restriction, service
+        // already torn down) must never take the generation down with it.
+        if let Err(e) = start(&detail) {
             tracing::warn!("foreground service start failed: {e}");
         }
     }
 
-    pub fn release() {
-        if ACTIVE.fetch_sub(1, Ordering::SeqCst) == 1 {
-            if let Err(e) = stop() {
-                tracing::warn!("foreground service stop failed: {e}");
+    pub fn release(label: &'static str) {
+        let next = {
+            let mut live = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(count) = live.get_mut(label) {
+                *count -= 1;
+                if *count == 0 {
+                    live.remove(label);
+                }
+            }
+            if live.is_empty() {
+                None
+            } else {
+                Some(join_live(&live))
+            }
+        };
+        match next {
+            // Guards remain: refresh the notification text without stopping
+            // the service, so a finished task's line disappears from it.
+            Some(detail) => {
+                if let Err(e) = start(&detail) {
+                    tracing::warn!("foreground service start failed: {e}");
+                }
+            }
+            None => {
+                if let Err(e) = stop() {
+                    tracing::warn!("foreground service stop failed: {e}");
+                }
             }
         }
     }
 
-    fn start() -> jni::errors::Result<()> {
+    fn join_live(live: &BTreeMap<&'static str, usize>) -> String {
+        live.keys().copied().collect::<Vec<_>>().join(" · ")
+    }
+
+    fn start(detail: &str) -> jni::errors::Result<()> {
         with_env(|env| {
             let class = foreground_class(env)?;
-            env.call_static_method(class, jni_str!("start"), jni_sig!("()V"), &[])?;
+            let text = env.new_string(detail)?;
+            env.call_static_method(
+                class,
+                jni_str!("start"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&text)],
+            )?;
             Ok(())
         })
     }
@@ -128,6 +165,6 @@ mod imp {
 
 #[cfg(not(target_os = "android"))]
 mod imp {
-    pub fn acquire() {}
-    pub fn release() {}
+    pub fn acquire(_: &'static str) {}
+    pub fn release(_: &'static str) {}
 }

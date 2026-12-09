@@ -41,12 +41,14 @@ async fn run_streaming<E: serde::Serialize>(
     registry: &StreamRegistry,
     stream: impl Stream<Item = E> + 'static,
     token: Option<CancellationToken>,
+    label: &'static str,
 ) -> Result<(), String> {
     let token = token.unwrap_or_else(CancellationToken::new);
     // Hold the process out of Android's cached-app freezer for the whole
     // stream: a frozen process stalls the on-device generation mid-token and
-    // has its sockets torn down under the remote tier. No-op off Android.
-    let _run = crate::android_foreground::RunGuard::acquire();
+    // has its sockets torn down under the remote tier. The label names the
+    // task in the foreground-service notification. No-op off Android.
+    let _run = crate::android_foreground::RunGuard::acquire(label);
     let _guard = register_stream(registry, &stream_id, token.clone())?;
     // `async_stream` streams are not `Unpin` — pin before polling.
     let mut stream = Box::pin(stream);
@@ -231,7 +233,7 @@ pub async fn generate_activity(
         events,
         interval_ms,
     };
-    run_streaming(stream_id, on_event, &registry, logic::generate_activity(input), None).await
+    run_streaming(stream_id, on_event, &registry, logic::generate_activity(input), None, "suggesting activities").await
 }
 
 #[tauri::command]
@@ -918,7 +920,7 @@ pub async fn onboarding_run(
 ) -> Result<(), String> {
     let user_id = session_user_id(&session)?;
     let stream = logic::onboarding::onboarding_run_stream(user_id, sources);
-    run_streaming(stream_id, on_event, &registry, stream, None).await
+    run_streaming(stream_id, on_event, &registry, stream, None, "running onboarding").await
 }
 
 /// Authenticated RPC: mark onboarding done with zero sources.
@@ -1202,7 +1204,7 @@ pub async fn local_chat(
     let user_id = session_user_id(&session)?;
     let registry = Arc::clone(&registry);
     let stream = logic::local_llm::local_chat(user_id, prompt, image, audio, true);
-    run_streaming(stream_id, on_event, &registry, stream, None).await
+    run_streaming(stream_id, on_event, &registry, stream, None, "generating a reply").await
 }
 
 /// Authenticated RPC: reset the conversation history (fresh chat, same model).
@@ -1417,7 +1419,7 @@ pub async fn manimgx_setup(
     on_event: Channel<logic::manimgx::SetupEvent>,
     registry: State<'_, StreamRegistry>,
 ) -> Result<(), String> {
-    run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None).await
+    run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None, "provisioning the animation runtime").await
 }
 
 /// Auth streaming op: render one scene into the Library. Flat invoke args
@@ -1450,6 +1452,7 @@ pub async fn manimgx_render(
         &registry,
         logic::manimgx::render_stream(user_id, request),
         None,
+        "rendering an animation",
     )
     .await
 }
@@ -1488,6 +1491,7 @@ pub async fn manimgx_generate(
         &registry,
         logic::manimgx::generate_stream(user_id, prompt, request),
         None,
+        "writing an animation",
     )
     .await
 }
@@ -1540,7 +1544,7 @@ pub async fn update_download_and_install(
         event
     });
     let token = tokio_util::sync::CancellationToken::new();
-    run_streaming(stream_id, on_event, &registry, stream, Some(token.clone())).await?;
+    run_streaming(stream_id, on_event, &registry, stream, Some(token.clone()), "downloading an update").await?;
     if token.is_cancelled() {
         return Ok(());
     }
@@ -2518,7 +2522,7 @@ impl SupervisorStreamCtx {
             Some(&self.bearer),
             allow_model_revision,
         );
-        run_streaming(stream_id, on_event, &self.registry, stream, Some(token)).await
+        run_streaming(stream_id, on_event, &self.registry, stream, Some(token), "indexing the workspace").await
     }
 
     /// Epilogue for the fixed pipelines: forward a fully built
@@ -3015,7 +3019,7 @@ pub async fn synthesize_speech(
 ) -> Result<String, String> {
     // Hold Android out of the cached-app freezer for the download + inference
     // (the first call fetches ~191 MB of model). No-op off Android.
-    let _run = crate::android_foreground::RunGuard::acquire();
+    let _run = crate::android_foreground::RunGuard::acquire("reading text aloud");
 
     let (samples, sample_rate) = logic::tts::synthesize(
         &text,
@@ -3062,7 +3066,7 @@ pub async fn ask_about_step_result(
     )
     .await
     .map_err(|e| e.to_string())?;
-    run_streaming(stream_id, on_event, &registry, stream, None).await
+    run_streaming(stream_id, on_event, &registry, stream, None, "summarizing a step").await
 }
 
 // ── Binance API credentials (Settings → Binance API) ───────────────────────

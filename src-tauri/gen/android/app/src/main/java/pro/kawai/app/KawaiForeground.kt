@@ -26,9 +26,10 @@ object KawaiForeground {
 
   /** Idempotent: a repeated call just re-delivers the start intent. */
   @JvmStatic
-  fun start() {
+  fun start(detail: String?) {
     val ctx = appContext ?: return
     val intent = Intent(ctx, KawaiForegroundService::class.java)
+      .putExtra(KawaiForegroundService.EXTRA_DETAIL, detail)
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         ctx.startForegroundService(intent)
