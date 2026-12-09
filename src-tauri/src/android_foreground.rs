@@ -55,12 +55,16 @@ mod imp {
     static CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 
     pub fn acquire() {
-        if ACTIVE.fetch_add(1, Ordering::SeqCst) == 0 {
-            // A refused start (background-start restriction, service already
-            // torn down) must never take the generation down with it.
-            if let Err(e) = start() {
-                tracing::warn!("foreground service start failed: {e}");
-            }
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+        // Start on EVERY acquire, not just the 0→1 transition: the service's
+        // notification can be cancelled while it stays up across runs (zen
+        // mode/DND cancels a posted notification outright), and only
+        // startForeground re-posts it. Re-delivering the start intent is
+        // idempotent (KawaiForeground.start) and re-runs startForeground.
+        // A refused start (background-start restriction, service already
+        // torn down) must never take the generation down with it.
+        if let Err(e) = start() {
+            tracing::warn!("foreground service start failed: {e}");
         }
     }
 
