@@ -18,6 +18,7 @@ import {
 } from "@/components/ai-elements/tool-renderers/media-generation";
 import { renderMarketStructure, renderMexcFuturesPositions } from "@/components/ai-elements/tool-renderers/finance";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
+import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 
 /**
  * The registry gate: every tool kawai can dispatch in a plan must CLAIM its
@@ -715,6 +716,67 @@ describe("dispatch gate: civitai generation tools claim their output", () => {
     expect(renderCivitaiImage({ kind: "security_scan", files: [] })).toBeNull();
     expect(renderCivitaiWorkflow({ kind: "media_image", files: [] })).toBeNull();
     expect(renderCivitaiSubmit({ kind: "media_video", workflowId: "wf" })).toBeNull();
+  });
+});
+
+/** `media_3d_render` envelope, verbatim from `src-tauri/src/logic/jolteon_tools.rs`
+ * (the stills lane: Jolteon renders a scene or a stored `.glb` into the office
+ * store and reports the oracle's verdict). */
+const MEDIA_3D_OK = {
+  kind: "media_3d",
+  lane: "3d",
+  engine: "Jolteon",
+  fileId: "doc_3d01",
+  fileName: "exeter_library.png",
+  source: "file:doc_glb1",
+  width: 1280,
+  height: 720,
+  resolution: "1280x720",
+  elapsedMs: 412,
+  ok: true,
+  report:
+    "OK [412.0ms cpu:fast] 1280x720 hash=c0ffee strict=PASS\ncam: pos=(2.60,-6.93,3.11) fov=40\nphoto: Y_p05=0.21 p50=0.44 p95=0.61",
+  issues: [] as string[],
+  script: 'import("/tmp/exeter_library.glb", as="hero")\nrender(engine="fast", res=(1280, 720))',
+  note: "Gambar tersimpan di Library — sisipkan ke dokumen dengan kawai-file://doc_3d01.",
+};
+
+const MEDIA_3D_NEEDS_ATTENTION = {
+  ...MEDIA_3D_OK,
+  fileId: "doc_3d02",
+  fileName: "hero.png",
+  source: "script",
+  ok: false,
+  issues: ["NOISE_OK: unconverged frame (noise_p95=0.176 > 0.100)"],
+  note: "Gambar tetap tersimpan di Library, tapi oracle menandai 1 masalah — perbaiki `issues` pada script di bawah, lalu render ulang.",
+};
+
+describe("dispatch gate: media_3d_render claims its still", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_3d_render", JSON.stringify(MEDIA_3D_OK));
+    expect(node, "media_3d_render fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("1280x720");
+    expect(markup).toContain("exeter_library.png");
+    expect(markup).toContain("3D model");
+  });
+
+  it("shows the oracle's repair signal when the frame needs attention", () => {
+    const node = renderStepReport("media_3d_render", JSON.stringify(MEDIA_3D_NEEDS_ATTENTION));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Needs attention");
+    expect(markup).toContain("NOISE_OK");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_3d_render", MEDIA_3D_OK)).not.toBeNull();
+    expect(renderMedia3d(MEDIA_3D_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMedia3d({ kind: "media_image", fileId: "doc_x" })).toBeNull();
+    expect(renderMedia3d({ kind: "media_3d" })).toBeNull();
   });
 });
 

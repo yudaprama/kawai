@@ -923,7 +923,7 @@ pub fn builtin() -> AgentRegistry {
         unavailable_definition(
             GENERATOR_AGENT_ID,
             "Generator",
-            "Generate images, video, music and 3D models from a description.",
+            "Generate images, video, music and 3D models from a description, and render 3D stills.",
             false,
         ),
         unavailable_definition(

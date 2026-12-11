@@ -750,6 +750,12 @@ Speech (`src-tauri/src/logic/tts_tools.rs`, desktop runtime only):
 |---|---|---|
 | `speech_synthesize` | `{"kind":"speech_audio", fileId, fileName, voice, language, sampleRate, durationSeconds, characters, truncated?, note}` — WAV in the Library | `renderSpeechAudio` — metric grid (voice/language/length/rate/chars), inline `<audio>` over the stored bytes, stored-file row, truncation `note` as footnote |
 
+3D stills (`src-tauri/src/logic/jolteon_tools.rs`, `jolteon` feature; `jolteon::supported()` — no web process):
+
+| Tool | Output shape | View |
+|---|---|---|
+| `media_3d_render` | `{"kind":"media_3d", lane:"3d", engine:"Jolteon", fileId, fileName, source, width, height, resolution, elapsedMs, ok, report, issues[], script, note}` — PNG in the Library | `renderMedia3d` — metric grid (resolution / render ms / oracle verdict / source), stored-file row, `issues` list (the render oracle's repair signal), collapsible report + the exact Jolteon-Pipe script |
+
 Memory / knowledge (`kawai-memory`, `kawai-knowledge`):
 
 | Tool | Output shape | View |

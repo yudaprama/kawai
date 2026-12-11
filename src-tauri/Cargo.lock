@@ -6448,6 +6448,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "jolteon-bvh"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/jolteon?rev=211fdc43be42782a6597f5432a77b14f6e5b5b29#211fdc43be42782a6597f5432a77b14f6e5b5b29"
+dependencies = [
+ "jolteon-ir",
+]
+
+[[package]]
+name = "jolteon-cpu"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/jolteon?rev=211fdc43be42782a6597f5432a77b14f6e5b5b29#211fdc43be42782a6597f5432a77b14f6e5b5b29"
+dependencies = [
+ "jolteon-bvh",
+ "jolteon-ir",
+]
+
+[[package]]
+name = "jolteon-dsl"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/jolteon?rev=211fdc43be42782a6597f5432a77b14f6e5b5b29#211fdc43be42782a6597f5432a77b14f6e5b5b29"
+dependencies = [
+ "jolteon-bvh",
+ "jolteon-cpu",
+ "jolteon-ir",
+]
+
+[[package]]
+name = "jolteon-ir"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/jolteon?rev=211fdc43be42782a6597f5432a77b14f6e5b5b29#211fdc43be42782a6597f5432a77b14f6e5b5b29"
+
+[[package]]
 name = "jpeg-decoder"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6579,6 +6611,7 @@ dependencies = [
  "hex",
  "iana-time-zone",
  "jni 0.22.4",
+ "jolteon-dsl",
  "jsonwebtoken",
  "kawai-agent",
  "kawai-agent-contract",

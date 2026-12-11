@@ -36,6 +36,7 @@ import { renderSecurityModules, renderSecurityScan } from "./security";
 import { renderScoutLeads, renderScoutVerifyEmail } from "./scout";
 import { renderCivitaiImage, renderCivitaiWorkflow, renderCivitaiSubmit } from "./media-generation";
 import { renderMediaAnimation } from "./media-animation";
+import { renderMedia3d } from "./media-3d";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
@@ -160,6 +161,7 @@ const registry: Record<string, ToolRenderer> = {
   media_music_submit: renderCivitaiSubmit,
   media_model3d_submit: renderCivitaiSubmit,
   media_animation_render: renderMediaAnimation,
+  media_3d_render: renderMedia3d,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)

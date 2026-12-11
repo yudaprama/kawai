@@ -675,6 +675,15 @@ pub mod civitai_tools;
 // (see manimgx.rs), and stored artifacts land in the office Library.
 pub mod manimgx;
 pub mod manimgx_tools;
+// The 3D stills lane of the Generator panel: a pure-Rust headless renderer that
+// turns a `.jolt` scene — or a stored `.glb` from the Civitai 3D lane — into a
+// PNG in the office Library. Desktop-only at RUNTIME (`supported()` answers no
+// in a web-bearing process); the feature is what LINKS the renderer, so the
+// declarations are cfg-gated.
+#[cfg(feature = "jolteon")]
+pub mod jolteon;
+#[cfg(feature = "jolteon")]
+pub mod jolteon_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

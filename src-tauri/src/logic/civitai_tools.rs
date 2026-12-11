@@ -54,6 +54,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::logic::{civitai, local_auth, manimgx_tools};
+#[cfg(feature = "jolteon")]
+use crate::logic::jolteon_tools;
 
 /// Agent id — the catalog entry served by `list_agents`.
 pub const ID: &str = "builtin.generator";
@@ -80,12 +82,13 @@ const SUBMIT_BUDGET: Duration = Duration::from_secs(180);
 /// with the current snapshot.
 const POLL_WAIT_SECS: u64 = 15;
 
-const PERSONA: &str = "You are kawai's media generation agent: you turn a description into a real image, video clip, music track, 3D model or Manim animation.\n\
+const PERSONA: &str = "You are kawai's media generation agent: you turn a description into a real image, video clip, music track, 3D model, 3D still or Manim animation.\n\
 Rules:\n\
 - Call at most ONE tool per reply, as a single call:<name>{...} line, then stop and wait for the response: message.\n\
-- Every generation spends the user's Buzz balance. The runtime asks the user to confirm each spend before it runs — never ask for permission yourself, just call the tool.\n\
+- Every Civitai generation spends the user's Buzz balance. The runtime asks the user to confirm each spend before it runs — never ask for permission yourself, just call the tool.\n\
 - Image: media_generate_image is ONE call — it generates, downloads and stores the image, and answers with the fileId. Write a rich prompt (subject, style, lighting, composition); negativePrompt is optional.\n\
 - Video, music and 3D are TWO calls: *_submit returns a workflowId (the Buzz is charged there), then *_fetch with that workflowId polls until the job finishes and stores the result. Never re-submit to \"check\" — re-submitting charges again. If *_fetch answers that the job is still running, call it again with the same workflowId.\n\
+- 3D stills: media_3d_render renders a stored 3D model (the .glb from media_model3d_fetch — pass its fileId) into a lit PNG locally, at no cost, in under a second. Reach for it when a 3D result should be shown as an image. A `script` (Jolteon-Pipe) is only for scenes you compose yourself. If `ok` is false the image is still saved — fix what `issues` names and render again.\n\
 - Animation: media_animation_render renders a Manim scene (Python, `import manimgx as m`, ManimCE API) locally at no cost — no Buzz — but it takes minutes. Its result lists layout `issues` with their file:line (text overlap, content past an edge): fix the script from those lines and call it again. Do not switch to the video lane for an animation.\n\
 - Keep the workflowId in the conversation: upstream result URLs are signed and expire, so the fetch has to happen in this session.\n\
 - After a result arrives, report in one short sentence what was made and give the file name(s). Never paste the raw JSON.\n\
@@ -975,12 +978,13 @@ fn build_tools(context: &AgentContext<'_>, _remote_configured: bool) -> Option<T
     toolset(context.user_id)
 }
 
-/// The generation toolset for one user, or `None` when neither lane can run.
+/// The generation toolset for one user, or `None` when no lane can run.
 /// The Civitai slice needs a baked API key plus a session bearer to gate the
-/// spend with; the animation slice needs an installed ManimGX runtime. A
-/// missing bearer is a transport fact (desktop persists it, `kawai-web` has no
-/// per-request file), so the agent is served without those tools there instead
-/// of offering calls that can only fail.
+/// spend with; the animation slice needs an installed ManimGX runtime; the
+/// stills slice is local and needs only a native build (never the web
+/// server). A missing bearer is a transport fact (desktop persists it,
+/// `kawai-web` has no per-request file), so the agent is served without those
+/// tools there instead of offering calls that can only fail.
 pub fn toolset(user_id: &str) -> Option<ToolSet> {
     let mut set = match civitai_generation_toolset(user_id) {
         Some(set) => set,
@@ -988,6 +992,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     };
     if let Some(mut animation) = manimgx_tools::toolset(user_id) {
         set.merge(&mut animation);
+    }
+    #[cfg(feature = "jolteon")]
+    if let Some(mut stills) = jolteon_tools::toolset(user_id) {
+        set.merge(&mut stills);
     }
     if set.get_tool_definitions().is_empty() {
         None
@@ -1051,6 +1059,11 @@ pub fn catalog_toolset() -> ToolSet {
     let mut set = build("catalog-check", "catalog-stub-bearer");
     let mut animation = manimgx_tools::catalog_toolset();
     set.merge(&mut animation);
+    #[cfg(feature = "jolteon")]
+    {
+        let mut stills = jolteon_tools::catalog_toolset();
+        set.merge(&mut stills);
+    }
     set
 }
 
@@ -1059,7 +1072,7 @@ pub fn definition() -> AgentDefinition {
     AgentDefinition {
         id: ID,
         name: "Generator",
-        description: "Generate images, video, music and 3D models from a description, and render Manim animations.",
+        description: "Generate images, video, music and 3D models from a description, render 3D stills from a stored model, and render Manim animations.",
         tools: true,
         enabled: true,
         persona: PERSONA,

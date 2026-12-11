@@ -163,6 +163,12 @@ monad-tools = { path = "../crates/toolsets/monad-tools", optional = true }
 # TTS via supertonic (neural MNN TTS, multilingual). Gated behind `tts` so
 # non-TTS builds skip the ~191 MB model download and MNN TTS sessions.
 supertonic = { path = "../crates/integrations/supertonic", optional = true }
+# Pure-Rust CPU headless 3D renderer (`logic/jolteon.rs`, the `media_3d_render`
+# tool). Pinned by `rev` — upstream is unpatched, so a git dep is honest here
+# (unlike the vendored omp engines, which carry a patch series). The DSL crate
+# is the whole surface: it pulls `jolteon-cpu`/`jolteon-ir`/`jolteon-bvh` and
+# exports `Session::eval_to_png_auto` (parse → render → PNG in one call).
+jolteon-dsl = { git = "https://github.com/wrong-nebula/jolteon", rev = "211fdc43be42782a6597f5432a77b14f6e5b5b29", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -285,6 +291,14 @@ monad = ["dep:kawai-monad", "dep:monad-tools"]
 # the OCR engine (ocr-rs) — no ONNX Runtime, no espeak-ng. Models
 # (~191 MB fp16) download on first use.
 tts = ["dep:supertonic"]
+# 3D stills (`logic/jolteon.rs` + the `media_3d_render` agent tool): a pure-Rust
+# CPU renderer that turns a `.jolt` scene — or a stored `.glb` from the
+# Generator's 3D lane — into a PNG in the office Library. No `office` feature
+# needed: `kawai-office` (the store) is an unconditional dep; only the preview
+# ops are office-gated. Zero C, zero external crates, so it cross-compiles to
+# Android — the reason it stays OUT of `release-android` is memory (see the
+# Landmines note on the E4B arena), not the toolchain.
+jolteon = ["dep:jolteon-dsl"]
 # ── Canonical release feature sets ──────────────────────────────────────────
 # Single source of truth for every release bundler and its CI compile gate:
 # release.yml (macOS/Linux/Windows) and package.json's tauri:build:litert-office
@@ -303,7 +317,7 @@ tts = ["dep:supertonic"]
 # is target-gated out of the Android graph (no Chromium executable exists in
 # the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
 # writable dirs) and its openssl chain is vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -326,7 +340,8 @@ iap = ["dep:tauri-plugin-iap"]
 # Dev-only tiers (`code`, `scout`, `codegraph`) and `monad` ride along on
 # purpose — the catalog is global curation and must cover what any desktop
 # build can dispatch, not just what one release bundler ships. `tts` is absent:
-# nothing on the catalog path links its MNN.
+# nothing on the catalog path links its MNN. `jolteon` IS here (pure Rust, no C
+# link) so the planner can discover `media_3d_render` on a desktop release.
 catalog-seed = [
     "litert",
     "binance",
@@ -337,6 +352,7 @@ catalog-seed = [
     "code",
     "scout",
     "codegraph",
+    "jolteon",
 ]
 
 [[bin]]
@@ -389,6 +405,13 @@ name = "speech_tool_smoke"
 # on-device synthesis → office-store WAV → speech_audio envelope. Desktop
 # engine only, so the tts feature gates it.
 required-features = ["tts", "office"]
+
+[[example]]
+name = "jolteon_smoke"
+# Real path for the 3D stills tool: toolset gate → media_3d_render → Jolteon
+# render → office-store PNG → media_3d envelope, then an imported `.glb` and a
+# `--frames N` timing run. Needs no C library and no model file.
+required-features = ["jolteon"]
 
 [[example]]
 name = "turn_log_report"
