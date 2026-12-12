@@ -756,6 +756,21 @@ Speech (`src-tauri/src/logic/tts_tools.rs`, desktop runtime only):
 |---|---|---|
 | `media_3d_render` | `{"kind":"media_3d", lane:"3d", engine:"Jolteon", fileId, fileName, source, width, height, resolution, elapsedMs, ok, report, issues[], script, sheets:[{kind,fileId,fileName}], sheetError, note}` — the still plus its contact sheet in the Library | `renderMedia3d` — metric grid (resolution / render ms / oracle verdict / source), the still's stored-file row + one row per contact sheet (`4-view sheet` / `6-view turntable sheet`), `issues` list (the render oracle's repair signal), collapsible report + the exact Jolteon-Pipe script, `sheetError` as a footnote |
 
+Local media lanes (`src-tauri/src/logic/{clipen,caulker,hullyeah,rootcause,bonedry}_tools.rs`,
+`clipen`/`caulker`/`hullyeah`/`rootcause`/`bonedry` features; each lane's
+`supported()` — no web process, desktop release only). **No view yet**: the
+frontend is deliberately unwired (UI/UX undecided), so every envelope falls
+through to `FallbackView` until a renderer lands — the shapes below are the
+contract those renderers will read.
+
+| Tool | Output shape | View |
+|---|---|---|
+| `media_vector_draw` (Clipen) | `{"kind":"media_vector", lane:"2d", engine:"Clipen", fileId, fileName, format, bytes, imported?, ok, width, height, issues[], elapsedMs, script, note}` — svg/ai/pdf/dxf/png/forma in the Library; `forma` is the extrusion profile for `media_3d_model` | none yet — `FallbackView` |
+| `media_level_design` (Caulker) | `{"kind":"media_level", lane:"level", engine:"Caulker", fileId, fileName, format, bytes, imported?, ok, brushes, invalidBrushes[], volumeM3, rooms[], leak:{leaked, entityInSolid?, leakedEntity?, escapePathPoints, voxelSize}, nav:{islands, walkableAreaM2, minHeadroom, nodes, voxelXY}, fgdErrors[], reach[], sight[], text, issues[], elapsedMs, script, note}` — map/glb/tscn/usda/svg/png; the verdict IS the product | none yet — `FallbackView` |
+| `media_mesh_optimize` (Hullyeah) | `{"kind":"media_mesh", lane:"mesh", engine:"Hullyeah", fileId, fileName, format, bytes, imported?, ok, health:{verts, tris, watertight, components, boundaryEdges, nonManifoldEdges, zeroAreaTris, size:[x,y,z]}, uv?, hulls?, physics?, lods, stats, text, issues[], elapsedMs, script, note}` — 11 export formats; the health numbers are the grade | none yet — `FallbackView` |
+| `media_world_generate` (Rootcause) | `{"kind":"media_world", lane:"world", engine:"Rootcause", fileId, fileName, format, bytes, ok, asset, species, seed, target, totalAssets, assets[], vertices, triangles, skinJoints, terrain?:{reliefM, meanSvf, maxSlopeDeg}, lint[], stats, issues[], elapsedMs, script, note}` — ONE asset per call; `assets[]` lists everything the run touched | none yet — `FallbackView` |
+| `media_rig_animate` (BoneDry) | `{"kind":"media_rig", lane:"rig", engine:"BoneDry", fileId, fileName, format, bytes, imported?, ok, domain:"3d"\|"2d", links, joints, loops, totalMassKg, clipName?, clipFrames?, maxLoopResidualM?, skinRefine[], lint[], extraFiles:[{fileId, fileName}], issues[], elapsedMs, script, note}` — glb/png (3D) or the 2D set; the lint is the grade | none yet — `FallbackView` |
+
 Memory / knowledge (`kawai-memory`, `kawai-knowledge`):
 
 | Tool | Output shape | View |
