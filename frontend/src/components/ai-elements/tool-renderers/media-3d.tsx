@@ -5,34 +5,13 @@
 
 import { type ReactNode } from "react";
 
-import { FileIcon } from "@/components/shared/file-icon";
-import { emitOpenPreview } from "@/lib/preview-bridge";
 
-import { parse, isRecord, str, num, fmtNum, Footnote, MetricGrid, TextCard, type Metric } from "./shared";
+import { parse, isRecord, str, num, fmtNum, Footnote, MetricGrid, StoredFileRow, TextCard, type Metric } from "./shared";
 
-/** A stored artifact the app preview overlay can open by id. */
-function StoredFileRow({ fileId, label, name }: { fileId: string; label: string; name: string }) {
-  return (
-    <button
-      className="bg-card hover:bg-accent/40 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left"
-      onClick={() => emitOpenPreview(fileId, name)}
-      title={`Open ${label}`}
-      type="button"
-    >
-      <FileIcon className="size-5 shrink-0" name={name} />
-      <div className="min-w-0 flex-1">
-        <div className="text-foreground truncate text-sm">{label}</div>
-        <div className="text-muted-foreground truncate font-mono text-[0.6875rem]" title={fileId}>
-          {fileId}
-        </div>
-      </div>
-    </button>
-  );
-}
 
 /** `media_3d_render` → {kind:"media_3d", lane:"3d", engine:"Jolteon", fileId,
  *  fileName, source, width, height, resolution, elapsedMs, ok, report,
- *  issues, script, note}. */
+ *  issues, script, sheets:[{kind,fileId,fileName}], sheetError, note}. */
 export function renderMedia3d(output: unknown): ReactNode {
   const d = parse(output);
   if (!isRecord(d) || d.kind !== "media_3d") return null;
@@ -49,8 +28,17 @@ export function renderMedia3d(output: unknown): ReactNode {
   const report = str(d.report);
   const note = str(d.note);
   const script = str(d.script);
+  const sheetError = str(d.sheetError);
   const issues = Array.isArray(d.issues)
     ? d.issues.filter((issue): issue is string => typeof issue === "string" && issue.length > 0)
+    : [];
+  const sheets = Array.isArray(d.sheets)
+    ? d.sheets.flatMap((row): { kind: string; fileId: string; fileName: string }[] => {
+        if (!isRecord(row)) return [];
+        const id = str(row.fileId);
+        if (!id) return [];
+        return [{ kind: str(row.kind) ?? "sheet", fileId: id, fileName: str(row.fileName) ?? id }];
+      })
     : [];
 
   const metrics: Metric[] = [
@@ -72,6 +60,15 @@ export function renderMedia3d(output: unknown): ReactNode {
     <TextCard>
       <MetricGrid items={metrics} />
       <StoredFileRow fileId={fileId} label={fileName} name={fileName} />
+      {sheets.map((sheet) => (
+        <StoredFileRow
+          fileId={sheet.fileId}
+          key={sheet.fileId}
+          label={sheetLabel(sheet.kind)}
+          name={sheet.fileName}
+        />
+      ))}
+      {sheetError && <Footnote>{sheetError}</Footnote>}
       {issues.length > 0 && (
         <ul className="text-muted-foreground space-y-1 text-xs">
           {issues.map((issue) => (
@@ -104,4 +101,11 @@ export function renderMedia3d(output: unknown): ReactNode {
       {note && <Footnote>{note}</Footnote>}
     </TextCard>
   );
+}
+
+/** A contact sheet's reader-facing name. */
+function sheetLabel(kind: string): string {
+  if (kind === "4view") return "4-view sheet";
+  if (kind === "turn6") return "6-view turntable sheet";
+  return `${kind} sheet`;
 }

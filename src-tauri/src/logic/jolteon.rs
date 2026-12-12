@@ -23,6 +23,10 @@
 //!   `issues` — the same repair loop `manimgx::inspect` gives the animation
 //!   lane. A scene the model framed badly is still a usable still; a discarded
 //!   frame teaches it nothing.
+//! * **One still, four angles.** A stored model also gets a 4-view contact
+//!   sheet (`Session::export_contact_sheet` — front/side/top/three-quarter at
+//!   quarter-size tiles) stored beside it. One angle cannot prove a mesh, and
+//!   the sheet is four renders of the scene that was already built.
 //! * **No confirmation gate.** Unlike the animation lane (minutes of device
 //!   time) and the Civitai lanes (Buzz), this is a local sub-second render with
 //!   no spend. Gating it would tax every call for nothing.
@@ -76,6 +80,19 @@ pub struct StillRequest {
     pub azimuth: Option<f32>,
     /// Camera elevation for the generated `fileId` camera, degrees.
     pub elevation: Option<f32>,
+    /// Contact sheet: `"4view"` / `"turn6"` / `"off"`. Defaults to `"4view"`
+    /// for a stored model (a mesh is what benefits from every side) and
+    /// `"off"` for an authored script (its camera IS the shot).
+    pub sheet: Option<String>,
+}
+
+/// One stored contact sheet — every angle of the same scene in one PNG.
+#[derive(Debug, Clone)]
+pub struct Sheet {
+    /// `"4view"` (front/left/top/three-quarter) or `"turn6"` (turntable).
+    pub kind: String,
+    pub file_id: String,
+    pub file_name: String,
 }
 
 /// What the tool envelope and the smoke read.
@@ -97,6 +114,11 @@ pub struct StillOutcome {
     /// The exact script that ran, so a generated scene can be edited and
     /// re-rendered instead of regenerated.
     pub script: String,
+    /// Stored contact sheets. Empty when none was requested or the export
+    /// failed; a sheet failure never costs the still.
+    pub sheets: Vec<Sheet>,
+    /// Why the requested contact sheet is missing, when it failed.
+    pub sheet_error: Option<String>,
 }
 
 /// The lane's runtime gate: compiled in, and no web server in this process.
@@ -128,6 +150,8 @@ struct Prepared {
     script: String,
     source: String,
     output_name: String,
+    /// `None` = no sheet, else the `export_contact_sheet` kind.
+    sheet: Option<&'static str>,
 }
 
 fn prepare(user_id: &str, request: &StillRequest) -> Result<Prepared, String> {
@@ -150,6 +174,7 @@ fn prepare(user_id: &str, request: &StillRequest) -> Result<Prepared, String> {
                 script: script.to_string(),
                 source: "script".to_string(),
                 output_name: output_name(request.name.as_deref(), None),
+                sheet: parse_sheet(request.sheet.as_deref(), false)?,
             })
         }
         (None, Some(file_id)) => {
@@ -183,6 +208,7 @@ fn prepare(user_id: &str, request: &StillRequest) -> Result<Prepared, String> {
                         .file_stem()
                         .and_then(|s| s.to_str()),
                 ),
+                sheet: parse_sheet(request.sheet.as_deref(), true)?,
             })
         }
         (None, None) => Err(
@@ -201,6 +227,7 @@ async fn render_in_dir(
     let owner = user_id.to_string();
     let script = prepared.script.clone();
     let output_name = prepared.output_name.clone();
+    let sheet_kind = prepared.sheet;
     let started = std::time::Instant::now();
 
     // Every step here is blocking (parse, render, PNG write, store import), so
@@ -223,12 +250,45 @@ async fn render_in_dir(
             "jolteon",
             None,
         )?;
+        // The still is the deliverable; a contact sheet is a bonus. Its
+        // failure is reported, never propagated — losing the image the user
+        // asked for because the sheet could not render would be the worse
+        // trade.
+        let (sheets, sheet_error) = match sheet_kind {
+            None => (Vec::new(), None),
+            Some(kind) => match session.export_contact_sheet(kind) {
+                Ok(sheet_bytes) => {
+                    let name = sheet_name(&output_name, kind);
+                    match store::import_as(
+                        &owner,
+                        &name,
+                        &sheet_bytes,
+                        ArtifactKind::Image,
+                        "jolteon",
+                        None,
+                    ) {
+                        Ok(sheet) => (
+                            vec![Sheet {
+                                kind: kind.to_string(),
+                                file_id: sheet.id,
+                                file_name: sheet.original_name,
+                            }],
+                            None,
+                        ),
+                        Err(e) => (Vec::new(), Some(format!("contact sheet {kind}: {e}"))),
+                    }
+                }
+                Err(e) => (Vec::new(), Some(format!("contact sheet {kind}: {e}"))),
+            },
+        };
         Ok(Stored {
             file,
             summary: eval.summary,
             ok: eval.ok,
             width: session.config.width,
             height: session.config.height,
+            sheets,
+            sheet_error,
         })
     })
     .await
@@ -246,6 +306,8 @@ async fn render_in_dir(
         report,
         issues,
         script: prepared.script,
+        sheets: rendered.sheets,
+        sheet_error: rendered.sheet_error,
     })
 }
 
@@ -255,6 +317,8 @@ struct Stored {
     ok: bool,
     width: u32,
     height: u32,
+    sheets: Vec<Sheet>,
+    sheet_error: Option<String>,
 }
 
 /// The generated scene for a stored mesh: load it, light it with the studio
@@ -307,6 +371,23 @@ fn parse_resolution(spec: Option<&str>) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
+/// Contact-sheet kind. A stored model defaults to `4view` — one glance proves
+/// the mesh from the front, the side, the top and three-quarter; an authored
+/// script defaults to off, because its camera is the shot the author chose.
+fn parse_sheet(spec: Option<&str>, from_model: bool) -> Result<Option<&'static str>, String> {
+    let spec = spec.map(str::trim).filter(|s| !s.is_empty());
+    match spec.map(str::to_ascii_lowercase).as_deref() {
+        Some("4view") => Ok(Some("4view")),
+        Some("turn6") => Ok(Some("turn6")),
+        Some("off" | "none") => Ok(None),
+        Some(other) => Err(format!(
+            "sheet must be \"4view\", \"turn6\" or \"off\" (got {other})"
+        )),
+        None if from_model => Ok(Some("4view")),
+        None => Ok(None),
+    }
+}
+
 /// Output file name: the caller's choice, else the model's stem, else a
 /// timestamp. Always `.png`, always bounded and path-safe.
 fn output_name(explicit: Option<&str>, from_model: Option<&str>) -> String {
@@ -322,6 +403,14 @@ fn output_name(explicit: Option<&str>, from_model: Option<&str>) -> String {
         .unwrap_or("jolteon");
     let safe = store::sanitize_component(stem);
     format!("{safe}.png")
+}
+
+/// The sheet sits beside the still it belongs to: `exeter_library-4view.png`.
+/// The store keys the on-disk name by file id, so a collision with an existing
+/// document is impossible anyway.
+fn sheet_name(still: &str, kind: &str) -> String {
+    let stem = still.strip_suffix(".png").unwrap_or(still);
+    format!("{stem}-{kind}.png")
 }
 
 /// `format_summary` appends a `strict_failures:` block when the oracle fails.
@@ -407,6 +496,19 @@ mod tests {
         assert_eq!(output_name(Some("hero.jpg"), None), "hero.png");
         let generated = output_name(None, None);
         assert!(generated.starts_with("jolteon-") && generated.ends_with(".png"), "{generated}");
+    }
+
+    /// The sheet defaults are the lane's policy: a stored model is verified
+    /// from every side, an authored scene keeps the camera its author chose.
+    #[test]
+    fn sheet_defaults_to_a_model_view_and_off_for_authored_scenes() {
+        assert_eq!(parse_sheet(None, true).unwrap(), Some("4view"));
+        assert_eq!(parse_sheet(None, false).unwrap(), None);
+        assert_eq!(parse_sheet(Some("turn6"), true).unwrap(), Some("turn6"));
+        assert_eq!(parse_sheet(Some(" OFF "), true).unwrap(), None);
+        assert!(parse_sheet(Some("6view"), true).is_err());
+        assert_eq!(sheet_name("exeter_library.png", "4view"), "exeter_library-4view.png");
+        assert_eq!(sheet_name("hero", "turn6"), "hero-turn6.png");
     }
 
     /// The generated import scene must stay parseable by the DSL: the path is

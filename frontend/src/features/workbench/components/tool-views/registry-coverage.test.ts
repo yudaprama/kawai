@@ -19,6 +19,7 @@ import {
 import { renderMarketStructure, renderMexcFuturesPositions } from "@/components/ai-elements/tool-renderers/finance";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
+import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 
 /**
  * The registry gate: every tool kawai can dispatch in a plan must CLAIM its
@@ -738,7 +739,9 @@ const MEDIA_3D_OK = {
     "OK [412.0ms cpu:fast] 1280x720 hash=c0ffee strict=PASS\ncam: pos=(2.60,-6.93,3.11) fov=40\nphoto: Y_p05=0.21 p50=0.44 p95=0.61",
   issues: [] as string[],
   script: 'import("/tmp/exeter_library.glb", as="hero")\nrender(engine="fast", res=(1280, 720))',
-  note: "Gambar tersimpan di Library — sisipkan ke dokumen dengan kawai-file://doc_3d01.",
+  sheets: [{ kind: "4view", fileId: "doc_3d01s", fileName: "exeter_library-4view.png" }],
+  sheetError: null as string | null,
+  note: "Gambar dan contact sheet 4view tersimpan di Library — sisipkan dengan kawai-file://doc_3d01 (sheet: kawai-file://doc_3d01s).",
 };
 
 const MEDIA_3D_NEEDS_ATTENTION = {
@@ -761,6 +764,23 @@ describe("dispatch gate: media_3d_render claims its still", () => {
     expect(markup).toContain("3D model");
   });
 
+  it("lists the contact sheet beside the still", () => {
+    const node = renderStepReport("media_3d_render", JSON.stringify(MEDIA_3D_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("4-view sheet");
+    expect(markup).toContain("doc_3d01s");
+  });
+
+  it("keeps the still when the sheet failed", () => {
+    const node = renderStepReport(
+      "media_3d_render",
+      JSON.stringify({ ...MEDIA_3D_OK, sheets: [], sheetError: "contact sheet 4view: encode failed" }),
+    );
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("exeter_library.png");
+    expect(markup).toContain("contact sheet 4view: encode failed");
+  });
+
   it("shows the oracle's repair signal when the frame needs attention", () => {
     const node = renderStepReport("media_3d_render", JSON.stringify(MEDIA_3D_NEEDS_ATTENTION));
     expect(node).not.toBeNull();
@@ -777,6 +797,89 @@ describe("dispatch gate: media_3d_render claims its still", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMedia3d({ kind: "media_image", fileId: "doc_x" })).toBeNull();
     expect(renderMedia3d({ kind: "media_3d" })).toBeNull();
+  });
+});
+/** `media_3d_model` envelope, verbatim from `src-tauri/src/logic/sculta_tools.rs`
+ * (the solids lane: the kernel evaluates the script, exports the scene into the
+ * office store, and reports each part's measured geometry). */
+const MEDIA_3D_MODEL_OK = {
+  kind: "media_3d_model",
+  lane: "3d",
+  engine: "Sculta",
+  fileId: "doc_m3d1",
+  fileName: "bracket.step",
+  format: "step",
+  unit: "mm",
+  bytes: 24576,
+  imported: null,
+  ok: true,
+  parts: [
+    {
+      name: "bracket",
+      faces: 210,
+      tris: 416,
+      verts: 424,
+      volume: 18345.6,
+      surfaceArea: 9120.4,
+      watertight: true,
+      components: 1,
+      nonManifoldEdges: 0,
+      boundaryEdges: 0,
+      degenerateFaces: 0,
+      size: [40, 20, 4],
+    },
+  ],
+  issues: [] as string[],
+  lints: [] as string[],
+  text: "",
+  elapsedMs: 12.4,
+  script: "bracket = box(40, 20, 4) - cyl(r=4, h=10)",
+  note: "Model tersimpan di Library — sisipkan ke dokumen dengan kawai-file://doc_m3d1.",
+};
+
+const MEDIA_3D_MODEL_NEEDS_ATTENTION = {
+  ...MEDIA_3D_MODEL_OK,
+  fileId: "doc_m3d2",
+  fileName: "tray.3mf",
+  format: "3mf",
+  imported: "hero.glb",
+  ok: false,
+  parts: [{ ...MEDIA_3D_MODEL_OK.parts[0], name: "imported", watertight: false, boundaryEdges: 12, components: 2 }],
+  issues: ["imported: 12 boundary edges, 2 shells — the solid is not closed"],
+  lints: ["WARN [wall-thin] imported: wall 0.40 mm below the 0.80 mm print minimum"],
+  script: "imported | shell(0.0)",
+  note: "File tetap tersimpan di Library, tapi geometrinya belum solid (1 masalah) — perbaiki `issues` pada script di bawah, lalu panggil ulang.",
+};
+
+describe("dispatch gate: media_3d_model claims its solid", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_3d_model", JSON.stringify(MEDIA_3D_MODEL_OK));
+    expect(node, "media_3d_model fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("STEP");
+    expect(markup).toContain("bracket.step");
+    expect(markup).toContain("bracket");
+    expect(markup).toContain("Solid");
+    expect(markup).toContain("mm");
+  });
+
+  it("shows the repair signal when the geometry is not solid", () => {
+    const node = renderStepReport("media_3d_model", JSON.stringify(MEDIA_3D_MODEL_NEEDS_ATTENTION));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Needs attention");
+    expect(markup).toContain("boundary edges");
+    expect(markup).toContain("wall-thin");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_3d_model", MEDIA_3D_MODEL_OK)).not.toBeNull();
+    expect(renderMedia3dModel(MEDIA_3D_MODEL_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMedia3dModel({ kind: "media_3d", fileId: "doc_x" })).toBeNull();
+    expect(renderMedia3dModel({ kind: "media_3d_model" })).toBeNull();
   });
 });
 

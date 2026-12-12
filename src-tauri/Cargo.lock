@@ -6665,6 +6665,8 @@ dependencies = [
  "reqwest 0.13.4",
  "rustls-platform-verifier",
  "scout-tools",
+ "sculta-core",
+ "sculta-lang",
  "security-tools",
  "serde",
  "serde_json",
@@ -11938,6 +11940,25 @@ dependencies = [
  "precomputed-hash",
  "selectors 0.36.1",
  "tendril",
+]
+
+[[package]]
+name = "sculta-core"
+version = "0.4.6"
+source = "git+https://github.com/wrong-nebula/sculta?rev=739a894047181249f900253cc953dec98a517fd4#739a894047181249f900253cc953dec98a517fd4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "sculta-lang"
+version = "0.4.6"
+source = "git+https://github.com/wrong-nebula/sculta?rev=739a894047181249f900253cc953dec98a517fd4#739a894047181249f900253cc953dec98a517fd4"
+dependencies = [
+ "sculta-core",
 ]
 
 [[package]]

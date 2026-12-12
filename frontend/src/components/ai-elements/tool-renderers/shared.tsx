@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { FileIcon } from "@/components/shared/file-icon";
+import { emitOpenPreview } from "@/lib/preview-bridge";
 
 export { isRecord } from "@/lib/utils";
 import { Icon } from "@/components/shared/icon";
@@ -160,6 +162,35 @@ export function TpLadder({
 /** Risk-to-reward as a plain ratio: `1 : 0.65` reads as "for every 1 put at
  * risk, this target pays 0.65" — the bare `0.65R` form did not. */
 export const fmtRR = (rr: number): string => `1 : ${fmtPct(rr)}`;
+
+/** A stored artifact the app preview overlay can open by id — the one row
+ * every renderer that lands a file in the Library shows. */
+export function StoredFileRow({
+  fileId,
+  label,
+  name,
+}: {
+  fileId: string;
+  label: string;
+  name: string;
+}) {
+  return (
+    <button
+      className="bg-card hover:bg-accent/40 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left"
+      onClick={() => emitOpenPreview(fileId, name)}
+      title={`Open ${label}`}
+      type="button"
+    >
+      <FileIcon className="size-5 shrink-0" name={name} />
+      <div className="min-w-0 flex-1">
+        <div className="text-foreground truncate text-sm">{label}</div>
+        <div className="text-muted-foreground truncate font-mono text-[0.6875rem]" title={fileId}>
+          {fileId}
+        </div>
+      </div>
+    </button>
+  );
+}
 
 export const TextCard = ({ className, children }: { className?: string; children: ReactNode }) => (
   <div className={cn("not-prose space-y-2", className)}>{children}</div>

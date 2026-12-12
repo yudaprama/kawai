@@ -754,7 +754,7 @@ Speech (`src-tauri/src/logic/tts_tools.rs`, desktop runtime only):
 
 | Tool | Output shape | View |
 |---|---|---|
-| `media_3d_render` | `{"kind":"media_3d", lane:"3d", engine:"Jolteon", fileId, fileName, source, width, height, resolution, elapsedMs, ok, report, issues[], script, note}` — PNG in the Library | `renderMedia3d` — metric grid (resolution / render ms / oracle verdict / source), stored-file row, `issues` list (the render oracle's repair signal), collapsible report + the exact Jolteon-Pipe script |
+| `media_3d_render` | `{"kind":"media_3d", lane:"3d", engine:"Jolteon", fileId, fileName, source, width, height, resolution, elapsedMs, ok, report, issues[], script, sheets:[{kind,fileId,fileName}], sheetError, note}` — the still plus its contact sheet in the Library | `renderMedia3d` — metric grid (resolution / render ms / oracle verdict / source), the still's stored-file row + one row per contact sheet (`4-view sheet` / `6-view turntable sheet`), `issues` list (the render oracle's repair signal), collapsible report + the exact Jolteon-Pipe script, `sheetError` as a footnote |
 
 Memory / knowledge (`kawai-memory`, `kawai-knowledge`):
 

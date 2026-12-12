@@ -684,6 +684,15 @@ pub mod manimgx_tools;
 pub mod jolteon;
 #[cfg(feature = "jolteon")]
 pub mod jolteon_tools;
+// The solid-modeling lane of the Generator panel: a polyhedral CAD kernel and
+// its scripting language turn a script into a real solid, lint it, and export
+// STEP/3MF/STL/OBJ/GLB into the office Library. Desktop-only at RUNTIME
+// (`supported()` answers no in a web-bearing process); the feature is what
+// LINKS the kernel, so the declarations are cfg-gated.
+#[cfg(feature = "sculta")]
+pub mod sculta;
+#[cfg(feature = "sculta")]
+pub mod sculta_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

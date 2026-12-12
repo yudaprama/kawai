@@ -5,30 +5,9 @@
 
 import { type ReactNode } from "react";
 
-import { FileIcon } from "@/components/shared/file-icon";
-import { emitOpenPreview } from "@/lib/preview-bridge";
 
-import { parse, isRecord, str, num, fmtNum, Footnote, MetricGrid, TextCard, type Metric } from "./shared";
+import { parse, isRecord, str, num, fmtNum, Footnote, MetricGrid, StoredFileRow, TextCard, type Metric } from "./shared";
 
-/** A stored artifact the app preview overlay can open by id. */
-function StoredFileRow({ fileId, label, name }: { fileId: string; label: string; name: string }) {
-  return (
-    <button
-      className="bg-card hover:bg-accent/40 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left"
-      onClick={() => emitOpenPreview(fileId, name)}
-      title={`Open ${label}`}
-      type="button"
-    >
-      <FileIcon className="size-5 shrink-0" name={name} />
-      <div className="min-w-0 flex-1">
-        <div className="text-foreground truncate text-sm">{label}</div>
-        <div className="text-muted-foreground truncate font-mono text-[0.6875rem]" title={fileId}>
-          {fileId}
-        </div>
-      </div>
-    </button>
-  );
-}
 
 /** `media_animation_render` → {kind:"media_animation", lane:"animation",
  *  engine:"ManimGX", fileId, fileName, storyboardFileId, storyboardFileIds,

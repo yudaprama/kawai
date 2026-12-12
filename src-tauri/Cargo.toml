@@ -169,6 +169,13 @@ supertonic = { path = "../crates/integrations/supertonic", optional = true }
 # is the whole surface: it pulls `jolteon-cpu`/`jolteon-ir`/`jolteon-bvh` and
 # exports `Session::eval_to_png_auto` (parse → render → PNG in one call).
 jolteon-dsl = { git = "https://github.com/wrong-nebula/jolteon", rev = "211fdc43be42782a6597f5432a77b14f6e5b5b29", optional = true }
+# Solid modeling (`logic/sculta.rs`, the `media_3d_model` tool): a polyhedral
+# CAD kernel plus its script language, pure Rust, zero C. Pinned by `rev` —
+# upstream is unpatched, so a git dep is honest here (unlike the vendored omp
+# engines, which carry a patch series). Both crates come from ONE repo, so one
+# `rev` locks the pair.
+sculta-core = { git = "https://github.com/wrong-nebula/sculta", rev = "739a894047181249f900253cc953dec98a517fd4", optional = true }
+sculta-lang = { git = "https://github.com/wrong-nebula/sculta", rev = "739a894047181249f900253cc953dec98a517fd4", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -299,6 +306,12 @@ tts = ["dep:supertonic"]
 # Android — the reason it stays OUT of `release-android` is memory (see the
 # Landmines note on the E4B arena), not the toolchain.
 jolteon = ["dep:jolteon-dsl"]
+# Solid modeling (`logic/sculta.rs` + the `media_3d_model` agent tool): a
+# polyhedral CAD kernel and its scripting language turn a script into a real
+# solid, lint it, and export STEP/3MF/STL/OBJ/GLB into the office Library.
+# Pure Rust, zero C, no model file — it cross-compiles where the stills lane
+# does; desktop-only like `jolteon` (see that feature's note).
+sculta = ["dep:sculta-core", "dep:sculta-lang"]
 # ── Canonical release feature sets ──────────────────────────────────────────
 # Single source of truth for every release bundler and its CI compile gate:
 # release.yml (macOS/Linux/Windows) and package.json's tauri:build:litert-office
@@ -317,7 +330,7 @@ jolteon = ["dep:jolteon-dsl"]
 # is target-gated out of the Android graph (no Chromium executable exists in
 # the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
 # writable dirs) and its openssl chain is vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -340,8 +353,9 @@ iap = ["dep:tauri-plugin-iap"]
 # Dev-only tiers (`code`, `scout`, `codegraph`) and `monad` ride along on
 # purpose — the catalog is global curation and must cover what any desktop
 # build can dispatch, not just what one release bundler ships. `tts` is absent:
-# nothing on the catalog path links its MNN. `jolteon` IS here (pure Rust, no C
-# link) so the planner can discover `media_3d_render` on a desktop release.
+# nothing on the catalog path links its MNN. `jolteon` and `sculta` ARE here
+# (pure Rust, no C link) so the planner can discover `media_3d_render` and
+# `media_3d_model` on a desktop release.
 catalog-seed = [
     "litert",
     "binance",
@@ -353,6 +367,7 @@ catalog-seed = [
     "scout",
     "codegraph",
     "jolteon",
+    "sculta",
 ]
 
 [[bin]]
@@ -412,6 +427,13 @@ name = "jolteon_smoke"
 # render → office-store PNG → media_3d envelope, then an imported `.glb` and a
 # `--frames N` timing run. Needs no C library and no model file.
 required-features = ["jolteon"]
+
+[[example]]
+name = "sculta_smoke"
+# Real path for the solid-modeling tool: toolset gate → media_3d_model →
+# Sculta eval → lint → export bytes → office-store STEP/GLB → the flat
+# `media_3d_model` envelope. Needs no C library and no model file.
+required-features = ["sculta"]
 
 [[example]]
 name = "turn_log_report"

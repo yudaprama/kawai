@@ -4,7 +4,8 @@
 // `media_3d_render` dispatch → Jolteon render on a blocking thread → the PNG
 // landing in the office store → the flat `media_3d` envelope both view
 // registries read. Then, when a `.glb` is supplied, the second input mode:
-// a stored model imported, framed and rendered.
+// a stored model imported, framed and rendered, plus the 4-view contact sheet
+// the lane stores beside it.
 //
 // `--frames N` repeats the render and reports ms/frame: the number that
 // decides whether a video/turntable lane is viable on the host it runs on
@@ -16,6 +17,7 @@
 //   cargo run --features jolteon --example jolteon_smoke
 //   cargo run --features jolteon --example jolteon_smoke -- --frames 5
 //   cargo run --features jolteon --example jolteon_smoke -- --glb path/to/model.glb
+//   cargo run --features jolteon --example jolteon_smoke -- --glb path/to/model.glb --sheet turn6
 //   cargo run --features jolteon --example jolteon_smoke -- --res 1920x1080
 
 fn main() {
@@ -30,6 +32,7 @@ struct Opts {
     glb: Option<String>,
     frames: usize,
     resolution: Option<String>,
+    sheet: Option<String>,
 }
 
 impl Opts {
@@ -38,6 +41,7 @@ impl Opts {
             glb: None,
             frames: 1,
             resolution: None,
+            sheet: None,
         };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -47,6 +51,7 @@ impl Opts {
                     opts.frames = args.next().and_then(|v| v.parse().ok()).unwrap_or(1)
                 }
                 "--res" => opts.resolution = args.next(),
+                "--sheet" => opts.sheet = args.next(),
                 other => {
                     eprintln!("unknown argument: {other}");
                     std::process::exit(2);
@@ -122,17 +127,21 @@ async fn run() {
             .unwrap_or("model.glb");
         let stored = kawai_office::store::import_bytes("smoke-user", file_name, &bytes)
             .unwrap_or_else(|e| panic!("import {glb}: {e}"));
-        let envelope = dispatch(
-            &toolset,
-            &opts,
-            serde_json::json!({ "fileId": stored.id, "resolution": opts.resolution }),
-        )
-        .await;
+        let mut args = serde_json::json!({ "fileId": stored.id });
+        if let Some(resolution) = &opts.resolution {
+            args["resolution"] = serde_json::json!(resolution);
+        }
+        if let Some(sheet) = &opts.sheet {
+            args["sheet"] = serde_json::json!(sheet);
+        }
+        let envelope = dispatch(&toolset, &opts, args).await;
         assert_eq!(envelope["kind"], "media_3d");
         assert_eq!(envelope["source"], format!("file:{}", stored.id));
         println!(
-            "[jolteon_smoke] model still ({file_name}) → {} in {} ms",
-            envelope["resolution"], envelope["elapsedMs"]
+            "[jolteon_smoke] model still ({file_name}) → {} in {} ms, {} contact sheet(s)",
+            envelope["resolution"],
+            envelope["elapsedMs"],
+            envelope["sheets"].as_array().map(Vec::len).unwrap_or(0)
         );
         println!("[jolteon_smoke] generated scene:\n{}", envelope["script"].as_str().unwrap_or(""));
         println!("[jolteon_smoke] report:\n{}", envelope["report"].as_str().unwrap_or(""));
@@ -216,5 +225,29 @@ async fn dispatch(
         envelope["ok"],
         envelope["elapsedMs"]
     );
+
+    // A contact sheet is an artifact the envelope claims, so the store must
+    // serve it too — a card that lists a file the Library cannot open is a
+    // dead link, not a feature.
+    if let Some(sheets) = envelope["sheets"].as_array() {
+        for sheet in sheets {
+            let sheet_id = sheet["fileId"].as_str().expect("sheet fileId");
+            let sheet_name = sheet["fileName"].as_str().expect("sheet fileName");
+            let (row, sheet_bytes) = kawai_office::store::read_file("smoke-user", sheet_id)
+                .unwrap_or_else(|e| panic!("sheet {sheet_id} is not in the store: {e}"));
+            assert_eq!(row.original_name, sheet_name);
+            assert_eq!(
+                &sheet_bytes[0..8],
+                b"\x89PNG\r\n\x1a\n",
+                "stored contact sheet is not a PNG"
+            );
+            println!(
+                "[jolteon_smoke] sheet {} → {} ({} KiB)",
+                sheet["kind"].as_str().unwrap_or("sheet"),
+                sheet_name,
+                sheet_bytes.len() / 1024
+            );
+        }
+    }
     envelope
 }

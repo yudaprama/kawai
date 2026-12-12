@@ -56,6 +56,8 @@ use serde_json::{json, Value};
 use crate::logic::{civitai, local_auth, manimgx_tools};
 #[cfg(feature = "jolteon")]
 use crate::logic::jolteon_tools;
+#[cfg(feature = "sculta")]
+use crate::logic::sculta_tools;
 
 /// Agent id — the catalog entry served by `list_agents`.
 pub const ID: &str = "builtin.generator";
@@ -88,7 +90,7 @@ Rules:\n\
 - Every Civitai generation spends the user's Buzz balance. The runtime asks the user to confirm each spend before it runs — never ask for permission yourself, just call the tool.\n\
 - Image: media_generate_image is ONE call — it generates, downloads and stores the image, and answers with the fileId. Write a rich prompt (subject, style, lighting, composition); negativePrompt is optional.\n\
 - Video, music and 3D are TWO calls: *_submit returns a workflowId (the Buzz is charged there), then *_fetch with that workflowId polls until the job finishes and stores the result. Never re-submit to \"check\" — re-submitting charges again. If *_fetch answers that the job is still running, call it again with the same workflowId.\n\
-- 3D stills: media_3d_render renders a stored 3D model (the .glb from media_model3d_fetch — pass its fileId) into a lit PNG locally, at no cost, in under a second. Reach for it when a 3D result should be shown as an image. A `script` (Jolteon-Pipe) is only for scenes you compose yourself. If `ok` is false the image is still saved — fix what `issues` names and render again.\n\
+- 3D stills: media_3d_render renders a stored 3D model (the .glb from media_model3d_fetch — pass its fileId) into a lit PNG locally, at no cost, in under a second, and stores a 4-view contact sheet beside it (`sheets`) so every side is checkable. Reach for it when a 3D result should be shown as an image. A `script` (Jolteon-Pipe) is only for scenes you compose yourself. If `ok` is false the image is still saved — fix what `issues` names and render again.\n\
 - Animation: media_animation_render renders a Manim scene (Python, `import manimgx as m`, ManimCE API) locally at no cost — no Buzz — but it takes minutes. Its result lists layout `issues` with their file:line (text overlap, content past an edge): fix the script from those lines and call it again. Do not switch to the video lane for an animation.\n\
 - Keep the workflowId in the conversation: upstream result URLs are signed and expire, so the fetch has to happen in this session.\n\
 - After a result arrives, report in one short sentence what was made and give the file name(s). Never paste the raw JSON.\n\
@@ -997,6 +999,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut stills) = jolteon_tools::toolset(user_id) {
         set.merge(&mut stills);
     }
+    #[cfg(feature = "sculta")]
+    if let Some(mut solids) = sculta_tools::toolset(user_id) {
+        set.merge(&mut solids);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1064,6 +1070,11 @@ pub fn catalog_toolset() -> ToolSet {
         let mut stills = jolteon_tools::catalog_toolset();
         set.merge(&mut stills);
     }
+    #[cfg(feature = "sculta")]
+    {
+        let mut solids = sculta_tools::catalog_toolset();
+        set.merge(&mut solids);
+    }
     set
 }
 
@@ -1072,7 +1083,7 @@ pub fn definition() -> AgentDefinition {
     AgentDefinition {
         id: ID,
         name: "Generator",
-        description: "Generate images, video, music and 3D models from a description, render 3D stills from a stored model, and render Manim animations.",
+        description: "Generate images, video, music and 3D models from a description, render 3D stills from a stored model, model or convert 3D solids in CAD/print formats, and render Manim animations.",
         tools: true,
         enabled: true,
         persona: PERSONA,
