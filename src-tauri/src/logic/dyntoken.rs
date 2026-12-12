@@ -76,32 +76,12 @@ pub async fn verify(token: &str, now_secs: u64) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kawai_paths::set_data_root;
-    use std::sync::{Mutex, MutexGuard};
 
-    /// `vault.keys` resolves through `kawai_paths`, whose data root is a
-    /// process-global `OnceLock` — the first `set_data_root` in the test
-    /// binary wins and every later call is a no-op (same contract as
-    /// `logic.rs`). So these tests cannot pick their own roots: they share
-    /// one `vault.keys` and must not run concurrently. The lock is what
-    /// makes the "missing" assertion safe — without it the roundtrip test's
-    /// write landed between the delete and the assert.
-    static SERIAL: Mutex<()> = Mutex::new(());
-
-    fn serial() -> MutexGuard<'static, ()> {
-        // A poisoned lock only means some other test panicked; the state it
-        // guards (one file on disk) is reset by each test that takes it.
-        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn test_root() {
-        let root = std::env::temp_dir().join(format!(
-            "kawai-dyntoken-test-{}",
-            std::process::id()
-        ));
-        set_data_root(root);
-    }
-
+    /// `vault.keys` resolves through the process-global data root: these
+    /// tests share one `vault.keys` with every other root claimer in the
+    /// binary and must not run concurrently. The claim's guard is what
+    /// makes the "missing" assertion safe — without it the roundtrip
+    /// test's write landed between the delete and the assert.
     fn write_pair(key: &str, secret: &str) {
         let path = kawai_paths::vault_keys();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -110,8 +90,7 @@ mod tests {
 
     #[test]
     fn stored_keys_roundtrip() {
-        let _guard = serial();
-        test_root();
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         write_pair(&format!("{:064}", 0xAAAA), &format!("{:064}", 0xBBBB));
         let (key, secret) = stored_keys().unwrap();
         assert_eq!(key, format!("{:064}", 0xAAAA));
@@ -120,8 +99,7 @@ mod tests {
 
     #[test]
     fn stored_keys_missing_returns_none() {
-        let _guard = serial();
-        test_root();
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let path = kawai_paths::vault_keys();
         if path.exists() {
             std::fs::remove_file(&path).unwrap();

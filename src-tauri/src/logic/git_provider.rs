@@ -233,29 +233,15 @@ pub async fn git_disconnect(
 mod tests {
     use super::*;
 
-    /// The data root is process-global, so the tests that set it are
-    /// serialized.
-    static DATA_ROOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn temp_data_root(tag: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
-        let guard = DATA_ROOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
-            "kawai_git_provider_{tag}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        kawai_db::set_data_root(dir.clone());
-        (guard, dir)
-    }
+    /// The data root is one per test process and other modules claim it
+    /// too (`kawai_paths::claim_test_data_root`) — the returned guard
+    /// keeps fellow claimers off the root while a test here runs.
 
     /// The stored token must round-trip, while the status op only ever shows a
     /// masked preview — the token itself has no path to the UI.
     #[tokio::test]
     async fn connect_status_disconnect_round_trips_without_leaking_the_token() {
-        let (_guard, _dir) = temp_data_root("round_trip");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "git-round-trip@example.com";
         let token = "ghp_abcdefghijklmnop1234";
 
@@ -291,7 +277,7 @@ mod tests {
     /// secret, `created_at` untouched.
     #[tokio::test]
     async fn reconnecting_the_same_connection_replaces_the_token_in_place() {
-        let (_guard, _dir) = temp_data_root("upsert");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "git-upsert@example.com";
         git_connect_pat(user, "github", None, None, "ghp_first_token_0001", None)
             .await
@@ -322,7 +308,7 @@ mod tests {
     /// are separate connections, and a pasted URL normalizes to a bare host.
     #[tokio::test]
     async fn hosts_are_separate_connections_and_urls_normalize() {
-        let (_guard, _dir) = temp_data_root("hosts");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "git-hosts@example.com";
         git_connect_pat(user, "github", None, None, "ghp_public_token_0001", None)
             .await
@@ -348,7 +334,7 @@ mod tests {
     /// Junk input fails loudly instead of writing a row nothing can use.
     #[tokio::test]
     async fn unknown_provider_and_empty_token_are_rejected() {
-        let (_guard, _dir) = temp_data_root("reject");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "git-reject@example.com";
         assert!(git_connect_pat(user, "bitbucket", None, None, "abc12345", None)
             .await
@@ -363,7 +349,7 @@ mod tests {
     /// already typed.
     #[tokio::test]
     async fn short_tokens_mask_to_dots() {
-        let (_guard, _dir) = temp_data_root("short");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "git-short@example.com";
         let connected = git_connect_pat(user, "gitlab", None, None, "abcdefgh", None)
             .await

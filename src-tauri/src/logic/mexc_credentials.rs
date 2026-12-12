@@ -74,29 +74,15 @@ pub async fn mexc_credentials_delete(_user_id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// The data root is process-global, so the tests that set it are
-    /// serialized.
-    static DATA_ROOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn temp_data_root(tag: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
-        let guard = DATA_ROOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
-            "kawai_mexc_{tag}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        kawai_db::set_data_root(dir.clone());
-        (guard, dir)
-    }
+    /// The data root is one per test process and other modules claim it
+    /// too (`kawai_paths::claim_test_data_root`) — the returned guard
+    /// keeps fellow claimers off the root while a test here runs.
 
     /// The Settings card renders on boot, so a status op that ERRORS leaves it
     /// in an unknown state. With no keys stored the honest answer is "none".
     #[tokio::test]
     async fn status_without_keys_is_none_not_an_error() {
-        let (_guard, _dir) = temp_data_root("creds");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let status = mexc_credentials_status("mexc-creds@example.com").await;
         assert_eq!(status.source, "none");
         assert!(status.key_preview.is_none());
@@ -105,7 +91,7 @@ mod tests {
     /// A stored key reads back masked — the secret never crosses this boundary.
     #[tokio::test]
     async fn a_stored_key_reports_its_source_and_a_masked_preview() {
-        let (_guard, _dir) = temp_data_root("creds_set");
+        let (_guard, _root) = kawai_paths::claim_test_data_root();
         let user = "mexc-creds-set@example.com";
         assert_eq!(mexc_credentials_status(user).await.source, "none");
         mexc_credentials_set(user, "MEXCKEY1234567890AB", "secret-value")
