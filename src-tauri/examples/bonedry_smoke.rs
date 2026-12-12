@@ -4,9 +4,11 @@
 // `media_rig_animate` dispatch → the BoneDry engine (rig → joints → gear
 // couple → animate → lint) → the export captured in memory → the office store
 // → the flat `media_rig` envelope. Then the mounted-input mode: a stored
-// `.glb` rigged by `load("input.glb")`, and the lane's safety contracts (every
-// other filesystem read refused — `load("...")`, `load_anim`, `load_svg` path,
-// `policy_rollout` — plus a 3D scene refusing a 2D-only format).
+// `.glb` rigged by `load("input.glb")`, a facial clip (`blink_cycle` +
+// `lip_sync` exporting glTF morph targets), and the lane's safety contracts
+// (every other filesystem read refused — `load("...")`, `load_anim`,
+// `load_svg` path, `policy_rollout` — plus a 3D scene refusing a 2D-only
+// format).
 //
 // Usage (from src-tauri/):
 //   cargo run --features bonedry --example bonedry_smoke
@@ -150,7 +152,46 @@ clip = rig | animate(name="swing", duration=1.0, fps=24, loop=true)
         extras.len()
     );
 
-    // ── 5. the safety contracts ────────────────────────────────────────────
+    // ── 5. a facial clip: blink + lip-sync export glTF morph targets ───────
+    // Text-driven grapheme→viseme at a fixed cps — NOT aligned to an audio
+    // track; the export writes `blink`/`jaw_open`/`smile` morph target names
+    // into the glTF JSON chunk, which is uncompressed inside the GLB. The
+    // body motion (`idle_breathe`) is required: facial statements alone
+    // leave the clip inactive (no clipName).
+    let envelope = dispatch(serde_json::json!({
+        "script": r#"
+units("m")
+rig = biped_rig("villager", res=32, mode="cor")
+clip = rig | animate(name="talk", duration=3.0, fps=24, loop=true)
+  | idle_breathe(amp=1.0)
+  | blink_cycle(interval=1.2, duration=0.15)
+  | lip_sync("Selamat pagi, warga desa!", at=0.1, cps=12)
+"#,
+        "format": "glb",
+        "name": "talker",
+    }))
+    .await;
+    assert_eq!(envelope["ok"], true, "issues: {}", envelope["issues"]);
+    assert_eq!(envelope["clipName"], "talk");
+    let frames = envelope["clipFrames"].as_i64().unwrap_or(0);
+    assert!(frames > 1, "the talk clip has frames, got {frames}");
+    let (_, bytes) = kawai_office::store::read_file(
+        "smoke-user",
+        envelope["fileId"].as_str().expect("fileId"),
+    )
+    .unwrap_or_else(|e| panic!("talker.glb is not in the store: {e}"));
+    for morph in ["blink", "jaw_open", "smile"] {
+        assert!(
+            bytes.windows(morph.len()).any(|w| w == morph.as_bytes()),
+            "{morph} morph target missing from the exported glb"
+        );
+    }
+    println!(
+        "[bonedry_smoke] talker.glb: facial morphs exported, {} frames, {} ms",
+        frames, envelope["elapsedMs"]
+    );
+
+    // ── 6. the safety contracts ────────────────────────────────────────────
     let toolset =
         kawai_lib::logic::civitai_tools::toolset("smoke-user").expect("toolset is Some");
     for bad in [

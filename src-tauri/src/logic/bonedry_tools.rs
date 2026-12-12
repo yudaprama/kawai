@@ -91,6 +91,12 @@ impl AgentTool for RigAnimateTool {
              secondary_chain(...) | ik_track(...) | explode(...) | turntable(...) | \
              avoid_collisions(margin=0.004, swept=true) | smooth(halflife=...) | \
              lint(swept_collision=true)\n\
+             facial (applies to the active clip; exports as glTF `blink`/`jaw_open`/`smile` \
+             morph targets — TEXT-driven grapheme→viseme at a fixed cps, NOT aligned to an \
+             audio track): lip_sync(\"Dialog...\", at=0.05, cps=12) | blink_cycle(interval=2.6, \
+             duration=0.18) — COMPOSE them with a body motion (`idle_breathe`, `walk_cycle`, \
+             `actuate`): facial statements alone leave the clip inactive (no `clipName` in the \
+             envelope)\n\
              2D: enter with assembly_2d() / load_svg(\"input.svg\") / biped_2d() / car_2d() / \
              ragdoll_2d() / plant_2d(); same joint/loop/animate statements (2D XPBD), plus \
              cloth_cape(...) | cloth_sim(wind=..., substeps=8, collide_body=true)\n\
@@ -290,6 +296,8 @@ mod tests {
         assert!(description.contains("gear_couple("), "{description}");
         assert!(description.contains("actuate("), "{description}");
         assert!(description.contains("animate(name="), "{description}");
+        assert!(description.contains("lip_sync("), "{description}");
+        assert!(description.contains("blink_cycle("), "{description}");
         assert!(description.contains("assembly_2d()"), "{description}");
         // The filesystem-reading statements are named as disabled.
         assert!(description.contains("DISABLED"), "{description}");
