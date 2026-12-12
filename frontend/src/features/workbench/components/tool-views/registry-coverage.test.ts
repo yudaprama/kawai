@@ -21,6 +21,8 @@ import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speec
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
+import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
+import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
 
 /**
  * The registry gate: every tool kawai can dispatch in a plan must CLAIM its
@@ -952,6 +954,320 @@ describe("dispatch gate: media_3d_model claims its solid", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMedia3dModel({ kind: "media_3d", fileId: "doc_x" })).toBeNull();
     expect(renderMedia3dModel({ kind: "media_3d_model" })).toBeNull();
+  });
+});
+
+/** `media_level` envelope, verbatim from `src-tauri/src/logic/caulker_tools.rs`
+ * (the level lane: Caulker evaluates the script, exports the level into the
+ * office store, and the VERDICT — the leak, the navmesh, each declared
+ * reach/sight assertion — is the product; `ok:false` still lands the file). */
+const MEDIA_LEVEL_OK = {
+  kind: "media_level",
+  lane: "level",
+  engine: "Caulker",
+  fileId: "f97112702060544000-0000",
+  fileName: "arena.map",
+  format: "map",
+  bytes: 11700,
+  imported: null,
+  ok: true,
+  brushes: 17,
+  invalidBrushes: [] as string[],
+  volumeM3: 355.128,
+  rooms: ["atrium", "hall"],
+  leak: { leaked: false, leakedEntity: null, entityInSolid: null, escapePathPoints: 0, voxelSize: 0.18200000000000002 },
+  nav: { islands: 1, walkableAreaM2: 204.25, minHeadroom: 3.0, nodes: 3268, voxelXy: 0.25 },
+  fgdErrors: [] as string[],
+  reach: [{ from: "p1", to: "flag", reachable: true, pathLenM: 9.250732975164938, reason: null }],
+  sight: [],
+  text: "OK [75.53ms] brushes=17 (+17) rooms=2 entities=2 (+2)\ninvariants: LEAKS=0 invalid=0 vol=355.1m3 nav=204.2m2 islands=1 headroom_min=3.00m size=[23.6,12.8,5.3]\nquery: reachable(p1->flag)=ok len=9.25m pts=37\n",
+  issues: [] as string[],
+  elapsedMs: 80.208,
+  script:
+    'nav(capsule_r=0.38, capsule_h=1.8, max_step=0.32, voxel=0.25)\natrium = room(14, 12, 4.5, wall=0.4)\nhall = attach(atrium, east, w=8, d=8, h=3.6, wall=0.4, door_w=2.4, door_h=3.0)\nplatform(3.0, 3.0, 0.28, at=(0.0, 0.0, 0.0), name="dais")\nspawn("p1", at=(-4.0, 0.0, 0.0))\ngoal("flag", at=(5.0, 0.0, 0.0))\nassert leaks == 0\nassert reachable("p1", "flag")',
+  note: "Level tersimpan di Library — sisipkan dengan kawai-file://f97112702060544000-0000.",
+};
+
+const MEDIA_LEVEL_LEAKY = {
+  ...MEDIA_LEVEL_OK,
+  fileId: "f97112702076691000-0001",
+  fileName: "leaky.map",
+  bytes: 5935,
+  ok: false,
+  brushes: 9,
+  volumeM3: 66.94400000000006,
+  rooms: ["r"],
+  leak: { leaked: true, leakedEntity: "r", entityInSolid: null, escapePathPoints: 16, voxelSize: 0.13 },
+  nav: { islands: 1, walkableAreaM2: 85.5625, minHeadroom: 3.0, nodes: 1369, voxelXy: 0.25 },
+  reach: [],
+  text: "OK [13.38ms] brushes=9 (+9) rooms=1 entities=0 (+0)\ninvariants: LEAKS=LEAK invalid=0 vol=66.9m3 nav=85.6m2 islands=1 headroom_min=3.00m size=[10.4,10.4,3.4]\n",
+  issues: [
+    "the level LEAKS to the void at 'r' (16 escape path point(s)) — seal the shell: every room needs floor, ceiling and all four walls, and a doorway is a carve_door on a sealed wall",
+  ],
+  elapsedMs: 14.627416,
+  script: "r = room(10, 10, 3, wall=0.2) | carve_shaft(top, w=2, d=2, at=(0, 0))",
+  note: "File tetap tersimpan di Library, tapi level belum lolos verifikasi (1 masalah) — perbaiki `issues` pada script di bawah, lalu panggil ulang.",
+};
+
+/** `media_mesh` envelope, verbatim from `src-tauri/src/logic/hullyeah_tools.rs`
+ * (the mesh lane: Hullyeah conditions the mesh, exports it, and the measured
+ * HEALTH is the grade; `uv`/`hulls`/`physics` are absent when the script never
+ * asked for them, and a failed strict `assert` rides `issues`). `stats` is the
+ * engine's own JSON dump, carried whole. */
+const MESH_STATS_OK = {
+  area: 4.715176,
+  asset: "chair",
+  bbox: { max: [0.500955, 0.500914, 1.0], min: [-0.500955, -0.500914, 0.0], size: [1.00191, 1.001829, 1.0] },
+  boundary_edges: 8,
+  components: 1,
+  elapsed_ms: 49.109,
+  errors: [] as string[],
+  genus: null,
+  grounded: true,
+  hulls: { concavity: 0.94398, count: 8, max_verts: 19, volume: 0.238285 },
+  materials: [] as string[],
+  non_manifold_edges: 0,
+  ok: true,
+  parts: [] as string[],
+  physics: {
+    com: [-0.004668, 3.612357, -2.249427],
+    com_visual_offset: 4.513026,
+    density: 650.0,
+    inertia: [1e-12, 1e-12, 1e-12, -0.160261324, 0.0648497875, -125.254602],
+    mass: 12.383897,
+    principal_inertia: [1e-12, 125.254805, 1e-12],
+    stable: false,
+    support_margin: -3.114217,
+    tip_angle_deg: -90.0,
+  },
+  small_loops: 1,
+  small_loops_per_1k: 10.8696,
+  tris: 92,
+  uv: { charts: 12, coverage: 0.81249, overlap: 0, texel_cv: 0.00017 },
+  valence_irregularity: 0.23529,
+  verts: 51,
+  volume: 0.013349,
+  watertight: false,
+  winding_conflicts: 0,
+  zero_area_tris: 0,
+  zero_face_pct: 0.0,
+};
+
+const MESH_STATS_FAIL = {
+  area: 2.990231,
+  asset: "chair",
+  bbox: {
+    max: [0.351994, 0.351702, 1.151831],
+    min: [-0.351887, -0.350837, -0.001921],
+    size: [0.70388, 0.702538, 1.153752],
+  },
+  boundary_edges: 0,
+  components: 6,
+  elapsed_ms: 4.372,
+  errors: ["assert watertight failed: B=0 NM=2 WC=0 degen=0"],
+  genus: null,
+  grounded: true,
+  materials: [] as string[],
+  non_manifold_edges: 2,
+  ok: false,
+  parts: [] as string[],
+  small_loops: 0,
+  small_loops_per_1k: 0.0,
+  tris: 288,
+  valence_irregularity: 0.22876,
+  verts: 153,
+  volume: 0.102944,
+  watertight: false,
+  winding_conflicts: 0,
+  zero_area_tris: 0,
+  zero_face_pct: 0.0,
+};
+
+const MEDIA_MESH_OK = {
+  kind: "media_mesh",
+  lane: "mesh",
+  engine: "Hullyeah",
+  fileId: "f97112702128110000-0002",
+  fileName: "chair.glb",
+  format: "glb",
+  bytes: 17892,
+  imported: null,
+  ok: true,
+  health: {
+    verts: 51,
+    tris: 92,
+    watertight: false,
+    components: 1,
+    boundaryEdges: 8,
+    nonManifoldEdges: 0,
+    zeroAreaTris: 0,
+    size: [1.0019103404552272, 1.0018288659687524, 1.0],
+  },
+  uv: { charts: 12, coverage: 0.8124941640420029, overlappingCharts: 0, texelCv: 0.0001700541856420902 },
+  hulls: { hulls: 8, maxVertsPerHull: 19, concavityRatio: 0.9439799371486626, totalHullVolume: 0.23828477729454847 },
+  physics: {
+    mass: 12.383896721253532,
+    stable: false,
+    supportMargin: -3.114217080015304,
+    tipAngleDeg: -89.99998160186716,
+    comVisualOffset: 4.5130259145700595,
+  },
+  lods: 0,
+  stats: MESH_STATS_OK,
+  text: "OK [49.11ms] asset=chair V=51 F=92 (+92) WT=open B=8 NM=0 WC=0 C=1\ntopo: val_irr=0.235 sl_1k=10.87 small_loops=1 zf=0.00%\nbounds: vol=0.0133m3 area=4.715m2 size=[1.00,1.00,1.00] grounded=true\nuv: charts=12 coverage=81.2% overlap=0 texel_cv=0.00\nhulls: count=8 max_verts=19 concavity=94.4% hull_vol=0.2383m3\nphysics: mass=12.384kg rho=650kg/m3 com=[-0.005,3.612,-2.249] I=[1.000e-12,1.253e2,1.000e-12] stable=false margin=-3.114m tip=-90.0deg\n",
+  issues: [] as string[],
+  elapsedMs: 50.666709,
+  script:
+    'scan_fixture("chair", subdiv=2, noise=0.002)\n| weld(eps=1e-4)\n| repair_non_manifold()\n| keep_largest(1)\n| fix_normals()\n| reorient(up="y")\n| normalize(height=1.0, center=true, ground=true)\n| decimate(tris=800)\n| uv_pack(angle=45, margin=0.01)\n| decompose(max_hulls=8, concavity=0.08, max_verts=32)\n| physics(density=650.0)',
+  note: "Mesh tersimpan di Library — sisipkan dengan kawai-file://f97112702128110000-0002.",
+};
+
+/** The same lane when the script asked for nothing but geometry: every
+ * optional block is absent, which is the null-guard fixture. */
+const MEDIA_MESH_OPEN = {
+  kind: "media_mesh",
+  lane: "mesh",
+  engine: "Hullyeah",
+  fileId: "f97112702158769000-0003",
+  fileName: "open-mesh.glb",
+  format: "glb",
+  bytes: 1300,
+  imported: "triangle.obj",
+  ok: true,
+  health: {
+    verts: 3,
+    tris: 1,
+    watertight: false,
+    components: 1,
+    boundaryEdges: 3,
+    nonManifoldEdges: 0,
+    zeroAreaTris: 0,
+    size: [1, 1, 0],
+  },
+  uv: null,
+  hulls: null,
+  physics: null,
+  lods: 0,
+  stats: {},
+  text: "",
+  issues: [] as string[],
+  elapsedMs: 0.6525,
+  script: "",
+  note: "Mesh tersimpan di Library — sisipkan dengan kawai-file://f97112702158769000-0003.",
+};
+
+const MEDIA_MESH_STRICT_FAIL = {
+  kind: "media_mesh",
+  lane: "mesh",
+  engine: "Hullyeah",
+  fileId: "f97112807760958000-0005",
+  fileName: "chair-strict.glb",
+  format: "glb",
+  bytes: 9556,
+  imported: null,
+  ok: false,
+  health: {
+    verts: 153,
+    tris: 288,
+    watertight: false,
+    components: 6,
+    boundaryEdges: 0,
+    nonManifoldEdges: 2,
+    zeroAreaTris: 0,
+    size: [0.7038804414886505, 0.7025383540495609, 1.1537516078949304],
+  },
+  uv: null,
+  hulls: null,
+  physics: null,
+  lods: 0,
+  stats: MESH_STATS_FAIL,
+  text: "ROLLBACK [4.37ms] asset=chair V=153 F=288 (+288) WT=open B=0 NM=2 WC=0 C=6\ntopo: val_irr=0.229 sl_1k=0.00 small_loops=0 zf=0.00%\nbounds: vol=0.1029m3 area=2.990m2 size=[0.70,0.70,1.15] grounded=true\nerror: assert watertight failed: B=0 NM=2 WC=0 degen=0\n",
+  issues: [
+    "assert watertight failed: B=0 NM=2 WC=0 degen=0",
+    "a strict contract failed (see the engine summary) — relax the assertion or fix the mesh",
+  ],
+  elapsedMs: 5.069542,
+  script: 'scan_fixture("chair", subdiv=2, noise=0.002)\n| weld(eps=1e-4)\n| decimate(tris=400)\n| assert watertight',
+  note: "File tetap tersimpan di Library, tapi ada 2 masalah — baca `issues`, perbaiki `script` di bawah, lalu panggil ulang.",
+};
+
+describe("dispatch gate: media_level_design claims its level", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_level_design", JSON.stringify(MEDIA_LEVEL_OK));
+    expect(node, "media_level_design fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("MAP");
+    expect(markup).toContain("arena.map");
+    expect(markup).toContain("Sealed");
+    expect(markup).toContain("atrium");
+    expect(markup).toContain("Reachable");
+    expect(markup).toContain("Script (Caulker-Pipe)");
+  });
+
+  it("leads with the leak when the shell does not hold", () => {
+    const node = renderStepReport("media_level_design", JSON.stringify(MEDIA_LEVEL_LEAKY));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Leaks to the void at r");
+    expect(markup).toContain("escape path points");
+    expect(markup).toContain("Leaks");
+    // The navmesh numbers are untrustworthy on a leaking level — the leak
+    // must still print its own block, never replace the walkable figure.
+    expect(markup).toContain("m² walkable");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_level_design", MEDIA_LEVEL_OK)).not.toBeNull();
+    expect(renderMediaLevel(MEDIA_LEVEL_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaLevel({ kind: "media_mesh", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaLevel({ kind: "media_level" })).toBeNull();
+    expect(renderMediaLevel({ ...MEDIA_LEVEL_OK, rooms: [] })).not.toBeNull();
+  });
+});
+
+describe("dispatch gate: media_mesh_optimize claims its mesh", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_mesh_optimize", JSON.stringify(MEDIA_MESH_OK));
+    expect(node, "media_mesh_optimize fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("GLB");
+    expect(markup).toContain("chair.glb");
+    expect(markup).toContain("81.2%");
+    expect(markup).toContain("8 hulls");
+    expect(markup).toContain("unstable");
+    expect(markup).toContain("Script (Hullyeah-Pipe)");
+  });
+
+  it("survives a mesh with no UV, hulls or physics", () => {
+    const node = renderStepReport("media_mesh_optimize", JSON.stringify(MEDIA_MESH_OPEN));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("triangle.obj");
+    expect(markup).not.toContain("Collision hulls");
+    expect(markup).not.toContain("UV layout");
+  });
+
+  it("shows the repair signal when a strict contract failed", () => {
+    const node = renderStepReport("media_mesh_optimize", JSON.stringify(MEDIA_MESH_STRICT_FAIL));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Needs attention");
+    expect(markup).toContain("2 non-manifold edges");
+    expect(markup).toContain("assert watertight failed");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_mesh_optimize", MEDIA_MESH_OK)).not.toBeNull();
+    expect(renderMediaMesh(MEDIA_MESH_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaMesh({ kind: "media_level", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaMesh({ kind: "media_mesh" })).toBeNull();
+    expect(renderMediaMesh({ ...MEDIA_MESH_OK, uv: null })).not.toBeNull();
   });
 });
 
