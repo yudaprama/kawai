@@ -19,6 +19,7 @@ import {
 import { renderMarketStructure, renderMexcFuturesPositions } from "@/components/ai-elements/tool-renderers/finance";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
+import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 
 /**
@@ -797,6 +798,77 @@ describe("dispatch gate: media_3d_render claims its still", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMedia3d({ kind: "media_image", fileId: "doc_x" })).toBeNull();
     expect(renderMedia3d({ kind: "media_3d" })).toBeNull();
+  });
+});
+
+/** `media_storyboard` envelope, verbatim from `src-tauri/src/logic/storyboard_tools.rs`
+ * (the storyboard lane: an ordered shot list of posed Jolteon stills + Supertonic
+ * narration clips, plus the markdown index document). */
+const MEDIA_STORYBOARD_OK = {
+  kind: "media_storyboard",
+  lane: "story",
+  fileId: "doc_sb0",
+  fileName: "desa-storyboard.md",
+  shots: [
+    {
+      name: "pembuka",
+      narration: "Selamat pagi, warga desa. Hari kita mulai dengan kabar baik.",
+      truncated: false,
+      seconds: 3.1,
+      posedAt: 0.5,
+      imageFileId: "doc_sb1",
+      imageFileName: "desa-01-pembuka.png",
+      audioFileId: "doc_sb2",
+      audioFileName: "desa-01-pembuka.wav",
+    },
+    {
+      name: "tutup",
+      narration: "Terima kasih sudah menonton cerita hari ini.",
+      truncated: true,
+      seconds: 2.2,
+      posedAt: null,
+      imageFileId: "doc_sb3",
+      imageFileName: "desa-02-tutup.png",
+      audioFileId: "doc_sb4",
+      audioFileName: "desa-02-tutup.wav",
+    },
+  ],
+  totalSeconds: 5.3,
+  issues: ["shot-03: narration is empty"],
+  ok: true,
+  elapsedMs: 6210,
+  note: "Storyboard 2 adegan (5.3 detik) tersimpan di Library — dokumen rangkuman: kawai-file://doc_sb0.",
+};
+
+describe("dispatch gate: media_storyboard claims its shot list", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_storyboard", JSON.stringify(MEDIA_STORYBOARD_OK));
+    expect(node, "media_storyboard fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("desa-storyboard.md");
+    expect(markup).toContain("2 shot");
+    expect(markup).toContain("5.3s");
+  });
+
+  it("renders every shot with its pose time, narration and cut marker", () => {
+    const node = renderStepReport("media_storyboard", JSON.stringify(MEDIA_STORYBOARD_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("pembuka");
+    expect(markup).toContain("pose 0.5s");
+    expect(markup).toContain("Selamat pagi, warga desa.");
+    expect(markup).toContain("(dipotong)");
+    expect(markup).toContain("shot-03: narration is empty");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_storyboard", MEDIA_STORYBOARD_OK)).not.toBeNull();
+    expect(renderMediaStoryboard(MEDIA_STORYBOARD_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaStoryboard({ kind: "media_3d", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaStoryboard({ kind: "media_storyboard" })).toBeNull();
+    expect(renderMediaStoryboard({ ...MEDIA_STORYBOARD_OK, shots: [] })).not.toBeNull();
   });
 });
 /** `media_3d_model` envelope, verbatim from `src-tauri/src/logic/sculta_tools.rs`

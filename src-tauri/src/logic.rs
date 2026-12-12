@@ -689,6 +689,15 @@ pub mod jolteon_tools;
 /// stills lane can render a BoneDry rig mid-motion instead of its bind pose.
 #[cfg(feature = "jolteon")]
 pub mod glb_pose;
+// The storyboard lane of the Generator panel: an ordered shot list becomes
+// posed Jolteon stills + Supertonic narration clips in the office Library —
+// the composition step between the rig lane and a future video lane. Runtime
+// gate is the AND of both lanes (`jolteon::supported() && tts::available()`),
+// so it compiles in every jolteon build and answers no where speech cannot.
+#[cfg(feature = "jolteon")]
+pub mod storyboard;
+#[cfg(feature = "jolteon")]
+pub mod storyboard_tools;
 // The solid-modeling lane of the Generator panel: a polyhedral CAD kernel and
 // its scripting language turn a script into a real solid, lint it, and export
 // STEP/3MF/STL/OBJ/GLB into the office Library. Desktop-only at RUNTIME

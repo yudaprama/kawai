@@ -2253,6 +2253,12 @@ fn plan_core_tools() -> Vec<&'static str> {
     let mut tools = PLAN_CORE_TOOLS.to_vec();
     #[cfg(all(feature = "tts", feature = "office"))]
     tools.push(crate::logic::tts_tools::SPEECH_TOOL);
+    // The storyboard lane: like `speech_synthesize` it has no catalog row —
+    // the catalog-seed build skips the TTS/MNN link, and the tool needs the
+    // jolteon renderer besides. The registry filter downstream drops the name
+    // where this build carries neither lane.
+    #[cfg(all(feature = "jolteon", feature = "tts", feature = "office"))]
+    tools.push(crate::logic::storyboard_tools::STORY_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry

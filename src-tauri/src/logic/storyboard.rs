@@ -1,0 +1,339 @@
+//! The storyboard lane — a shot list becomes a timed sequence of posed
+//! stills and narrated audio, all landing in the office Library.
+//!
+//! This is the composition step between the rig lane (BoneDry exports a
+//! rigged `.glb` with a clip) and a future video lane: each shot is one
+//! Jolteon still — posed at `at` seconds when the model is rigged (see
+//! `glb_pose`) or a hand-authored scene — plus one Supertonic narration clip
+//! whose duration IS the shot's screen time. The deliverable is a flat
+//! envelope of shots plus a small markdown index document in the Library, so
+//! the user can judge the story before any video encoding is decided.
+//!
+//! Runtime gate (`supported()`): the Jolteon lane must be linked AND on-device
+//! speech available — never a Cargo feature alone (a build can carry `desktop`
+//! and `web` at once, and `release-android` inherits `release-desktop`).
+//! `logic::tts::synthesize` compiles everywhere (a stub without the `tts`
+//! feature answers `FeatureDisabled`), so this module compiles in every
+//! jolteon build and simply answers no where TTS cannot run.
+
+use std::time::Instant;
+
+use serde::Deserialize;
+
+use crate::logic::{jolteon, tts};
+use kawai_office::store::{self, ArtifactKind};
+
+/// One still render per shot (a contact sheet would multiply the cost for
+/// information the shot card already carries: the image itself).
+const NO_SHEET: &str = "off";
+
+/// The lane's runtime gate: renderer linked, speech on-device, no web server.
+pub fn supported() -> bool {
+    jolteon::supported() && tts::available()
+}
+
+pub const UNSUPPORTED_MESSAGE: &str =
+    "storyboard is not available in this build (needs the 3D renderer and on-device speech)";
+
+/// Hard shot cap. Each shot is a cold render (~1.5–2.5 s at 720p) plus a
+/// synthesis pass; eight is a scene, sixteen is a film — and the tool budget
+/// is bounded, not unbounded.
+pub const MAX_SHOTS: usize = 8;
+
+/// Narration cap per shot. A storyboard line is one to three sentences;
+/// anything longer belongs to the deliverable text, not a shot card.
+pub const MAX_SHOT_CHARS: usize = 600;
+
+/// One storyboard request: an ordered shot list plus shared knobs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StoryboardRequest {
+    /// Ordered shots. Empty is an error; more than [`MAX_SHOTS`] is an error.
+    pub shots: Vec<ShotRequest>,
+    /// Story title; names every artifact (`<name>-01-<shot>.png` …) and the
+    /// index document. Defaults to `storyboard-<millis>`.
+    pub name: Option<String>,
+    /// `WIDTHxHEIGHT` for every shot still. Default 1280x720.
+    pub resolution: Option<String>,
+    /// Supertonic voice for every narration clip (`M1`–`F5`, default `M1`).
+    pub voice: Option<String>,
+}
+
+/// One shot: exactly one render source (like `media_3d_render`), one
+/// narration line.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShotRequest {
+    /// Shot label; names the artifacts. Defaults to `shot-N`.
+    pub name: Option<String>,
+    /// Narration spoken over the shot. Required — a silent shot is the 3D
+    /// stills lane's job, not the storyboard's.
+    pub narration: String,
+    /// A stored model (`.glb`/`.gltf`/`.obj`/`.stl`); with `at`, a rigged
+    /// `.glb` is posed mid-clip. Mutually exclusive with `script`.
+    pub file_id: Option<String>,
+    /// A full Jolteon-Pipe scene (its camera IS the shot).
+    pub script: Option<String>,
+    /// Seconds into the rig's clip to pose at (`fileId` + `.glb` only).
+    pub at: Option<f64>,
+    /// Orbit angle for the generated camera, degrees.
+    pub azimuth: Option<f32>,
+    /// Camera elevation for the generated camera, degrees.
+    pub elevation: Option<f32>,
+}
+
+/// One landed shot.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShotOutcome {
+    pub name: String,
+    pub narration: String,
+    /// True when the narration was cut to [`MAX_SHOT_CHARS`] — the model
+    /// should shorten its next draft instead of losing the ending silently.
+    pub truncated: bool,
+    /// Seconds of narration audio = the shot's screen time.
+    pub seconds: f64,
+    /// The sampled pose time, when the shot posed a rigged model.
+    pub posed_at: Option<f64>,
+    pub image_file_id: String,
+    pub image_file_name: String,
+    pub audio_file_id: String,
+    pub audio_file_name: String,
+}
+
+/// What the tool envelope and the smoke read.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryboardOutcome {
+    pub file_id: String,
+    pub file_name: String,
+    /// The shots that LANDED, in order. Failed shots ride `issues` instead —
+    /// a storyboard with five of six shots is still a storyboard the user can
+    /// judge (and re-run for the missing one).
+    pub shots: Vec<ShotOutcome>,
+    pub total_seconds: f64,
+    pub issues: Vec<String>,
+    pub ok: bool,
+    pub elapsed_ms: u64,
+    pub note: Option<String>,
+}
+
+/// Compose the storyboard and land every artifact in the office Library.
+pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<StoryboardOutcome, String> {
+    if !supported() {
+        return Err(UNSUPPORTED_MESSAGE.to_string());
+    }
+    let started = Instant::now();
+    if request.shots.is_empty() {
+        return Err("shots is empty — a storyboard needs at least one shot".to_string());
+    }
+    if request.shots.len() > MAX_SHOTS {
+        return Err(format!(
+            "{} shots is past the cap of {MAX_SHOTS} — split the story and run it twice",
+            request.shots.len()
+        ));
+    }
+    let title = request
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("storyboard")
+        .to_string();
+
+    let mut shots = Vec::with_capacity(request.shots.len());
+    let mut issues = Vec::new();
+    for (index, shot) in request.shots.iter().enumerate() {
+        let label = shot
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("shot-{:02}", index + 1));
+        let artifact_stem = format!(
+            "{}-{:02}-{}",
+            slug(&title),
+            index + 1,
+            slug(&label)
+        );
+        match render_shot(user_id, &request, shot, &label, &artifact_stem).await {
+            Ok(outcome) => shots.push(outcome),
+            Err(e) => issues.push(format!("{label}: {e}")),
+        }
+    }
+    if shots.is_empty() {
+        return Err(format!(
+            "every shot failed — {}",
+            issues.first().map(String::as_str).unwrap_or("no detail")
+        ));
+    }
+
+    let total_seconds: f64 = shots.iter().map(|s| s.seconds).sum();
+    let (doc_file_name, markdown) = index_markdown(&title, &shots, &issues);
+    let file = store::import_as(
+        user_id,
+        &doc_file_name,
+        markdown.as_bytes(),
+        ArtifactKind::Markdown,
+        "storyboard",
+        None,
+    )?;
+
+    let note = if issues.is_empty() {
+        format!(
+            "Storyboard {} adegan ({} detik) tersimpan di Library — gambar dan narasi per \
+             adegan bisa diputar dari kartu, dokumen rangkuman: kawai-file://{}.",
+            shots.len(),
+            format_seconds(total_seconds),
+            file.id
+        )
+    } else {
+        format!(
+            "Storyboard tersimpan dengan {} dari {} adegan ({} masalah di `issues`) — dokumen \
+             rangkuman: kawai-file://{}.",
+            shots.len(),
+            shots.len() + issues.len(),
+            issues.len(),
+            file.id
+        )
+    };
+
+    Ok(StoryboardOutcome {
+        file_id: file.id,
+        file_name: file.original_name,
+        shots,
+        total_seconds,
+        issues,
+        ok: true,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        note: Some(note),
+    })
+}
+
+/// One shot = one posed still + one narration clip.
+async fn render_shot(
+    user_id: &str,
+    request: &StoryboardRequest,
+    shot: &ShotRequest,
+    label: &str,
+    artifact_stem: &str,
+) -> Result<ShotOutcome, String> {
+    let narration = shot.narration.trim();
+    if narration.is_empty() {
+        return Err("narration is empty".to_string());
+    }
+    let (narration, truncated) = truncate_shot(narration);
+
+    // The still. `sheet` is off: the storyboard card IS the verification
+    // surface, and a 4-view sheet per shot would quadruple the render cost.
+    let still = jolteon::render_still(
+        user_id,
+        jolteon::StillRequest {
+            script: shot.script.clone(),
+            file_id: shot.file_id.clone(),
+            name: Some(artifact_stem.to_string()),
+            resolution: request.resolution.clone(),
+            azimuth: shot.azimuth,
+            elevation: shot.elevation,
+            sheet: Some(NO_SHEET.to_string()),
+            at: shot.at,
+        },
+    )
+    .await?;
+
+    // The narration clip.
+    let (samples, sample_rate) = tts::synthesize(&narration, request.voice.as_deref(), None)
+        .await
+        .map_err(|e| format!("narration: {e}"))?;
+    let wav = tts::pcm_to_wav(&samples, sample_rate);
+    let seconds = samples.len() as f64 / sample_rate.max(1) as f64;
+    let audio = store::import_as(
+        user_id,
+        &format!("{artifact_stem}.wav"),
+        &wav,
+        ArtifactKind::Audio,
+        "storyboard",
+        None,
+    )
+    .map_err(|e| format!("narration storage: {e}"))?;
+
+    Ok(ShotOutcome {
+        name: label.to_string(),
+        narration: narration.to_string(),
+        truncated,
+        seconds,
+        posed_at: still.posed_at,
+        image_file_id: still.file_id,
+        image_file_name: still.file_name,
+        audio_file_id: audio.id,
+        audio_file_name: audio.original_name,
+    })
+}
+
+/// `truncate_for_speech` caps at the Listen control's 12k; a shot line is a
+/// paragraph at most. Char-boundary safe.
+fn truncate_shot(narration: &str) -> (String, bool) {
+    if narration.chars().count() <= MAX_SHOT_CHARS {
+        return (narration.to_string(), false);
+    }
+    (narration.chars().take(MAX_SHOT_CHARS).collect(), true)
+}
+
+/// The Library index document: one section per shot with both artifacts
+/// linked, so the storyboard survives the session like any deliverable.
+fn index_markdown(title: &str, shots: &[ShotOutcome], issues: &[String]) -> (String, String) {
+    let mut md = format!("# {title}\n\n");
+    md.push_str(&format!(
+        "{} adegan · total {} detik.\n",
+        shots.len(),
+        format_seconds(shots.iter().map(|s| s.seconds).sum())
+    ));
+    for shot in shots {
+        md.push_str(&format!(
+            "\n## {}\n\n![{}]({})\n\n> {}\n\n- audio: {} ({})\n- durasi: {} detik\n",
+            shot.name,
+            shot.image_file_name,
+            format!("kawai-file://{}", shot.image_file_id),
+            shot.narration.replace('\n', " "),
+            format!("kawai-file://{}", shot.audio_file_id),
+            shot.audio_file_name,
+            format_seconds(shot.seconds),
+        ));
+    }
+    if !issues.is_empty() {
+        md.push_str("\n## Masalah\n\n");
+        for issue in issues {
+            md.push_str(&format!("- {issue}\n"));
+        }
+    }
+    (format!("{}-storyboard.md", slug(title)), md)
+}
+
+/// Artifact-name slug: lowercase, alphanumerics and dashes, everything else
+/// collapsed. Keeps `import_as` names path-safe across shot titles.
+pub(crate) fn slug(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_dash = true;
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "story".to_string()
+    } else {
+        out
+    }
+}
+
+fn format_seconds(seconds: f64) -> String {
+    format!("{seconds:.1}")
+}

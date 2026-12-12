@@ -56,6 +56,8 @@ use serde_json::{json, Value};
 use crate::logic::{civitai, local_auth, manimgx_tools};
 #[cfg(feature = "jolteon")]
 use crate::logic::jolteon_tools;
+#[cfg(feature = "jolteon")]
+use crate::logic::storyboard_tools;
 #[cfg(feature = "sculta")]
 use crate::logic::sculta_tools;
 #[cfg(feature = "clipen")]
@@ -1008,6 +1010,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     #[cfg(feature = "jolteon")]
     if let Some(mut stills) = jolteon_tools::toolset(user_id) {
         set.merge(&mut stills);
+    }
+    #[cfg(feature = "jolteon")]
+    if let Some(mut story) = storyboard_tools::toolset(user_id) {
+        set.merge(&mut story);
     }
     #[cfg(feature = "sculta")]
     if let Some(mut solids) = sculta_tools::toolset(user_id) {

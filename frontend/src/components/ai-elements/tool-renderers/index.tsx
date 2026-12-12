@@ -38,6 +38,9 @@ import { renderCivitaiImage, renderCivitaiWorkflow, renderCivitaiSubmit } from "
 import { renderMediaAnimation } from "./media-animation";
 import { renderMedia3d } from "./media-3d";
 import { renderMedia3dModel } from "./media-3d-model";
+import { renderMediaLevel } from "./media-level";
+import { renderMediaMesh } from "./media-mesh";
+import { renderMediaStoryboard } from "./media-storyboard";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
@@ -164,6 +167,9 @@ const registry: Record<string, ToolRenderer> = {
   media_animation_render: renderMediaAnimation,
   media_3d_render: renderMedia3d,
   media_3d_model: renderMedia3dModel,
+  media_level_design: renderMediaLevel,
+  media_mesh_optimize: renderMediaMesh,
+  media_storyboard: renderMediaStoryboard,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)

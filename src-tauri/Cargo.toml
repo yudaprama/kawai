@@ -529,6 +529,14 @@ name = "bonedry_smoke"
 required-features = ["bonedry"]
 
 [[example]]
+name = "storyboard_smoke"
+# Real path for the storyboard tool: toolset gate → media_storyboard → per
+# shot a posed Jolteon still + a Supertonic narration clip → office-store
+# PNG/WAV/MD → the flat `media_storyboard` envelope with per-shot seconds.
+# `--rigged` adds the BoneDry chain (a talking biped posed mid-clip).
+required-features = ["jolteon", "tts"]
+
+[[example]]
 name = "turn_log_report"
 required-features = ["litert"]
 [[example]]
