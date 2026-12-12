@@ -217,6 +217,19 @@ pub fn run() {
         commands::manimgx_setup,
         commands::manimgx_render,
         commands::manimgx_generate,
+        // Local media engines (vector / mesh / level / world / rig) — the panel
+        // faces of the Generator's local lanes. Compile-gated with their crate;
+        // each lane's own runtime gate (`supported()`) answers for the process.
+        #[cfg(feature = "clipen")]
+        commands::clipen_render,
+        #[cfg(feature = "caulker")]
+        commands::caulker_build,
+        #[cfg(feature = "hullyeah")]
+        commands::hullyeah_optimize,
+        #[cfg(feature = "rootcause")]
+        commands::rootcause_generate,
+        #[cfg(feature = "bonedry")]
+        commands::bonedry_animate,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

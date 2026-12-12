@@ -58,6 +58,16 @@ use crate::logic::{civitai, local_auth, manimgx_tools};
 use crate::logic::jolteon_tools;
 #[cfg(feature = "sculta")]
 use crate::logic::sculta_tools;
+#[cfg(feature = "clipen")]
+use crate::logic::clipen_tools;
+#[cfg(feature = "caulker")]
+use crate::logic::caulker_tools;
+#[cfg(feature = "hullyeah")]
+use crate::logic::hullyeah_tools;
+#[cfg(feature = "rootcause")]
+use crate::logic::rootcause_tools;
+#[cfg(feature = "bonedry")]
+use crate::logic::bonedry_tools;
 
 /// Agent id — the catalog entry served by `list_agents`.
 pub const ID: &str = "builtin.generator";
@@ -1003,6 +1013,26 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut solids) = sculta_tools::toolset(user_id) {
         set.merge(&mut solids);
     }
+    #[cfg(feature = "clipen")]
+    if let Some(mut vector) = clipen_tools::toolset(user_id) {
+        set.merge(&mut vector);
+    }
+    #[cfg(feature = "caulker")]
+    if let Some(mut level) = caulker_tools::toolset(user_id) {
+        set.merge(&mut level);
+    }
+    #[cfg(feature = "hullyeah")]
+    if let Some(mut mesh) = hullyeah_tools::toolset(user_id) {
+        set.merge(&mut mesh);
+    }
+    #[cfg(feature = "rootcause")]
+    if let Some(mut world) = rootcause_tools::toolset(user_id) {
+        set.merge(&mut world);
+    }
+    #[cfg(feature = "bonedry")]
+    if let Some(mut rig) = bonedry_tools::toolset(user_id) {
+        set.merge(&mut rig);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1074,6 +1104,31 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut solids = sculta_tools::catalog_toolset();
         set.merge(&mut solids);
+    }
+    #[cfg(feature = "clipen")]
+    {
+        let mut vector = clipen_tools::catalog_toolset();
+        set.merge(&mut vector);
+    }
+    #[cfg(feature = "caulker")]
+    {
+        let mut level = caulker_tools::catalog_toolset();
+        set.merge(&mut level);
+    }
+    #[cfg(feature = "hullyeah")]
+    {
+        let mut mesh = hullyeah_tools::catalog_toolset();
+        set.merge(&mut mesh);
+    }
+    #[cfg(feature = "rootcause")]
+    {
+        let mut world = rootcause_tools::catalog_toolset();
+        set.merge(&mut world);
+    }
+    #[cfg(feature = "bonedry")]
+    {
+        let mut rig = bonedry_tools::catalog_toolset();
+        set.merge(&mut rig);
     }
     set
 }

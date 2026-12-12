@@ -176,6 +176,35 @@ jolteon-dsl = { git = "https://github.com/wrong-nebula/jolteon", rev = "211fdc43
 # `rev` locks the pair.
 sculta-core = { git = "https://github.com/wrong-nebula/sculta", rev = "739a894047181249f900253cc953dec98a517fd4", optional = true }
 sculta-lang = { git = "https://github.com/wrong-nebula/sculta", rev = "739a894047181249f900253cc953dec98a517fd4", optional = true }
+# 2D vector CAD (`logic/clipen.rs`, the `media_vector_draw` tool): NURBS/conic
+# geometry, the Illustrator appearance stack, a software rasterizer and the
+# `.ai`/`.svg`/`.pdf`/`.dxf`/`.forma` exporters — zero external crates. Four
+# crates from ONE repo, so one `rev` locks the set.
+clipen-dsl = { git = "https://github.com/wrong-nebula/clipen", rev = "c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a", optional = true }
+clipen-export = { git = "https://github.com/wrong-nebula/clipen", rev = "c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a", optional = true }
+clipen-render = { git = "https://github.com/wrong-nebula/clipen", rev = "c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a", optional = true }
+clipen-scene = { git = "https://github.com/wrong-nebula/clipen", rev = "c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a", optional = true }
+# Mesh conditioning (`logic/hullyeah.rs`, the `media_mesh_optimize` tool): UV
+# packing, quad retopology, convex collision hulls, polyhedral inertia and the
+# glTF/USD/MuJoCo/URDF exporters — zero external crates.
+hullyeah-core = { git = "https://github.com/wrong-nebula/hullyeah", rev = "da43dee73d5c20b9f2c15b2b71158d02223973be", optional = true }
+hullyeah-lang = { git = "https://github.com/wrong-nebula/hullyeah", rev = "da43dee73d5c20b9f2c15b2b71158d02223973be", optional = true }
+# Level architecture (`logic/caulker.rs`, the `media_level_design` tool): CSG
+# brushes in Valve 220 `.map`, plus the leak flood-fill, navmesh, sightline,
+# flank-route and cover-ratio verifiers — zero external crates.
+caulker-core = { git = "https://github.com/wrong-nebula/caulker", rev = "6b67119bb24fc5b664a3f96ece4084267888717a", optional = true }
+caulker-lang = { git = "https://github.com/wrong-nebula/caulker", rev = "6b67119bb24fc5b664a3f96ece4084267888717a", optional = true }
+# Procedural nature/world (`logic/rootcause.rs`, the `media_world_generate`
+# tool): terrain, flora, geology, atmosphere and the per-asset GLB/heightfield/
+# shader exporters. The only new transitive crate is `glam`.
+rootcause-export = { git = "https://github.com/wrong-nebula/rootcause", rev = "3c993c50bb1ac86576d937660b1fc7a65131b9a1", optional = true }
+# Rigging, kinematics and animation (`logic/bonedry.rs`, the
+# `media_rig_animate` tool). `bonedry-cli` is where the engine, the DSL
+# evaluator and the in-memory capture mode live; its addon exporters
+# (Robotics/USD/Godot/Spine/UE/Unity/Puffer) stay OFF — the core exporters
+# (.glb, .png, .svg, sprite sheets) are the lane's whole surface.
+bonedry-cli = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc", default-features = false, optional = true }
+bonedry-core = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc", default-features = false, optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -312,6 +341,28 @@ jolteon = ["dep:jolteon-dsl"]
 # Pure Rust, zero C, no model file — it cross-compiles where the stills lane
 # does; desktop-only like `jolteon` (see that feature's note).
 sculta = ["dep:sculta-core", "dep:sculta-lang"]
+# 2D vector CAD (`logic/clipen.rs` + the `media_vector_draw` agent tool): a
+# script becomes a real drawing, exported as `.svg`/`.ai`/`.pdf`/`.dxf`/`.png`
+# (or a `.forma` profile for the solid-modeling lane). Zero external crates and
+# no model file, so it cross-compiles where `sculta` does; desktop-only like
+# `jolteon` for the same memory reason.
+clipen = ["dep:clipen-dsl", "dep:clipen-export", "dep:clipen-render", "dep:clipen-scene"]
+# Mesh conditioning (`logic/hullyeah.rs` + the `media_mesh_optimize` agent tool):
+# retopology, UV packing, collision hulls and the game/robotics exporters.
+# Zero external crates; desktop-only like `jolteon`.
+hullyeah = ["dep:hullyeah-core", "dep:hullyeah-lang"]
+# Level architecture (`logic/caulker.rs` + the `media_level_design` agent tool):
+# CSG brushes to Valve 220 `.map` plus the leak/navmesh/sightline verifiers.
+# Zero external crates; desktop-only like `jolteon`.
+caulker = ["dep:caulker-core", "dep:caulker-lang"]
+# Procedural nature and worlds (`logic/rootcause.rs` + the
+# `media_world_generate` agent tool): terrain, flora and atmosphere scripts to
+# GLB/heightfield/shader assets. Desktop-only like `jolteon`.
+rootcause = ["dep:rootcause-export"]
+# Rigging and animation (`logic/bonedry.rs` + the `media_rig_animate` agent
+# tool): rig/IK/cloth scripts to `.glb`/`.png` with an in-memory capture, so an
+# agent-authored script never writes a path. Desktop-only like `jolteon`.
+bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # ── Canonical release feature sets ──────────────────────────────────────────
 # Single source of truth for every release bundler and its CI compile gate:
 # release.yml (macOS/Linux/Windows) and package.json's tauri:build:litert-office
@@ -330,7 +381,7 @@ sculta = ["dep:sculta-core", "dep:sculta-lang"]
 # is target-gated out of the Android graph (no Chromium executable exists in
 # the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
 # writable dirs) and its openssl chain is vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -368,6 +419,11 @@ catalog-seed = [
     "codegraph",
     "jolteon",
     "sculta",
+    "clipen",
+    "hullyeah",
+    "caulker",
+    "rootcause",
+    "bonedry",
 ]
 
 [[bin]]
@@ -434,6 +490,43 @@ name = "sculta_smoke"
 # Sculta eval → lint → export bytes → office-store STEP/GLB → the flat
 # `media_3d_model` envelope. Needs no C library and no model file.
 required-features = ["sculta"]
+
+[[example]]
+name = "clipen_smoke"
+# Real path for the vector-drafting tool: toolset gate → media_vector_draw →
+# Clipen eval → export → office-store SVG/PNG → the flat `media_vector`
+# envelope. Needs no C library and no model file.
+required-features = ["clipen"]
+
+[[example]]
+name = "caulker_smoke"
+# Real path for the level-architecture tool: toolset gate → media_level_design
+# → Caulker CSG + leak/navmesh/sight verification → office-store MAP/GLB/TSCN/
+# USDA/SVG/PNG → the flat `media_level` envelope. Needs no C library and no
+# model file.
+required-features = ["caulker"]
+
+[[example]]
+name = "hullyeah_smoke"
+# Real path for the mesh-conditioning tool: toolset gate → media_mesh_optimize
+# → Hullyeah repair/decimate/UV/hull/physics → office-store GLB/PNG → the flat
+# `media_mesh` envelope. Needs no C library and no model file.
+required-features = ["hullyeah"]
+
+[[example]]
+name = "rootcause_smoke"
+# Real path for the procedural-world tool: toolset gate → media_world_generate
+# → Rootcause terrain/flora/ecology eval → office-store GLB/RCSI/PNG → the
+# flat `media_world` envelope. Needs no C library and no model file.
+required-features = ["rootcause"]
+
+[[example]]
+name = "bonedry_smoke"
+# Real path for the rigging-and-animation tool: toolset gate →
+# media_rig_animate → BoneDry rig/joints/clip/lint → in-memory capture →
+# office-store GLB/PNG → the flat `media_rig` envelope. Needs no C library and
+# no model file.
+required-features = ["bonedry"]
 
 [[example]]
 name = "turn_log_report"

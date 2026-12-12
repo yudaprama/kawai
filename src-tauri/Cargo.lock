@@ -2073,6 +2073,95 @@ dependencies = [
 ]
 
 [[package]]
+name = "bonedry-bind"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-core",
+ "serde",
+]
+
+[[package]]
+name = "bonedry-cli"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-bind",
+ "bonedry-core",
+ "bonedry-export",
+ "bonedry-lint",
+ "bonedry-motion",
+ "bonedry-render",
+ "bonedry-solve",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-core"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-export"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-core",
+ "bonedry-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-lint"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-bind",
+ "bonedry-core",
+ "bonedry-solve",
+ "serde",
+]
+
+[[package]]
+name = "bonedry-motion"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-bind",
+ "bonedry-core",
+ "bonedry-solve",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-render"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-bind",
+ "bonedry-core",
+ "bonedry-motion",
+ "miniz_oxide",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-solve"
+version = "0.2.0"
+source = "git+https://github.com/wrong-nebula/bonedry?rev=be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc#be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc"
+dependencies = [
+ "bonedry-core",
+ "serde",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2361,6 +2450,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "caulker-core"
+version = "0.3.0"
+source = "git+https://github.com/wrong-nebula/caulker?rev=6b67119bb24fc5b664a3f96ece4084267888717a#6b67119bb24fc5b664a3f96ece4084267888717a"
+
+[[package]]
+name = "caulker-lang"
+version = "0.3.0"
+source = "git+https://github.com/wrong-nebula/caulker?rev=6b67119bb24fc5b664a3f96ece4084267888717a#6b67119bb24fc5b664a3f96ece4084267888717a"
+dependencies = [
+ "caulker-core",
+]
+
+[[package]]
 name = "cbc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2612,6 +2714,70 @@ name = "clap_lex"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
+
+[[package]]
+name = "clipen-dsl"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-export",
+ "clipen-geom",
+ "clipen-scene",
+ "clipen-text",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-export"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-geom",
+ "clipen-scene",
+ "clipen-text",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-geom"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+
+[[package]]
+name = "clipen-render"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-geom",
+ "clipen-scene",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-scene"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-geom",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-text"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-geom",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-topo"
+version = "0.6.0"
+source = "git+https://github.com/wrong-nebula/clipen?rev=c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a#c9d92b14ae34c35ffd7d5f10842fd93a5d9d482a"
+dependencies = [
+ "clipen-geom",
+]
 
 [[package]]
 name = "cmake"
@@ -4992,6 +5158,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "glib"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5680,6 +5855,19 @@ name = "httpdate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+
+[[package]]
+name = "hullyeah-core"
+version = "0.4.0"
+source = "git+https://github.com/wrong-nebula/hullyeah?rev=da43dee73d5c20b9f2c15b2b71158d02223973be#da43dee73d5c20b9f2c15b2b71158d02223973be"
+
+[[package]]
+name = "hullyeah-lang"
+version = "0.4.0"
+source = "git+https://github.com/wrong-nebula/hullyeah?rev=da43dee73d5c20b9f2c15b2b71158d02223973be#da43dee73d5c20b9f2c15b2b71158d02223973be"
+dependencies = [
+ "hullyeah-core",
+]
 
 [[package]]
 name = "humantime"
@@ -6593,9 +6781,17 @@ dependencies = [
  "axum 0.8.9",
  "base64 0.22.1",
  "binance",
+ "bonedry-cli",
+ "bonedry-core",
  "browser",
+ "caulker-core",
+ "caulker-lang",
  "chrono",
  "civitai",
+ "clipen-dsl",
+ "clipen-export",
+ "clipen-render",
+ "clipen-scene",
  "code-tools",
  "codegraph",
  "coinmarketcap",
@@ -6609,6 +6805,8 @@ dependencies = [
  "futures-util",
  "geospace",
  "hex",
+ "hullyeah-core",
+ "hullyeah-lang",
  "iana-time-zone",
  "jni 0.22.4",
  "jolteon-dsl",
@@ -6663,6 +6861,7 @@ dependencies = [
  "religion",
  "remote-llm",
  "reqwest 0.13.4",
+ "rootcause-export",
  "rustls-platform-verifier",
  "scout-tools",
  "sculta-core",
@@ -11513,6 +11712,112 @@ dependencies = [
  "serde_derive",
  "typeid",
  "unicode-ident",
+]
+
+[[package]]
+name = "rootcause-atmo"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "rootcause-terrain",
+ "serde",
+]
+
+[[package]]
+name = "rootcause-core"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "rootcause-eco"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "rootcause-geology",
+ "rootcause-terrain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rootcause-export"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-atmo",
+ "rootcause-core",
+ "rootcause-eco",
+ "rootcause-flora",
+ "rootcause-geology",
+ "rootcause-impostor",
+ "rootcause-physics",
+ "rootcause-terrain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rootcause-flora"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rootcause-geology"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "rootcause-terrain",
+ "serde",
+]
+
+[[package]]
+name = "rootcause-impostor"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "serde",
+]
+
+[[package]]
+name = "rootcause-physics"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "rootcause-flora",
+ "serde",
+]
+
+[[package]]
+name = "rootcause-terrain"
+version = "0.1.0"
+source = "git+https://github.com/wrong-nebula/rootcause?rev=3c993c50bb1ac86576d937660b1fc7a65131b9a1#3c993c50bb1ac86576d937660b1fc7a65131b9a1"
+dependencies = [
+ "glam",
+ "rootcause-core",
+ "serde",
 ]
 
 [[package]]

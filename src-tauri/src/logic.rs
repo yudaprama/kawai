@@ -693,6 +693,53 @@ pub mod jolteon_tools;
 pub mod sculta;
 #[cfg(feature = "sculta")]
 pub mod sculta_tools;
+// The vector-drafting lane of the Generator panel: a 2D/NURBS/AI-vector engine
+// plus its scripting language turns a script into a drawing and exports
+// SVG/AI/PDF/DXF/PNG (or a `.forma` extrusion profile for the solid lane) into
+// the office Library. Desktop-only at RUNTIME (`supported()` answers no in a
+// web-bearing process); the feature is what LINKS the engine, so the
+// declarations are cfg-gated.
+#[cfg(feature = "clipen")]
+pub mod clipen;
+#[cfg(feature = "clipen")]
+pub mod clipen_tools;
+// The level-architecture lane of the Generator panel: CSG brush geometry plus
+// the leak/navmesh/sightline/FGD verifiers, exported as `.map`/`.glb`/`.tscn`/
+// `.usda`/`.svg`/`.png` into the office Library. Desktop-only at RUNTIME
+// (`supported()` answers no in a web-bearing process); the feature is what
+// LINKS the kernel, so the declarations are cfg-gated.
+#[cfg(feature = "caulker")]
+pub mod caulker;
+#[cfg(feature = "caulker")]
+pub mod caulker_tools;
+// The mesh-conditioning lane of the Generator panel: repair/retopo/UV/LOD/hull/
+// physics over a scan or GenAI mesh, exported as `.glb`/`.obj`/`.stl`/`.usd*`/
+// `.tscn`/`.mjcf`/`.urdf`/PNG into the office Library. Desktop-only at RUNTIME
+// (`supported()` answers no in a web-bearing process); the feature is what LINKS
+// the engine, so the declarations are cfg-gated.
+#[cfg(feature = "hullyeah")]
+pub mod hullyeah;
+#[cfg(feature = "hullyeah")]
+pub mod hullyeah_tools;
+// The procedural-world lane of the Generator panel: terrain / flora / geology /
+// atmosphere from a Rootcause-Pipe script, exported as `.glb` or PNG (plus the
+// packed instance stream) into the office Library. Desktop-only at RUNTIME
+// (`supported()` answers no in a web-bearing process); the feature is what LINKS
+// the engine, so the declarations are cfg-gated.
+#[cfg(feature = "rootcause")]
+pub mod rootcause;
+// The rigging-and-animation lane of the Generator panel: BoneDry-Pipe rigs,
+// joints, closed loops, clips and XPBD cloth, exported as `.glb`/contact-sheet
+// PNG (3D) or the 2D set (`.svg`, `.anim.svg`, `.spritesheet.png`,
+// `.bd2d.json`) into the office Library. Desktop-only at RUNTIME (`supported()`
+// answers no in a web-bearing process); the feature is what LINKS the engine,
+// so the declarations are cfg-gated.
+#[cfg(feature = "bonedry")]
+pub mod bonedry;
+#[cfg(feature = "bonedry")]
+pub mod bonedry_tools;
+#[cfg(feature = "rootcause")]
+pub mod rootcause_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

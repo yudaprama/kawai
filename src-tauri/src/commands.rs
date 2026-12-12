@@ -1496,6 +1496,75 @@ pub async fn manimgx_generate(
     .await
 }
 
+/// ── Local media engines (vector, mesh, level, world, rig) ─────────────────
+/// The desktop RPC faces of the Generator's local lanes. Each command is the
+/// same `logic::<engine>` call the matching agent tool makes, so a panel and the
+/// supervisor can never disagree about what a lane does. No web route on
+/// purpose: the shipped `kawai-web` shape compiles none of these crates (they
+/// ride `release-desktop` only), so a route would be dead code — the same
+/// deliberate two-wrappers break as `manimgx_*`.
+
+/// Auth RPC: the vector-drafting lane — a Clipen-Pipe script (or a stored
+/// `.svg`/`.ai`/`.png` base document) to an exported drawing in the Library.
+#[cfg(feature = "clipen")]
+#[tauri::command]
+pub async fn clipen_render(
+    session: State<'_, Session>,
+    request: logic::clipen::DrawRequest,
+) -> Result<logic::clipen::DrawOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::clipen::draw(&user_id, request).await
+}
+
+/// Auth RPC: the level-architecture lane — a Caulker-Pipe script (or a stored
+/// `.map` base level) to a verified, exported level in the Library.
+#[cfg(feature = "caulker")]
+#[tauri::command]
+pub async fn caulker_build(
+    session: State<'_, Session>,
+    request: logic::caulker::LevelRequest,
+) -> Result<logic::caulker::LevelOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::caulker::build(&user_id, request).await
+}
+
+/// Auth RPC: the mesh-conditioning lane — a stored mesh (or a scripted fixture)
+/// through repair/retopo/UV/LOD/hull steps to an exported asset in the Library.
+#[cfg(feature = "hullyeah")]
+#[tauri::command]
+pub async fn hullyeah_optimize(
+    session: State<'_, Session>,
+    request: logic::hullyeah::MeshRequest,
+) -> Result<logic::hullyeah::MeshOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::hullyeah::condition(&user_id, request).await
+}
+
+/// Auth RPC: the procedural-world lane — a Rootcause-Pipe script to one exported
+/// world asset (terrain, flora, geology, atmosphere) in the Library.
+#[cfg(feature = "rootcause")]
+#[tauri::command]
+pub async fn rootcause_generate(
+    session: State<'_, Session>,
+    request: logic::rootcause::WorldRequest,
+) -> Result<logic::rootcause::WorldOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::rootcause::generate(&user_id, request).await
+}
+
+/// Auth RPC: the rigging-and-animation lane — a BoneDry-Pipe script (optionally
+/// over a mounted stored mesh) to a rigged, animated, linted export in the
+/// Library.
+#[cfg(feature = "bonedry")]
+#[tauri::command]
+pub async fn bonedry_animate(
+    session: State<'_, Session>,
+    request: logic::bonedry::RigRequest,
+) -> Result<logic::bonedry::RigOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::bonedry::animate(&user_id, request).await
+}
+
 /// ── App self-update (Android builds; sideload + Play channels) ─────────────
 /// Public ops — the check runs at launch, possibly before sign-in (same as
 /// the desktop updater plugin). `logic::update` owns manifest + download;
