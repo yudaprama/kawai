@@ -19,6 +19,9 @@
 //   cargo run --features jolteon --example jolteon_smoke -- --glb path/to/model.glb
 //   cargo run --features jolteon --example jolteon_smoke -- --glb path/to/model.glb --sheet turn6
 //   cargo run --features jolteon --example jolteon_smoke -- --res 1920x1080
+//   cargo run --features jolteon,bonedry --example jolteon_smoke -- --skinned
+//     (chains the rig lane: BoneDry exports a talking biped glb, the stills
+//      lane poses it at three clip times and proves the frames differ)
 
 fn main() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -33,6 +36,7 @@ struct Opts {
     frames: usize,
     resolution: Option<String>,
     sheet: Option<String>,
+    skinned: bool,
 }
 
 impl Opts {
@@ -42,6 +46,7 @@ impl Opts {
             frames: 1,
             resolution: None,
             sheet: None,
+            skinned: false,
         };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -52,6 +57,7 @@ impl Opts {
                 }
                 "--res" => opts.resolution = args.next(),
                 "--sheet" => opts.sheet = args.next(),
+                "--skinned" => opts.skinned = true,
                 other => {
                     eprintln!("unknown argument: {other}");
                     std::process::exit(2);
@@ -177,6 +183,93 @@ async fn run() {
             samples[0],
             samples[samples.len() - 1]
         );
+    }
+
+    // ── 4. the rigged chain: BoneDry clip → posed stills (needs "bonedry") ─
+    // BoneDry exports a talking biped (`media_rig_animate`'s exact shape),
+    // the stills tool poses the clip at three times, and the PNGs must
+    // differ — that is the pose-bake visibly moving the character.
+    #[cfg(feature = "bonedry")]
+    if opts.skinned {
+        let talker = kawai_lib::logic::bonedry::animate(
+            "smoke-user",
+            kawai_lib::logic::bonedry::RigRequest {
+                script: Some(
+                    r#"
+units("m")
+rig = biped_rig("villager", res=32, mode="cor")
+clip = rig | animate(name="talk", duration=3.0, fps=24, loop=true)
+  | idle_breathe(amp=1.0)
+  | blink_cycle(interval=1.2, duration=0.15)
+  | lip_sync("Selamat pagi, warga desa!", at=0.1, cps=12)
+"#
+                    .to_string(),
+                ),
+                file_id: None,
+                format: Some("glb".to_string()),
+                name: Some("talker".to_string()),
+                strict: Some(false),
+            },
+        )
+        .await
+        .expect("rig lane runs");
+        assert!(talker.ok, "rig issues: {:?}", talker.issues);
+        let rig_file = talker.file_id.clone();
+        println!(
+            "[jolteon_smoke] bonedry talker.glb stored as {rig_file} ({} frames)",
+            talker.clip_frames.unwrap_or_default()
+        );
+
+        let mut renders: Vec<(f64, String, Vec<u8>)> = Vec::new();
+        for at in [0.0_f64, 1.5, 2.9] {
+            let envelope = dispatch(
+                &toolset,
+                &opts,
+                serde_json::json!({ "fileId": rig_file, "at": at, "sheet": "off", "name": format!("pose-{at}") }),
+            )
+            .await;
+            assert_eq!(envelope["ok"], true, "issues: {}", envelope["issues"]);
+            assert_eq!(
+                envelope["posedAt"].as_f64(),
+                Some(at.clamp(0.0, 3.0)),
+                "the bake must report its sampled time"
+            );
+            let file_id = envelope["fileId"].as_str().expect("fileId").to_string();
+            let (_, bytes) = kawai_office::store::read_file("smoke-user", &file_id)
+                .unwrap_or_else(|e| panic!("{file_id} is not in the store: {e}"));
+            println!(
+                "[jolteon_smoke] pose at {at:>3.1}s → {} ({} ms, {} bytes)",
+                file_id,
+                envelope["elapsedMs"],
+                bytes.len()
+            );
+            renders.push((at, file_id, bytes));
+        }
+        // Three different times → three different images. A pose-bake that
+        // silently ignored `at` would produce byte-identical PNGs.
+        let (_, _, a) = &renders[0];
+        let (_, _, b) = &renders[1];
+        let (_, _, c) = &renders[2];
+        assert_ne!(a, b, "t=0.0 and t=1.5 rendered identical frames");
+        assert_ne!(b, c, "t=1.5 and t=2.9 rendered identical frames");
+        assert_ne!(a, c, "t=0.0 and t=2.9 rendered identical frames");
+
+        // A STATIC mesh ignores `at` — the mounted frame.glb path renders
+        // bind pose with posedAt null instead of failing.
+        let envelope = dispatch(
+            &toolset,
+            &opts,
+            serde_json::json!({
+                "script": r#"r = box(0.4, 0.4, 0.4) | mat("plain", base=(0.5,0.5,0.5))
+render(engine="fast", res=(320, 320), spp=4, strict=false)"#,
+            }),
+        )
+        .await;
+        assert!(envelope["posedAt"].is_null());
+    }
+    #[cfg(not(feature = "bonedry"))]
+    if opts.skinned {
+        panic!("--skinned needs --features jolteon,bonedry");
     }
 
     println!("[jolteon_smoke] OK");

@@ -44,6 +44,7 @@ pub struct RenderArgs {
     pub azimuth: Option<f32>,
     pub elevation: Option<f32>,
     pub sheet: Option<String>,
+    pub at: Option<f64>,
 }
 
 pub struct Render3dStillTool {
@@ -63,11 +64,16 @@ impl AgentTool for Render3dStillTool {
              \n\
              Two inputs, exactly one of:\n\
              • `fileId` — a stored 3D model (`.glb`/`.gltf`/`.obj`/`.stl`, e.g. the `.glb` that \
-             media_model3d_fetch saved). The tool imports it, lights it with the studio 3-point \
-             environment, auto-frames it, and also stores a 4-view contact sheet (front, side, \
-             top, three-quarter) so the mesh is verifiable from every side in one artifact. \
-             Optional: `resolution` (\"WIDTHxHEIGHT\", default 1280x720), `azimuth`/`elevation` \
-             (orbit degrees, default 22/18), `sheet` (\"4view\" | \"turn6\" | \"off\"), `name`.\n\
+             media_model3d_fetch saved, or a rigged one from media_rig_animate). The tool imports \
+             it, lights it with the studio 3-point environment, auto-frames it, and also stores a \
+             4-view contact sheet (front, side, top, three-quarter) so the mesh is verifiable from \
+             every side in one artifact. Optional: `resolution` (\"WIDTHxHEIGHT\", default \
+             1280x720), `azimuth`/`elevation` (orbit degrees, default 22/18), `sheet` (\"4view\" | \
+             \"turn6\" | \"off\"), `name`. For a RIGGED `.glb` (a media_rig_animate export with a \
+             clip), pass `at` — seconds into the animation — to pose the character mid-motion \
+             (walk cycle, facial morphs like jaw_open/blink all sampled); without it a rigged \
+             model renders in its bind pose. `posedAt` in the envelope confirms the bake \
+             happened; a static mesh ignores `at`. \n\
              • `script` — a complete Jolteon-Pipe scene, when you want to place, light or frame it \
              yourself (grammar below). Its camera IS the shot, so no contact sheet unless you ask \
              for one.\n\
@@ -149,6 +155,10 @@ impl AgentTool for Render3dStillTool {
                     "type": "string",
                     "enum": ["4view", "turn6", "off"],
                     "description": "Contact sheet to store beside the still: \"4view\" (front/side/top/three-quarter), \"turn6\" (turntable). Default \"4view\" for `fileId`, \"off\" for `script`."
+                },
+                "at": {
+                    "type": "number",
+                    "description": "Seconds into the rig's animation to pose the model at before rendering (fileId + .glb only). A rigged .glb (e.g. a BoneDry rig+clip export) renders its bind pose without this."
                 }
             }
         })
@@ -169,6 +179,7 @@ impl AgentTool for Render3dStillTool {
                 azimuth: args.azimuth,
                 elevation: args.elevation,
                 sheet: args.sheet,
+                at: args.at,
             },
         )
         .await
@@ -226,6 +237,7 @@ fn envelope(outcome: &StillOutcome) -> String {
             })
             .collect::<Vec<_>>(),
         "sheetError": outcome.sheet_error,
+        "posedAt": outcome.posed_at,
         "note": note,
     })
     .to_string()
@@ -306,6 +318,7 @@ mod tests {
             script: "import(\"/tmp/exeter_library.glb\", as=\"hero\")".to_string(),
             sheets: Vec::new(),
             sheet_error: None,
+            posed_at: None,
         };
         let body: Value = serde_json::from_str(&envelope(&outcome)).expect("valid json");
         assert_eq!(body["kind"], "media_3d");
@@ -318,6 +331,7 @@ mod tests {
         assert_eq!(body["issues"][0], "NOISE_OK: unconverged frame (noise_p95=0.176 > 0.100)");
         assert_eq!(body["sheets"].as_array().map(Vec::len), Some(0));
         assert!(body["sheetError"].is_null());
+        assert!(body["posedAt"].is_null(), "no bake, no posedAt");
         assert!(body["note"].as_str().unwrap().contains("Library"));
         assert!(body["script"].as_str().unwrap().contains("import("));
 
@@ -352,11 +366,13 @@ mod tests {
                 file_name: "exeter_library-4view.png".to_string(),
             }],
             sheet_error: None,
+            posed_at: Some(1.5),
         };
         let body: Value = serde_json::from_str(&envelope(&outcome)).expect("valid json");
         assert_eq!(body["sheets"][0]["kind"], "4view");
         assert_eq!(body["sheets"][0]["fileId"], "doc_p2");
         assert_eq!(body["sheets"][0]["fileName"], "exeter_library-4view.png");
+        assert_eq!(body["posedAt"], 1.5, "a bake reports its sampled time");
         assert!(body["note"].as_str().unwrap().contains("kawai-file://doc_p2"));
 
         let mut broken = outcome.clone();

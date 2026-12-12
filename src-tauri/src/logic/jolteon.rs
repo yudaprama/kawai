@@ -38,6 +38,8 @@ use jolteon_dsl::Session;
 use kawai_office::store::{self, ArtifactKind, OfficeFile};
 use serde::Deserialize;
 
+use crate::logic::glb_pose;
+
 /// Default frame size. Jolteon's own default is 512×512 — a thumbnail.
 pub const DEFAULT_RESOLUTION: (u32, u32) = (1280, 720);
 
@@ -84,6 +86,12 @@ pub struct StillRequest {
     /// for a stored model (a mesh is what benefits from every side) and
     /// `"off"` for an authored script (its camera IS the shot).
     pub sheet: Option<String>,
+    /// Pose a rigged `.glb` (a BoneDry rig+clip export) at this many seconds
+    /// into its animation before rendering: the skin, the clip channels and
+    /// the facial morph weights are sampled and baked into the imported
+    /// vertices. `None` renders the bind pose. Only the `fileId` path honours
+    /// it, and only for `.glb` sources.
+    pub at: Option<f64>,
 }
 
 /// One stored contact sheet — every angle of the same scene in one PNG.
@@ -119,6 +127,10 @@ pub struct StillOutcome {
     pub sheets: Vec<Sheet>,
     /// Why the requested contact sheet is missing, when it failed.
     pub sheet_error: Option<String>,
+    /// The time the rigged model was posed at, when a bake actually happened.
+    /// `None` = bind pose (no `at` requested, or the glb carries no skin and
+    /// no animation to pose).
+    pub posed_at: Option<f64>,
 }
 
 /// The lane's runtime gate: compiled in, and no web server in this process.
@@ -144,10 +156,25 @@ pub async fn render_still(user_id: &str, request: StillRequest) -> Result<StillO
     outcome
 }
 
-/// A validated request: the script to run, the stored-file name to derive an
+/// A validated request. A `script` runs verbatim; a stored model gets the
+/// generated import scene, optionally after a pose-bake (`at` seconds into
+/// the rig's clip — see `glb_pose`).
+enum SceneSource {
+    Script(String),
+    Model {
+        path: PathBuf,
+        width: u32,
+        height: u32,
+        azimuth: f32,
+        elevation: f32,
+        pose_at: Option<f64>,
+    },
+}
+
+/// A validated request: the scene to run, the stored-file name to derive an
 /// output name from, and the elapsed-time clock's origin.
 struct Prepared {
-    script: String,
+    scene: SceneSource,
     source: String,
     output_name: String,
     /// `None` = no sheet, else the `export_contact_sheet` kind.
@@ -170,8 +197,14 @@ fn prepare(user_id: &str, request: &StillRequest) -> Result<Prepared, String> {
                     script.len()
                 ));
             }
+            if request.at.is_some() {
+                return Err(
+                    "`at` poses a stored rigged .glb (fileId) — a `script` render has nothing to pose"
+                        .to_string(),
+                );
+            }
             Ok(Prepared {
-                script: script.to_string(),
+                scene: SceneSource::Script(script.to_string()),
                 source: "script".to_string(),
                 output_name: output_name(request.name.as_deref(), None),
                 sheet: parse_sheet(request.sheet.as_deref(), false)?,
@@ -192,15 +225,21 @@ fn prepare(user_id: &str, request: &StillRequest) -> Result<Prepared, String> {
                     MESH_EXTENSIONS.join(" / ")
                 ));
             }
+            if request.at.is_some() && ext != "glb" {
+                return Err(format!(
+                    "`at` poses a rigged .glb — {file_id} is a .{ext}; pass the .glb twin"
+                ));
+            }
             let (width, height) = parse_resolution(request.resolution.as_deref())?;
             Ok(Prepared {
-                script: import_script(
-                    &path,
+                scene: SceneSource::Model {
+                    path,
                     width,
                     height,
-                    request.azimuth.unwrap_or(22.0),
-                    request.elevation.unwrap_or(18.0),
-                )?,
+                    azimuth: request.azimuth.unwrap_or(22.0),
+                    elevation: request.elevation.unwrap_or(18.0),
+                    pose_at: request.at,
+                },
                 source: format!("file:{file_id}"),
                 output_name: output_name(
                     request.name.as_deref(),
@@ -224,16 +263,41 @@ async fn render_in_dir(
     run_dir: &Path,
 ) -> Result<StillOutcome, String> {
     let png_path = run_dir.join("scene.png");
+    let posed_path = run_dir.join("posed.glb");
     let owner = user_id.to_string();
-    let script = prepared.script.clone();
     let output_name = prepared.output_name.clone();
     let sheet_kind = prepared.sheet;
     let started = std::time::Instant::now();
 
-    // Every step here is blocking (parse, render, PNG write, store import), so
-    // it runs on one blocking task — an `.await` between the render and the
-    // import would only park a tokio worker for nothing.
+    // Every step here is blocking (pose-bake, parse, render, PNG write, store
+    // import), so it runs on one blocking task — an `.await` between the bake
+    // and the render would only park a tokio worker for nothing.
     let rendered = tokio::task::spawn_blocking(move || -> Result<Stored, String> {
+        let (script, posed_at) = match prepared.scene {
+            SceneSource::Script(script) => (script, None),
+            SceneSource::Model { path, width, height, azimuth, elevation, pose_at } => {
+                // `at` bakes the rig's clip into the vertices before import;
+                // a glb without skin and animation keeps the original file —
+                // its bind pose IS its only pose, and `posed_at` stays None
+                // so the caller can tell the difference.
+                let (import_path, posed_at) = match pose_at {
+                    None => (path, None),
+                    Some(at) => {
+                        let bytes =
+                            std::fs::read(&path).map_err(|e| format!("gagal membaca model: {e}"))?;
+                        match glb_pose::bake(&bytes, at, None)? {
+                            None => (path, None),
+                            Some(bake) => {
+                                std::fs::write(&posed_path, &bake.glb)
+                                    .map_err(|e| format!("gagal menulis posed.glb: {e}"))?;
+                                (posed_path, Some(bake.seconds))
+                            }
+                        }
+                    }
+                };
+                (import_script(&import_path, width, height, azimuth, elevation)?, posed_at)
+            }
+        };
         let mut session = Session::new();
         let eval = session.eval_to_png_auto(&script, false, &png_path)?;
         if !eval.rendered {
@@ -283,12 +347,14 @@ async fn render_in_dir(
         };
         Ok(Stored {
             file,
+            script,
             summary: eval.summary,
             ok: eval.ok,
             width: session.config.width,
             height: session.config.height,
             sheets,
             sheet_error,
+            posed_at,
         })
     })
     .await
@@ -305,20 +371,25 @@ async fn render_in_dir(
         ok: rendered.ok,
         report,
         issues,
-        script: prepared.script,
+        script: rendered.script,
         sheets: rendered.sheets,
         sheet_error: rendered.sheet_error,
+        posed_at: rendered.posed_at,
     })
 }
 
 struct Stored {
     file: OfficeFile,
+    /// The script that actually ran (authored, or the generated import —
+    /// against `posed.glb` when a bake happened).
+    script: String,
     summary: String,
     ok: bool,
     width: u32,
     height: u32,
     sheets: Vec<Sheet>,
     sheet_error: Option<String>,
+    posed_at: Option<f64>,
 }
 
 /// The generated scene for a stored mesh: load it, light it with the studio

@@ -684,6 +684,11 @@ pub mod manimgx_tools;
 pub mod jolteon;
 #[cfg(feature = "jolteon")]
 pub mod jolteon_tools;
+/// Pose-bake for rigged `.glb` inputs: samples a skin + animation clip +
+/// facial morph weights at `t` seconds into a posed static glb, so the 3D
+/// stills lane can render a BoneDry rig mid-motion instead of its bind pose.
+#[cfg(feature = "jolteon")]
+pub mod glb_pose;
 // The solid-modeling lane of the Generator panel: a polyhedral CAD kernel and
 // its scripting language turn a script into a real solid, lint it, and export
 // STEP/3MF/STL/OBJ/GLB into the office Library. Desktop-only at RUNTIME
