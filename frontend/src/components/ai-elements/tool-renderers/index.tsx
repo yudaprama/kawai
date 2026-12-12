@@ -40,6 +40,9 @@ import { renderMedia3d } from "./media-3d";
 import { renderMedia3dModel } from "./media-3d-model";
 import { renderMediaLevel } from "./media-level";
 import { renderMediaMesh } from "./media-mesh";
+import { renderMediaVector } from "./media-vector";
+import { renderMediaWorld } from "./media-world";
+import { renderMediaRig } from "./media-rig";
 import { renderMediaStoryboard } from "./media-storyboard";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
@@ -169,6 +172,9 @@ const registry: Record<string, ToolRenderer> = {
   media_3d_model: renderMedia3dModel,
   media_level_design: renderMediaLevel,
   media_mesh_optimize: renderMediaMesh,
+  media_vector_draw: renderMediaVector,
+  media_world_generate: renderMediaWorld,
+  media_rig_animate: renderMediaRig,
   media_storyboard: renderMediaStoryboard,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench

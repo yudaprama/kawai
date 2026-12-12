@@ -23,6 +23,9 @@ import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/m
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
+import { renderMediaVector } from "@/components/ai-elements/tool-renderers/media-vector";
+import { renderMediaWorld } from "@/components/ai-elements/tool-renderers/media-world";
+import { renderMediaRig } from "@/components/ai-elements/tool-renderers/media-rig";
 
 /**
  * The registry gate: every tool kawai can dispatch in a plan must CLAIM its
@@ -1268,6 +1271,581 @@ describe("dispatch gate: media_mesh_optimize claims its mesh", () => {
     expect(renderMediaMesh({ kind: "media_level", fileId: "doc_x" })).toBeNull();
     expect(renderMediaMesh({ kind: "media_mesh" })).toBeNull();
     expect(renderMediaMesh({ ...MEDIA_MESH_OK, uv: null })).not.toBeNull();
+  });
+});
+
+/** media_vector_draw envelope, verbatim from the Clipen lane
+ *  (`src-tauri/src/logic/clipen_tools.rs`). */
+const MEDIA_VECTOR_SVG = {
+  kind: "media_vector",
+  lane: "2d",
+  engine: "Clipen",
+  fileId: "f97113190417257000-0000",
+  fileName: "plate.svg",
+  format: "svg",
+  bytes: 574,
+  imported: null,
+  ok: true,
+  artboard: { height: 600.0, units: "px", width: 800.0 },
+  elapsedMs: 2.8040000000000003,
+  issues: [],
+  note: "Gambar tersimpan di Library — sisipkan ke dokumen dengan kawai-file://f97113190417257000-0000.",
+  raster: null,
+  script: "r = rect(120, 80)\nc = circle(40) | move(60, 40)\nshape = r | union(c)",
+  shapes: 3,
+  text: "",
+};
+
+/** The same lane exported to raster: the artboard is still 800 × 600 px, but
+ *  the `png` the engine wrote is 1365 × 1024 — derived from the artboard
+ *  aspect, not from the rect that was drawn. */
+const MEDIA_VECTOR_RASTER = {
+  kind: "media_vector",
+  lane: "2d",
+  engine: "Clipen",
+  fileId: "f97113190760726000-0001",
+  fileName: "plate-raster.png",
+  format: "png",
+  bytes: 5592557,
+  imported: null,
+  ok: true,
+  artboard: { height: 600.0, units: "px", width: 800.0 },
+  elapsedMs: 343.230584,
+  issues: [],
+  note: "Gambar tersimpan di Library — sisipkan ke dokumen dengan kawai-file://f97113190760726000-0001.",
+  raster: "1365x1024",
+  script: "r = rect(240, 160)",
+  shapes: 1,
+  text: "",
+};
+
+/** The one Clipen outcome that stores a file and still fails: an open path has
+ *  no closed contour for the Forma bridge to extrude. */
+const MEDIA_VECTOR_FORMA_FAIL = {
+  kind: "media_vector",
+  lane: "2d",
+  engine: "Clipen",
+  fileId: "f97113363073875000-0001",
+  fileName: "open-profile.forma",
+  format: "forma",
+  bytes: 91,
+  imported: null,
+  ok: false,
+  artboard: { height: 600.0, units: "px", width: 800.0 },
+  elapsedMs: 0.276208,
+  issues: [
+    "no closed contour to extrude — the Forma bridge only exports closed shapes; close the path (`close()`, or end it where it started) and export again",
+  ],
+  note: "File tetap tersimpan di Library, tapi ada 1 masalah — baca `issues`, perbaiki `script` di bawah, lalu panggil ulang.",
+  raster: null,
+  script: "p = polyline([(0, 0), (40, 0), (40, 20)])",
+  shapes: 1,
+  text: "",
+};
+
+describe("dispatch gate: media_vector_draw claims its drawing", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_vector_draw", JSON.stringify(MEDIA_VECTOR_SVG));
+    expect(node, "media_vector_draw fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("SVG");
+    expect(markup).toContain("plate.svg");
+    expect(markup).toContain("800 × 600 px");
+    expect(markup).toContain("Exported");
+    expect(markup).toContain("Script (Clipen-Pipe)");
+  });
+
+  it("reports the raster a png export actually produced", () => {
+    const node = renderStepReport("media_vector_draw", JSON.stringify(MEDIA_VECTOR_RASTER));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("PNG");
+    expect(markup).toContain("1365 × 1024 px");
+  });
+
+  it("shows the repair signal when the forma bridge refused the drawing", () => {
+    const node = renderStepReport("media_vector_draw", JSON.stringify(MEDIA_VECTOR_FORMA_FAIL));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Needs attention");
+    expect(markup).toContain("no closed contour to extrude");
+    expect(markup).toContain("Extrusion profile");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_vector_draw", MEDIA_VECTOR_SVG)).not.toBeNull();
+    expect(renderMediaVector(MEDIA_VECTOR_SVG)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaVector({ kind: "media_rig", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaVector({ kind: "media_vector" })).toBeNull();
+    expect(renderMediaVector({ ...MEDIA_VECTOR_SVG, raster: "junk" })).not.toBeNull();
+  });
+});
+
+/** media_world_generate envelope, verbatim from the Rootcause lane
+ *  (`src-tauri/src/logic/rootcause_tools.rs`). One call exports ONE asset of a
+ *  coupled scene, so `assets` is what the run touched and `asset` is the one
+ *  that landed. */
+const MEDIA_WORLD_TREE = {
+  kind: "media_world",
+  lane: "world",
+  engine: "Rootcause",
+  fileId: "f97113191401966000-0002",
+  fileName: "valley.glb",
+  format: "glb",
+  bytes: 2016700,
+  ok: true,
+  asset: "pine",
+  assets: [
+    {
+      geometry_hash: "3cd87806335b2bd2",
+      name: "alpine",
+      seed: 42,
+      skin_joints: 0,
+      species: "terrain_alpine",
+      terrain_max_slope_deg: 68.71453857421875,
+      terrain_mean_svf: 0.7143691182136536,
+      terrain_relief_m: 171.8331756591797,
+      triangles: 7938,
+      vertices: 4096,
+      wood_nm: 0,
+    },
+    {
+      geometry_hash: "bfb5bbabe0d78af9",
+      name: "water",
+      seed: 42,
+      skin_joints: 0,
+      species: "hydro_water_network",
+      triangles: 4542,
+      vertices: 2780,
+      water_coverage_pct: 45.41015625,
+      wood_nm: 0,
+    },
+    {
+      geometry_hash: "675576d9683f353c",
+      moss_coverage_pct: 0.0,
+      name: "cliffs",
+      rock_boundary_edges: 0,
+      rock_t_terminations: 149,
+      seed: 42,
+      skin_joints: 0,
+      species: "cliffs_limestone",
+      triangles: 31892,
+      vertices: 15991,
+      wood_nm: 0,
+    },
+    {
+      eco_instances: 282,
+      geometry_hash: "77f5b4f931b55d9c",
+      name: "forest",
+      seed: 42,
+      skin_joints: 0,
+      species: "eco_temperate",
+      triangles: 10194,
+      vertices: 5788,
+      wood_nm: 0,
+    },
+    {
+      geometry_hash: "d40fa1896684bb20",
+      hsu_settled_error_m: 1.980453362193657e-6,
+      min_buckling_safety: 4.349999904632568,
+      name: "pine",
+      seed: 42,
+      skin_joints: 128,
+      species: "scots_pine",
+      triangles: 15728,
+      vertices: 16363,
+      wind_max_sway_m: 0.1554141640663147,
+      wood_nm: 0,
+    },
+  ],
+  elapsedMs: 639.7599590000001,
+  issues: [],
+  lint: [],
+  note: "Aset dunia tersimpan di Library — sisipkan dengan kawai-file://f97113191401966000-0002.",
+  script:
+    'units("m")\nseed(42)\ntarget("threejs")\nalpine = uplift_ridge(size=64, cell_m=5.0, peak_m=150.0, azimuth=28.0)\n  | erode_analytical(time_myr=0.85, stages=16)\n  | soil_creep(years=280.0)\n  | detail_zero_drift(amp_m=1.2)\nwater = water_network(terrain="alpine", river_thresh=0.032, lake_height_m=7.5)\ncliffs = extract_cliffs(terrain="alpine", lithology="limestone", min_slope=35.0, moss=0.45)\nforest = ecosystem(terrain="alpine", biome="temperate", years=65, cliffs="cliffs")\npine = tree(species="scots_pine", age=0.85, height=13.5)\n  | auto_rig(beam="habel", preload="sag_free", buckling_margin=4.0)\n  | wind(mode="pivot_painter_2", gust_mps=12.0)',
+  seed: 42,
+  skinJoints: 128,
+  species: "scots_pine",
+  stats: {
+    aabb_max: [8.3720121383667, 6.474249839782715, 15.065367698669434],
+    aabb_min: [-7.093853950500488, -6.642984390258789, -0.03606802970170975],
+    floating_leaves: {
+      floating_vertices: 0,
+      max_distance_to_skeleton_m: 1.5906846523284912,
+      total_foliage_vertices: 12960,
+    },
+    lod_ratios: [1.0],
+    silhouette_iou: null,
+    summary: {
+      geometry_hash: "d40fa1896684bb20",
+      hsu_settled_error_m: 1.980453362193657e-6,
+      min_buckling_safety: 4.349999904632568,
+      name: "pine",
+      seed: 42,
+      skin_joints: 128,
+      species: "scots_pine",
+      triangles: 15728,
+      vertices: 16363,
+      wind_max_sway_m: 0.1554141640663147,
+      wood_nm: 0,
+    },
+    wood_manifold: {
+      boundary_edges: 0,
+      degenerate_triangles: 0,
+      non_manifold_edges: 0,
+      triangles: 5360,
+      unique_edges: 8040,
+      winding_conflicts: 0,
+    },
+  },
+  target: "three_js",
+  terrain: null,
+  totalAssets: 5,
+  triangles: 15728,
+  vertices: 16363,
+};
+
+/** The terrain summary is the only camelCase block in this envelope; it is
+ *  present exactly when the run produced terrain as an asset. */
+const MEDIA_WORLD_TERRAIN = {
+  kind: "media_world",
+  lane: "world",
+  engine: "Rootcause",
+  fileId: "f97113191843980000-0003",
+  fileName: "ridge-diag.png",
+  format: "terrain_diag_png",
+  bytes: 1801472,
+  ok: true,
+  asset: "t",
+  assets: [
+    {
+      geometry_hash: "29777ad7e3d826ff",
+      name: "t",
+      seed: 42,
+      skin_joints: 0,
+      species: "terrain_alpine",
+      terrain_max_slope_deg: 74.69203186035156,
+      terrain_mean_svf: 0.7145451903343201,
+      terrain_relief_m: 155.3282470703125,
+      triangles: 7938,
+      vertices: 4096,
+      wood_nm: 0,
+    },
+  ],
+  elapsedMs: 440.444709,
+  issues: [],
+  lint: [],
+  note: "Aset dunia tersimpan di Library — sisipkan dengan kawai-file://f97113191843980000-0003.",
+  script: "t = uplift_ridge(size=64, cell_m=5.0, peak_m=120.0) | erode_analytical(time_myr=0.8)",
+  seed: 42,
+  skinJoints: 0,
+  species: "terrain_alpine",
+  stats: {
+    aabb_max: [157.5, 157.5, 155.3282470703125],
+    aabb_min: [-157.5, -157.5, 0.0],
+    floating_leaves: null,
+    lod_ratios: [1.0],
+    silhouette_iou: null,
+    summary: {
+      geometry_hash: "29777ad7e3d826ff",
+      name: "t",
+      seed: 42,
+      skin_joints: 0,
+      species: "terrain_alpine",
+      terrain_max_slope_deg: 74.69203186035156,
+      terrain_mean_svf: 0.7145451903343201,
+      terrain_relief_m: 155.3282470703125,
+      triangles: 7938,
+      vertices: 4096,
+      wood_nm: 0,
+    },
+    wood_manifold: {
+      boundary_edges: 0,
+      degenerate_triangles: 0,
+      non_manifold_edges: 0,
+      triangles: 0,
+      unique_edges: 0,
+      winding_conflicts: 0,
+    },
+  },
+  target: "three_js",
+  terrain: { maxSlopeDeg: 74.69203186035156, meanSvf: 0.7145451903343201, reliefM: 155.3282470703125 },
+  totalAssets: 1,
+  triangles: 7938,
+  vertices: 4096,
+};
+
+/** A single-asset scene with no terrain block at all. */
+const MEDIA_WORLD_GALE = {
+  kind: "media_world",
+  lane: "world",
+  engine: "Rootcause",
+  fileId: "f97113363293985000-0002",
+  fileName: "gale.glb",
+  format: "glb",
+  bytes: 2017872,
+  ok: true,
+  asset: "pine",
+  assets: [
+    {
+      geometry_hash: "e3a0f2ac355847b8",
+      hsu_settled_error_m: 4.805480102731963e-7,
+      min_buckling_safety: 4.34999942779541,
+      name: "pine",
+      seed: 7,
+      skin_joints: 128,
+      species: "scots_pine",
+      triangles: 15728,
+      vertices: 16363,
+      wind_max_sway_m: 0.4158630669116974,
+      wood_nm: 0,
+    },
+  ],
+  elapsedMs: 220.881709,
+  issues: [],
+  lint: [],
+  note: "Aset dunia tersimpan di Library — sisipkan dengan kawai-file://f97113363293985000-0002.",
+  script:
+    'units("m")\nseed(7)\ntarget("threejs")\npine = tree(species="scots_pine", age=0.85, height=60.0)\n  | wind(mode="pivot_painter_2", gust_mps=90.0)',
+  seed: 7,
+  skinJoints: 128,
+  species: "scots_pine",
+  stats: {
+    aabb_max: [19.683807373046875, 21.02840805053711, 63.56557083129883],
+    aabb_min: [-22.51536750793457, -24.11247444152832, -0.3279631733894348],
+    floating_leaves: {
+      floating_vertices: 0,
+      max_distance_to_skeleton_m: 1.579115390777588,
+      total_foliage_vertices: 12960,
+    },
+    lod_ratios: [1.0],
+    silhouette_iou: null,
+    summary: {
+      geometry_hash: "e3a0f2ac355847b8",
+      hsu_settled_error_m: 4.805480102731963e-7,
+      min_buckling_safety: 4.34999942779541,
+      name: "pine",
+      seed: 7,
+      skin_joints: 128,
+      species: "scots_pine",
+      triangles: 15728,
+      vertices: 16363,
+      wind_max_sway_m: 0.4158630669116974,
+      wood_nm: 0,
+    },
+    wood_manifold: {
+      boundary_edges: 0,
+      degenerate_triangles: 0,
+      non_manifold_edges: 0,
+      triangles: 5360,
+      unique_edges: 8040,
+      winding_conflicts: 0,
+    },
+  },
+  target: "three_js",
+  terrain: null,
+  totalAssets: 1,
+  triangles: 15728,
+  vertices: 16363,
+};
+
+describe("dispatch gate: media_world_generate claims its world", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_world_generate", JSON.stringify(MEDIA_WORLD_TREE));
+    expect(node, "media_world_generate fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("GLB");
+    expect(markup).toContain("valley.glb");
+    expect(markup).toContain("5 in the scene");
+    expect(markup).toContain("scots_pine");
+    expect(markup).toContain("Script (Rootcause-Pipe)");
+    expect(markup).toContain("Engine stats");
+  });
+
+  it("leads with the terrain when the run produced one", () => {
+    const node = renderStepReport("media_world_generate", JSON.stringify(MEDIA_WORLD_TERRAIN));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("TERRAIN_DIAG_PNG");
+    expect(markup).toContain("ridge-diag.png");
+    expect(markup).toContain("Terrain");
+    expect(markup).toContain("155.328247 m relief");
+  });
+
+  it("renders a single-asset scene with no terrain block", () => {
+    const node = renderStepReport("media_world_generate", JSON.stringify(MEDIA_WORLD_GALE));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("gale.glb");
+    expect(markup).toContain("1 in the scene");
+    expect(markup).toContain("0.415863 m sway");
+    expect(markup).not.toContain("Terrain");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_world_generate", MEDIA_WORLD_TREE)).not.toBeNull();
+    expect(renderMediaWorld(MEDIA_WORLD_TREE)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaWorld({ kind: "media_vector", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaWorld({ kind: "media_world" })).toBeNull();
+    expect(renderMediaWorld({ ...MEDIA_WORLD_TREE, stats: {} })).not.toBeNull();
+  });
+});
+
+/** media_rig_animate envelope, verbatim from the BoneDry lane
+ *  (`src-tauri/src/logic/bonedry_tools.rs`). `totalMassKg` is the engine's own
+ *  naive volume × density estimate, not a weighing. */
+const MEDIA_RIG_GEARBOX = {
+  kind: "media_rig",
+  lane: "rig",
+  engine: "BoneDry",
+  fileId: "f97113191866594000-0004",
+  fileName: "gearbox.glb",
+  format: "glb",
+  bytes: 24272,
+  imported: null,
+  ok: true,
+  clipFrames: 61,
+  clipName: "spin",
+  domain: "3d",
+  elapsedMs: 21.726,
+  extraFiles: [],
+  issues: [],
+  joints: 2,
+  links: 3,
+  lint: [],
+  loops: 0,
+  maxLoopResidualM: 0.0,
+  note: "Rig/animasi tersimpan di Library — sisipkan dengan kawai-file://f97113191866594000-0004.",
+  script:
+    'units("m")\nrig = part_gear("drive_gear", teeth=24, module=4.0, thickness=12.0, at=(0,0,0.048))\n  | part_gear("pinion_gear", teeth=12, module=4.0, thickness=12.0, at=(0.09,0,0.048))\n  | part_box("base", size=(0.2,0.12,0.02), at=(0.045,0,0.01))\n  | rig_from_parts(root="base", name="gearbox", density=7850)\n  | joint("j_drive", parent="base", child="drive_gear", type="hinge", anchor=(0,0,0.048), axis=(0,0,1))\n  | joint("j_pinion", parent="base", child="pinion_gear", type="hinge", anchor=(0.09,0,0.048), axis=(0,0,1))\n  | gear_couple("mesh", master="j_drive", slave="j_pinion", ratio=-2.0)\nclip = rig | animate(name="spin", duration=2.0, fps=30, loop=true)\n  | actuate("j_drive", from=0, to=360, continuous=true)\n  | lint(swept_collision=true)',
+  skinRefine: [],
+  totalMassKg: 803084829.0682298,
+};
+
+/** The same rig with no clip: every clip field is null, never absent. */
+const MEDIA_RIG_STATIC = {
+  kind: "media_rig",
+  lane: "rig",
+  engine: "BoneDry",
+  fileId: "f97113191869052000-0005",
+  fileName: "gearbox-static.glb",
+  format: "glb",
+  bytes: 17380,
+  imported: null,
+  ok: true,
+  clipFrames: null,
+  clipName: null,
+  domain: "3d",
+  elapsedMs: 1.822,
+  extraFiles: [],
+  issues: [],
+  joints: 1,
+  links: 3,
+  lint: [],
+  loops: 0,
+  maxLoopResidualM: null,
+  note: "Rig/animasi tersimpan di Library — sisipkan dengan kawai-file://f97113191869052000-0005.",
+  script:
+    'units("m")\nrig = part_gear("drive_gear", teeth=24, module=4.0, thickness=12.0, at=(0,0,0.048))\n  | part_gear("pinion_gear", teeth=12, module=4.0, thickness=12.0, at=(0.09,0,0.048))\n  | part_box("base", size=(0.2,0.12,0.02), at=(0.045,0,0.01))\n  | rig_from_parts(root="base", name="gearbox", density=7850)\n  | joint("j_drive", parent="base", child="drive_gear", type="hinge", anchor=(0,0,0.048), axis=(0,0,1))',
+  skinRefine: [],
+  totalMassKg: 803084829.0682298,
+};
+
+/** The 2D lane: a spritesheet plus its atlas, and the warning lint findings a
+ *  walk cycle earns when the feet slide — `ok` stays true. */
+const MEDIA_RIG_2D = {
+  kind: "media_rig",
+  lane: "rig",
+  engine: "BoneDry",
+  fileId: "f97113364037144000-0005",
+  fileName: "hero-walk.png",
+  format: "spritesheet_png",
+  bytes: 29703,
+  imported: null,
+  ok: true,
+  clipFrames: 25,
+  clipName: "walk",
+  domain: "2d",
+  elapsedMs: 182.382667,
+  extraFiles: [{ fileId: "f97113364037501000-0006", fileName: "hero-walk-bonedry-out.atlas.json" }],
+  issues: [],
+  joints: 12,
+  links: 13,
+  lint: [
+    {
+      code: "FOOT_SLIDE_2D",
+      links: ["foot_L"],
+      message: "Foot 'foot_L' slides at 1.182 m/s during ground stance (limit 0.200 m/s)",
+      severity: "warning",
+      time_range: [0.0, 1.0],
+    },
+    {
+      code: "FOOT_SLIDE_2D",
+      links: ["foot_R"],
+      message: "Foot 'foot_R' slides at 1.182 m/s during ground stance (limit 0.200 m/s)",
+      severity: "warning",
+      time_range: [0.0, 1.0],
+    },
+  ],
+  loops: 0,
+  maxLoopResidualM: 0.0,
+  note: "Rig/animasi tersimpan di Library — sisipkan dengan kawai-file://f97113364037144000-0005.",
+  script:
+    'units("px", ppu=100)\nrig = biped_2d("hero")\nclip = rig | animate(name="walk", duration=1.0, fps=24, loop=true)\n  | walk_cycle(stride=0.9, speed=1.2)\n  | lint(swept_collision=true, foot_slide=true, skin_collapse=true)',
+  skinRefine: [],
+  totalMassKg: 50.34012864070162,
+};
+
+describe("dispatch gate: media_rig_animate claims its rig", () => {
+  it("renders a card, never the fallback", () => {
+    const node = renderStepReport("media_rig_animate", JSON.stringify(MEDIA_RIG_GEARBOX));
+    expect(node, "media_rig_animate fell through to the generic fallback").not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("GLB");
+    expect(markup).toContain("gearbox.glb");
+    expect(markup).toContain("spin");
+    expect(markup).toContain("61 frames");
+    expect(markup).toContain("3 links");
+    expect(markup).toContain("Script (BoneDry-Pipe)");
+  });
+
+  it("says Static when the rig carries no clip", () => {
+    const node = renderStepReport("media_rig_animate", JSON.stringify(MEDIA_RIG_STATIC));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Static");
+    expect(markup).not.toContain("frames");
+  });
+
+  it("shows the lint findings and the artifacts stored beside the sheet", () => {
+    const node = renderStepReport("media_rig_animate", JSON.stringify(MEDIA_RIG_2D));
+    expect(node).not.toBeNull();
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("SPRITESHEET_PNG");
+    expect(markup).toContain("hero-walk.png");
+    expect(markup).toContain("FOOT_SLIDE_2D");
+    expect(markup).toContain("warning");
+    expect(markup).toContain("0–1 s");
+    expect(markup).toContain("Also stored");
+    expect(markup).toContain("hero-walk-bonedry-out.atlas.json");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_rig_animate", MEDIA_RIG_GEARBOX)).not.toBeNull();
+    expect(renderMediaRig(MEDIA_RIG_GEARBOX)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaRig({ kind: "media_world", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaRig({ kind: "media_rig" })).toBeNull();
+    expect(renderMediaRig({ ...MEDIA_RIG_GEARBOX, lint: null })).not.toBeNull();
   });
 });
 

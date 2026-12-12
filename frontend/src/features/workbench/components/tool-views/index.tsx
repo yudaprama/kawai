@@ -86,6 +86,9 @@ import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/m
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
+import { renderMediaVector } from "@/components/ai-elements/tool-renderers/media-vector";
+import { renderMediaWorld } from "@/components/ai-elements/tool-renderers/media-world";
+import { renderMediaRig } from "@/components/ai-elements/tool-renderers/media-rig";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import {
   renderDataChart,
@@ -367,6 +370,9 @@ const registry: Record<string, StepView> = {
   media_3d_model: (p) => renderMedia3dModel(p),
   media_level_design: (p) => renderMediaLevel(p),
   media_mesh_optimize: (p) => renderMediaMesh(p),
+  media_vector_draw: (p) => renderMediaVector(p),
+  media_world_generate: (p) => renderMediaWorld(p),
+  media_rig_animate: (p) => renderMediaRig(p),
   media_storyboard: (p) => renderMediaStoryboard(p),
   speech_synthesize: (p) => renderSpeechAudio(p),
 
