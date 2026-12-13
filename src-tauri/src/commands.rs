@@ -1424,17 +1424,16 @@ pub async fn manimgx_setup(
 
 /// Locate (or install) the ffmpeg sidecar and answer its version — a stream
 /// only for shape parity with `manimgx_setup`; one locate pass, no downloads
-/// yet. Desktop-only: no web route (the lane has no web surface, same
-/// deliberate break as the other local media lanes).
-#[cfg(feature = "jolteon")]
+/// yet. No web route (the lane has no web surface, the same deliberate break
+/// as the other local media lanes). Compiles everywhere like `tts_available`;
+/// the runtime gate answers per process.
 #[tauri::command]
 pub async fn ffmpeg_status() -> Result<logic::ffmpeg::FfmpegStatus, String> {
     Ok(logic::ffmpeg::status().await)
 }
 
 /// Install the sidecar into `<data_root>/ffmpeg/bin/` from the first working
-/// candidate, writing the `installed.json` marker. Desktop-only, no web route.
-#[cfg(feature = "jolteon")]
+/// candidate, writing the `installed.json` marker. No web route.
 #[tauri::command]
 pub async fn ffmpeg_setup(
     stream_id: String,
@@ -1452,9 +1451,9 @@ pub async fn ffmpeg_setup(
     .await
 }
 
-/// Encode a storyboard manifest into one MP4. Desktop-only: no web route —
-/// the lane composes jolteon + tts artifacts and runs beside the sidecar.
-#[cfg(feature = "jolteon")]
+/// Encode a storyboard manifest into one MP4. No web route — the lane
+/// composes Library artifacts and (on desktop) the sidecar; on Android the
+/// MediaCodec encoder slots in behind the same seam.
 #[tauri::command]
 pub async fn video_render(
     session: State<'_, Session>,

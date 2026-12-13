@@ -38,3 +38,8 @@
 # the cached-app freezer — a failure that only shows up after the app is
 # backgrounded mid-generation.
 -keep class pro.kawai.app.KawaiForeground { *; }
+# KawaiVideoEncoder (MediaCodec + MediaMuxer video lane): driven from Rust over
+# JNI by class and method name (load_class("pro/kawai/app/KawaiVideoEncoder") →
+# encode/poll/forget). Stripped from release builds the whole video lane would
+# fail its first encode — debug builds don't minify, so only release breaks.
+-keep class pro.kawai.app.KawaiVideoEncoder { *; }

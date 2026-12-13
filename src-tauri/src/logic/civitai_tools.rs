@@ -54,11 +54,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::logic::{civitai, local_auth, manimgx_tools};
+// The stills slice is the desktop renderer's; the storyboard + video slices
+// compile everywhere (the Jolteon call is gated inside the storyboard) and
+// their toolsets answer None where speech cannot run.
 #[cfg(feature = "jolteon")]
 use crate::logic::jolteon_tools;
-#[cfg(feature = "jolteon")]
 use crate::logic::storyboard_tools;
-#[cfg(feature = "jolteon")]
 use crate::logic::video_tools;
 #[cfg(feature = "sculta")]
 use crate::logic::sculta_tools;
@@ -1013,11 +1014,9 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut stills) = jolteon_tools::toolset(user_id) {
         set.merge(&mut stills);
     }
-    #[cfg(feature = "jolteon")]
     if let Some(mut story) = storyboard_tools::toolset(user_id) {
         set.merge(&mut story);
     }
-    #[cfg(feature = "jolteon")]
     if let Some(mut clips) = video_tools::toolset(user_id) {
         set.merge(&mut clips);
     }

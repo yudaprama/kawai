@@ -2253,16 +2253,14 @@ fn plan_core_tools() -> Vec<&'static str> {
     let mut tools = PLAN_CORE_TOOLS.to_vec();
     #[cfg(all(feature = "tts", feature = "office"))]
     tools.push(crate::logic::tts_tools::SPEECH_TOOL);
-    // The storyboard lane: like `speech_synthesize` it has no catalog row —
-    // the catalog-seed build skips the TTS/MNN link, and the tool needs the
-    // jolteon renderer besides. The registry filter downstream drops the name
-    // where this build carries neither lane.
-    #[cfg(all(feature = "jolteon", feature = "tts", feature = "office"))]
+    // The storyboard + video lanes: like `speech_synthesize` they have no
+    // catalog row — the catalog-seed build skips the TTS/MNN link. Both now
+    // ride the speech gate (image shots run anywhere speech runs; render
+    // shots additionally require the desktop renderer at CALL time), so the
+    // cfg here follows the speech tool's.
+    #[cfg(all(feature = "tts", feature = "office"))]
     tools.push(crate::logic::storyboard_tools::STORY_TOOL);
-    // The video lane: encodes a storyboard manifest — needs the same build
-    // features as the storyboard plus the provisioned sidecar (the toolset
-    // gate answers per-device), so it rides the same no-catalog-row path.
-    #[cfg(all(feature = "jolteon", feature = "tts", feature = "office"))]
+    #[cfg(all(feature = "tts", feature = "office"))]
     tools.push(crate::logic::video_tools::VIDEO_TOOL);
     tools
 }

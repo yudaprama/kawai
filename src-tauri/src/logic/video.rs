@@ -134,10 +134,11 @@ pub fn render_stream(user_id: &str, request: VideoRequest) -> impl Stream<Item =
     }
 }
 
-/// The video composes the storyboard lane's products (stills + narration), so
-/// it runs exactly where the storyboard can.
+/// Video composition requires both an available storyboard lane and an encoder
+/// backend. The desktop backend is the FFmpeg sidecar; Android gains this once
+/// the MediaCodec implementation is wired behind `ffmpeg::supported()`.
 pub fn supported() -> bool {
-    storyboard::supported()
+    storyboard::supported() && ffmpeg::supported()
 }
 
 async fn run_video(

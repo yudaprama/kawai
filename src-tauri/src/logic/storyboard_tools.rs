@@ -1,20 +1,16 @@
 //! The storyboard lane's agent tool — `media_storyboard`.
 //!
-//! Same seam as the other local lanes: one call in, one flat `kind`-tagged
-//! envelope out, every artifact landed in the office Library. What makes this
-//! lane different: it COMPOSES two other lanes per shot — a posed Jolteon
-//! still (exactly the `media_3d_render` semantics, including `at` on a rigged
-//! `.glb`) and a Supertonic narration clip whose duration is the shot's
-//! screen time.
+//! One call in, one flat `kind`-tagged envelope out, every artifact landed in
+//! the office Library. Each shot combines a frame and a Supertonic narration
+//! clip whose duration determines the screen time. `imageFileId` reuses an
+//! existing Library image and works on Android; desktop-only sources (`fileId`
+//! or `script`) render a posed Jolteon still.
 //!
-//! * **No confirmation gate.** Every underlying lane is local and free; a
-//!   storyboard is a bounded batch of them.
-//! * **Runtime-gated twice over.** The renderer lane and on-device speech
-//!   must BOTH answer yes (`jolteon::supported() && tts::available()`);
-//!   the toolset is `None` anywhere either cannot run.
+//! * **No confirmation gate.** Every underlying lane is local and free.
+//! * **Runtime-gated by speech.** The toolset is available wherever local TTS
+//!   runs; render-source shots report a clear desktop-only error otherwise.
 //! * **No planner-catalog row.** Like `speech_synthesize`, this tool reaches
-//!   the planner through `supervisor::plan_core_tools` (the catalog-seed
-//!   build deliberately skips the TTS/MNN link).
+//!   the planner through `supervisor::plan_core_tools`.
 
 use std::time::Duration;
 
@@ -49,6 +45,9 @@ pub struct ShotArgs {
     pub narration: String,
     pub file_id: Option<String>,
     pub script: Option<String>,
+    /// An existing Library image used as the frame verbatim — the source that
+    /// also works where no desktop renderer exists (Android).
+    pub image_file_id: Option<String>,
     pub at: Option<f64>,
     pub azimuth: Option<f32>,
     pub elevation: Option<f32>,
@@ -66,39 +65,18 @@ impl AgentTool for StoryboardTool {
 
     fn description(&self) -> String {
         format!(
-            "Compose a narrated 3D STORYBOARD on this device: an ordered shot list where every \
-             shot is one rendered still plus one spoken narration clip — no cloud call, no cost. \
-             The narration's duration IS the shot's screen time, so the envelope reads back as a \
-             timed sequence ready for a video pass.\n\
+            "Compose a narrated STORYBOARD on this device: each shot combines one image and a spoken narration clip — no cloud call, no cost. The narration duration IS its screen time.\n\
              \n\
-             `shots` ({}–{} of them), each with:\n\
-             • `narration` — the spoken line (any language; ≤{} chars per shot, longer is cut). \
-             Required: a shot without narration is a still, not a story beat.\n\
-             • One render source, exactly like media_3d_render: `fileId` (a stored model; for a \
-             RIGGED .glb from media_rig_animate pass `at` — seconds into its clip — so the \
-             character is posed mid-motion, `posedAt` confirms the bake) OR `script` (a full \
-             Jolteon-Pipe scene; its camera IS the shot). Optional `azimuth`/`elevation` (orbit \
-             degrees, default 22/18).\n\
-             • `name` — a short shot label.\n\
-             Shared: `name` (story title), `resolution` (\"WIDTHxHEIGHT\", default 1280x720), \
-             `voice` (Supertonic M1–F5, default M1).\n\
+             `shots` ({}–{}), each requires `narration` (any language; ≤{} chars) and exactly one frame source: `imageFileId` (a Library PNG/JPEG/WebP — works on Android and never renders), or desktop-only `fileId` (stored model; rigged .glb plus `at` poses a clip), or desktop-only `script` (Jolteon-Pipe). `azimuth`/`elevation` apply only to a rendered model.\n\
              \n\
-             Keep it a STORYBOARD: {}–{} shots of one sentence each judge the story fastest; \
-             a full run finishes well inside {} s (each shot is a cold render plus synthesis).\n\
+             Shared: `name` (story title), `resolution` (rendered shots only, \"WIDTHxHEIGHT\", default 1280x720), `voice` (Supertonic M1–F5). A video requires all source frames to have identical even dimensions; it refuses a mismatch rather than stretching composition.\n\
              \n\
-             The envelope returns `shots[]` (`imageFileId`/`audioFileId`/`seconds`/`narration` \
-             each — play the audio inline from the card), `totalSeconds`, `fileId` (a markdown \
-             index document in the Library), `manifestFileId` (the machine-readable manifest — \
-             hand THAT to media_video_render to encode the whole story into one MP4) and \
-             `issues[]` naming any shot that failed with its \
-             repair — failed shots are skipped, never fatal, so fix and re-run those only. \
-             `ok:false` with an empty `shots[]` means every shot failed.",
+             Keep it a STORYBOARD: {}–{} short shots. The envelope returns `shots[]` (`imageFileId`/`audioFileId`/`seconds`/`narration`), `totalSeconds`, `fileId` (markdown index), and `manifestFileId` — hand the manifest to media_video_render. Failed shots are listed in `issues[]` and skipped, so repair and re-run only those.",
             1,
             storyboard::MAX_SHOTS,
             storyboard::MAX_SHOT_CHARS,
             3,
             storyboard::MAX_SHOTS,
-            TOOL_BUDGET.as_secs(),
         )
     }
 
@@ -113,11 +91,12 @@ impl AgentTool for StoryboardTool {
                         "properties": {
                             "name": { "type": "string", "description": "Short shot label; defaults to shot-N." },
                             "narration": { "type": "string", "description": "The spoken line for this shot (≤600 chars)." },
-                            "fileId": { "type": "string", "description": "Stored model to render (.glb/.gltf/.obj/.stl); a rigged .glb + `at` renders a mid-clip pose." },
-                            "script": { "type": "string", "description": "A full Jolteon-Pipe scene. Mutually exclusive with fileId." },
-                            "at": { "type": "number", "description": "Seconds into the rig's animation to pose at (fileId + .glb only)." },
-                            "azimuth": { "type": "number", "description": "Orbit angle degrees (default 22)." },
-                            "elevation": { "type": "number", "description": "Camera elevation degrees (default 18)." }
+                            "imageFileId": { "type": "string", "description": "Existing Library PNG/JPEG/WebP used verbatim as the shot frame; works on Android. Mutually exclusive with fileId and script." },
+                            "fileId": { "type": "string", "description": "Desktop only: stored model to render (.glb/.gltf/.obj/.stl); a rigged .glb + `at` renders a mid-clip pose." },
+                            "script": { "type": "string", "description": "Desktop only: a full Jolteon-Pipe scene. Mutually exclusive with imageFileId and fileId." },
+                            "at": { "type": "number", "description": "Seconds into the rig's animation to pose at (desktop fileId + .glb only)." },
+                            "azimuth": { "type": "number", "description": "Desktop model-render orbit angle degrees (default 22)." },
+                            "elevation": { "type": "number", "description": "Desktop model-render camera elevation degrees (default 18)." }
                         },
                         "required": ["narration"]
                     },
@@ -156,6 +135,7 @@ impl AgentTool for StoryboardTool {
                         narration: s.narration,
                         file_id: s.file_id,
                         script: s.script,
+                        image_file_id: s.image_file_id,
                         at: s.at,
                         azimuth: s.azimuth,
                         elevation: s.elevation,
@@ -191,9 +171,9 @@ fn envelope(outcome: &StoryboardOutcome) -> String {
     .to_string()
 }
 
-/// The generator toolset's storyboard slice, or `None` where the lane cannot
-/// run (no renderer, no on-device speech, or a web-bearing process). Never
-/// advertise a tool that can only fail.
+/// The generator toolset's storyboard slice, or `None` where on-device speech
+/// cannot run. Image-backed shots work there; per-shot desktop render sources
+/// explain their unavailable renderer instead of hiding the whole lane.
 pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if !storyboard::supported() {
         return None;
@@ -280,11 +260,11 @@ mod tests {
         assert!(body["note"].as_str().unwrap().contains("kawai-file://doc_s0"));
     }
 
-    /// The gate is the AND of both underlying lanes: never fails open where
-    /// either the renderer or speech cannot run.
+    /// Image-backed storyboard composition requires speech; the renderer is a
+    /// per-shot desktop-only requirement.
     #[test]
-    fn the_storyboard_slice_is_runtime_gated_on_both_lanes() {
-        let expected = crate::logic::jolteon::supported() && crate::logic::tts::available();
+    fn the_storyboard_slice_is_runtime_gated_on_speech() {
+        let expected = crate::logic::tts::available();
         assert_eq!(toolset("u").is_some(), expected);
         assert_eq!(storyboard::supported(), expected);
     }
@@ -309,7 +289,20 @@ mod tests {
             Some(1),
             "no shots is only an error at call time"
         );
+        assert_eq!(params["properties"]["shots"]["items"]["properties"]["imageFileId"]["type"], "string");
+        assert!(description.contains("imageFileId"), "{description}");
     }
+
+    #[test]
+    fn image_file_id_deserializes_into_a_shot() {
+        let args: StoryboardArgs = serde_json::from_value(json!({
+            "shots": [{ "narration": "gambar", "imageFileId": "doc_img" }]
+        }))
+        .expect("valid image-backed args");
+        assert_eq!(args.shots[0].image_file_id.as_deref(), Some("doc_img"));
+        assert!(args.shots[0].file_id.is_none());
+        assert!(args.shots[0].script.is_none());
+     }
 
     #[test]
     fn slugs_are_path_safe_and_never_empty() {

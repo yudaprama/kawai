@@ -1,39 +1,38 @@
-//! The storyboard lane — a shot list becomes a timed sequence of posed
-//! stills and narrated audio, all landing in the office Library.
+//! The storyboard lane — a shot list becomes a timed sequence of frames and
+//! narrated audio, all landing in the office Library.
 //!
-//! This is the composition step between the rig lane (BoneDry exports a
-//! rigged `.glb` with a clip) and a future video lane: each shot is one
-//! Jolteon still — posed at `at` seconds when the model is rigged (see
-//! `glb_pose`) or a hand-authored scene — plus one Supertonic narration clip
-//! whose duration IS the shot's screen time. The deliverable is a flat
-//! envelope of shots plus a small markdown index document in the Library, so
-//! the user can judge the story before any video encoding is decided.
-//!
-//! Runtime gate (`supported()`): the Jolteon lane must be linked AND on-device
-//! speech available — never a Cargo feature alone (a build can carry `desktop`
-//! and `web` at once, and `release-android` inherits `release-desktop`).
-//! `logic::tts::synthesize` compiles everywhere (a stub without the `tts`
-//! feature answers `FeatureDisabled`), so this module compiles in every
-//! jolteon build and simply answers no where TTS cannot run.
+//! An image frame (`imageFileId`) is reused verbatim and works wherever local
+//! speech works, including Android. Desktop builds additionally accept a
+//! Jolteon model or scene and render it into the frame. Every frame gets one
+//! Supertonic narration clip whose duration IS the shot's screen time. The
+//! deliverable is a flat envelope plus a markdown index and machine-readable
+//! manifest in the Library, so video encoding never re-renders the shots.
 
 use std::time::Instant;
 
 use serde::Deserialize;
 
-use crate::logic::{jolteon, tts};
+#[cfg(feature = "jolteon")]
+use crate::logic::jolteon;
+use crate::logic::tts;
 use kawai_office::store::{self, ArtifactKind};
 
 /// One still render per shot (a contact sheet would multiply the cost for
 /// information the shot card already carries: the image itself).
+#[cfg(feature = "jolteon")]
 const NO_SHEET: &str = "off";
 
-/// The lane's runtime gate: renderer linked, speech on-device, no web server.
+/// The lane's runtime gate: on-device speech, no web server. The RENDERER is
+/// per-shot, not per-lane: an image shot (`imageFileId` — any Library image,
+/// e.g. a Civitai result on Android) runs anywhere speech runs, while a
+/// render-source shot (`script`/`fileId` → Jolteon) additionally requires the
+/// desktop renderer and fails with a clear message elsewhere.
 pub fn supported() -> bool {
-    jolteon::supported() && tts::available()
+    tts::available()
 }
 
 pub const UNSUPPORTED_MESSAGE: &str =
-    "storyboard is not available in this build (needs the 3D renderer and on-device speech)";
+    "storyboard is not available in this build (needs on-device speech)";
 
 /// Hard shot cap. Each shot is a cold render (~1.5–2.5 s at 720p) plus a
 /// synthesis pass; eight is a scene, sixteen is a film — and the tool budget
@@ -70,10 +69,17 @@ pub struct ShotRequest {
     /// stills lane's job, not the storyboard's.
     pub narration: String,
     /// A stored model (`.glb`/`.gltf`/`.obj`/`.stl`); with `at`, a rigged
-    /// `.glb` is posed mid-clip. Mutually exclusive with `script`.
+    /// `.glb` is posed mid-clip. Requires the desktop renderer. Mutually
+    /// exclusive with `script` and `imageFileId`.
     pub file_id: Option<String>,
-    /// A full Jolteon-Pipe scene (its camera IS the shot).
+    /// A full Jolteon-Pipe scene (its camera IS the shot). Requires the
+    /// desktop renderer. Mutually exclusive with `fileId` and `imageFileId`.
     pub script: Option<String>,
+    /// Any image already in the Library (a Civitai result, an import) — the
+    /// shot's frame, verbatim, no render. The one source available where the
+    /// desktop renderer is absent (Android). Mutually exclusive with the
+    /// other two.
+    pub image_file_id: Option<String>,
     /// Seconds into the rig's clip to pose at (`fileId` + `.glb` only).
     pub at: Option<f64>,
     /// Orbit angle for the generated camera, degrees.
@@ -257,7 +263,47 @@ pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<Sto
     })
 }
 
-/// One shot = one posed still + one narration clip.
+/// One shot's frame source, resolved from the request's three mutually
+/// exclusive inputs.
+#[derive(Debug, Clone)]
+enum ShotSource {
+    /// A Library image, used verbatim — the only source on a host without the
+    /// desktop renderer.
+    Image { file_id: String },
+    /// A stored model rendered by Jolteon.
+    Model,
+    /// A Jolteon-Pipe scene.
+    Script,
+}
+
+fn shot_source(shot: &ShotRequest) -> Result<ShotSource, String> {
+    let given = [
+        shot.image_file_id.is_some(),
+        shot.file_id.is_some(),
+        shot.script.is_some(),
+    ];
+    let count = given.iter().filter(|p| **p).count();
+    if count == 0 {
+        return Err("no frame source — pass one of imageFileId / fileId / script".to_string());
+    }
+    if count > 1 {
+        return Err(
+            "exactly one frame source — imageFileId, fileId and script are mutually exclusive"
+                .to_string(),
+        );
+    }
+    if let Some(file_id) = &shot.image_file_id {
+        return Ok(ShotSource::Image {
+            file_id: file_id.clone(),
+        });
+    }
+    if shot.file_id.is_some() {
+        return Ok(ShotSource::Model);
+    }
+    Ok(ShotSource::Script)
+}
+
+/// One shot = one frame (rendered or picked) + one narration clip.
 async fn render_shot(
     user_id: &str,
     request: &StoryboardRequest,
@@ -270,23 +316,65 @@ async fn render_shot(
         return Err("narration is empty".to_string());
     }
     let (narration, truncated) = truncate_shot(narration);
+    let source = shot_source(shot)?;
 
-    // The still. `sheet` is off: the storyboard card IS the verification
-    // surface, and a 4-view sheet per shot would quadruple the render cost.
-    let still = jolteon::render_still(
-        user_id,
-        jolteon::StillRequest {
-            script: shot.script.clone(),
-            file_id: shot.file_id.clone(),
-            name: Some(artifact_stem.to_string()),
-            resolution: request.resolution.clone(),
-            azimuth: shot.azimuth,
-            elevation: shot.elevation,
-            sheet: Some(NO_SHEET.to_string()),
-            at: shot.at,
-        },
-    )
-    .await?;
+    let (image_file_id, image_file_name, width, height, posed_at) = match source {
+        ShotSource::Image { file_id } => {
+            // The frame IS the Library image — dims read from the bytes, no
+            // render, no renderer. Odd dimensions stay honest: the manifest
+            // carries them and the video lane refuses them with a pointer.
+            let (path, info) = store::resolve(user_id, &file_id)?;
+            let bytes =
+                std::fs::read(&path).map_err(|e| format!("gagal membaca gambar shot: {e}"))?;
+            let (width, height) = store::image_dimensions(&bytes)?;
+            (
+                file_id,
+                info.original_name,
+                width,
+                height,
+                None,
+            )
+        }
+        ShotSource::Model { .. } | ShotSource::Script { .. } => {
+            #[cfg(not(feature = "jolteon"))]
+            {
+                let _ = &request;
+                let _ = artifact_stem;
+                return Err(
+                    "render 3D hanya tersedia di aplikasi desktop — gunakan imageFileId \
+                     (gambar dari Library) untuk shot ini"
+                        .to_string(),
+                );
+            }
+            #[cfg(feature = "jolteon")]
+            {
+                // The still. `sheet` is off: the storyboard card IS the
+                // verification surface, and a 4-view sheet per shot would
+                // quadruple the render cost.
+                let still = jolteon::render_still(
+                    user_id,
+                    jolteon::StillRequest {
+                        script: shot.script.clone(),
+                        file_id: shot.file_id.clone(),
+                        name: Some(artifact_stem.to_string()),
+                        resolution: request.resolution.clone(),
+                        azimuth: shot.azimuth,
+                        elevation: shot.elevation,
+                        sheet: Some(NO_SHEET.to_string()),
+                        at: shot.at,
+                    },
+                )
+                .await?;
+                (
+                    still.file_id.clone(),
+                    still.file_name.clone(),
+                    still.width,
+                    still.height,
+                    still.posed_at,
+                )
+            }
+        }
+    };
 
     // The narration clip.
     let (samples, sample_rate) = tts::synthesize(&narration, request.voice.as_deref(), None)
@@ -309,11 +397,11 @@ async fn render_shot(
         narration: narration.to_string(),
         truncated,
         seconds,
-        posed_at: still.posed_at,
-        width: still.width,
-        height: still.height,
-        image_file_id: still.file_id,
-        image_file_name: still.file_name,
+        posed_at,
+        width,
+        height,
+        image_file_id,
+        image_file_name,
         audio_file_id: audio.id,
         audio_file_name: audio.original_name,
     })
@@ -384,4 +472,31 @@ pub(crate) fn slug(text: &str) -> String {
 
 fn format_seconds(seconds: f64) -> String {
     format!("{seconds:.1}")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shot(image_file_id: Option<&str>, file_id: Option<&str>, script: Option<&str>) -> ShotRequest {
+        ShotRequest {
+            narration: "line".to_string(),
+            image_file_id: image_file_id.map(str::to_string),
+            file_id: file_id.map(str::to_string),
+            script: script.map(str::to_string),
+            ..ShotRequest::default()
+        }
+    }
+
+    #[test]
+    fn image_source_is_valid_without_the_renderer() {
+        let source = shot_source(&shot(Some("doc_image"), None, None)).expect("image source");
+        assert!(matches!(source, ShotSource::Image { file_id } if file_id == "doc_image"));
+    }
+
+    #[test]
+    fn shot_requires_exactly_one_source() {
+        assert!(shot_source(&shot(None, None, None)).is_err());
+        assert!(shot_source(&shot(Some("doc_image"), Some("doc_model"), None)).is_err());
+        assert!(shot_source(&shot(Some("doc_image"), None, Some("scene()"))).is_err());
+    }
 }

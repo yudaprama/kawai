@@ -690,26 +690,26 @@ pub mod jolteon_tools;
 #[cfg(feature = "jolteon")]
 pub mod glb_pose;
 // The storyboard lane of the Generator panel: an ordered shot list becomes
-// posed Jolteon stills + Supertonic narration clips in the office Library —
-// the composition step between the rig lane and a future video lane. Runtime
-// gate is the AND of both lanes (`jolteon::supported() && tts::available()`),
-// so it compiles in every jolteon build and answers no where speech cannot.
-#[cfg(feature = "jolteon")]
+// frames + Supertonic narration clips in the office Library — the composition
+// step between the frame sources and the video lane. Runtime gate is
+// `tts::available()`: an image shot (`imageFileId`, e.g. a Civitai result on
+// Android) runs anywhere speech runs, while a render-source shot
+// (`script`/`fileId` → Jolteon) requires the desktop renderer and fails with
+// a clear message elsewhere. COMPILES EVERYWHERE (like `logic::tts`): the
+// Jolteon call is feature-gated inside, the runtime gate answers per process.
 pub mod storyboard;
-#[cfg(feature = "jolteon")]
 pub mod storyboard_tools;
-// The ffmpeg sidecar seam: candidates/status/setup for the pinned minimal
-// LGPL binary plus the single-pass encode — the ONLY module that touches the
-// encoder subprocess, so a future Android encoder (MediaCodec via JNI) slots
-// in behind the same call shape.
-#[cfg(feature = "jolteon")]
+// The video-encoder seam: the pinned minimal LGPL ffmpeg sidecar on desktop,
+// the platform MediaCodec + MediaMuxer backend (`video_encoder`) on Android —
+// both behind the one `encode` call shape. `ffmpeg` owns the sidecar
+// candidates/status/setup and the desktop encode; it delegates to
+// `video_encoder` on Android, where a sidecar cannot run.
 pub mod ffmpeg;
+pub mod video_encoder;
 // The video lane: a storyboard manifest becomes one MP4 (H.264 + AAC,
 // fast-start) in the office Library — the composition step after the
-// storyboard. Desktop-only at runtime, like the lanes it composes.
-#[cfg(feature = "jolteon")]
+// storyboard. Runtime gate = the storyboard's (speech; per-shot frame rules).
 pub mod video;
-#[cfg(feature = "jolteon")]
 pub mod video_tools;
 // The solid-modeling lane of the Generator panel: a polyhedral CAD kernel and
 // its scripting language turn a script into a real solid, lint it, and export

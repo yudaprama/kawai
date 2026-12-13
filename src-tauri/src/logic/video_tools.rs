@@ -25,8 +25,7 @@ use kawai_tools::{terr, AgentTool, ToolError, ToolSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::logic::video;
-use crate::logic::{ffmpeg, storyboard};
+use crate::logic::{ffmpeg, video};
 
 /// The video tool contributed to `builtin.generator`.
 pub const VIDEO_TOOL: &str = "media_video_render";
@@ -184,6 +183,7 @@ pub fn is_tool(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logic::storyboard;
     use serde_json::Value;
 
     fn outcome() -> video::VideoOutcome {

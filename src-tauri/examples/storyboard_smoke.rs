@@ -46,7 +46,7 @@ async fn main() {
 
     assert!(
         kawai_lib::logic::storyboard::supported(),
-        "the storyboard lane is not available in this build/host (needs jolteon + tts)"
+        "the storyboard lane is not available in this build/host (needs on-device speech)"
     );
 
     // The REAL agent toolset — the merge point, not the lane alone.
@@ -59,6 +59,7 @@ async fn main() {
     );
 
     // ── 1. the rigged shot, when bonedry is linked ─────────────────────────
+    #[cfg(feature = "bonedry")]
     let rig_file = if std::env::args().any(|a| a == "--rigged") {
         let talker = kawai_lib::logic::bonedry::animate(
             "smoke-user",
@@ -82,15 +83,24 @@ async fn main() {
     } else {
         None
     };
+    #[cfg(not(feature = "bonedry"))]
+    let rig_file: Option<String> = {
+        if std::env::args().any(|a| a == "--rigged") {
+            eprintln!("[storyboard_smoke] --rigged ignored: build with --features bonedry");
+        }
+        None
+    };
 
     // ── 2. a two-shot storyboard ───────────────────────────────────────────
     let mut shot_one = serde_json::json!({
         "name": "pembuka",
         "narration": "Selamat pagi, warga desa. Hari kita mulai dengan kabar baik.",
-        "at": 0.5,
     });
     if let Some(file_id) = &rig_file {
+        // `at` poses a stored rigged glb; a `script` render has nothing to
+        // pose, so the fallback path must leave it off.
         shot_one["fileId"] = serde_json::json!(file_id);
+        shot_one["at"] = serde_json::json!(0.5);
     } else {
         shot_one["script"] = serde_json::json!(
             "box(0.5, 0.5, 0.5) | mat(\"plain\", base=(0.4,0.6,0.4))\nrender(engine=\"fast\", res=(640, 360), spp=4, strict=false)"
@@ -155,7 +165,25 @@ async fn main() {
         );
     }
 
-    // ── 3. a failing shot is skipped, never fatal ──────────────────────────
+    // ── 3. a Library image is reused verbatim (the Android-capable path) ──
+    let source_image = shots[0]["imageFileId"].as_str().expect("source image id");
+    let image_only = dispatch(serde_json::json!({
+        "shots": [{
+            "name": "reuse",
+            "narration": "Gambar Library ini menjadi frame tanpa render ulang.",
+            "imageFileId": source_image,
+        }],
+        "name": "reuse-image",
+        "voice": "F1",
+    }))
+    .await
+    .expect("image-backed storyboard runs");
+    assert_eq!(image_only["ok"], true, "issues: {}", image_only["issues"]);
+    assert_eq!(image_only["shots"][0]["imageFileId"], source_image);
+    assert_eq!(image_only["shots"][0]["width"], shots[0]["width"]);
+    assert_eq!(image_only["shots"][0]["height"], shots[0]["height"]);
+    println!("[storyboard_smoke] Library image reused as an Android-capable shot ✓");
+ 
     let envelope = dispatch(serde_json::json!({
         "shots": [
             { "name": "mati", "narration": "shot ini gagal", "fileId": "doc_does_not_exist" },
@@ -186,7 +214,7 @@ async fn main() {
         envelope["issues"][0]
     );
 
-    // ── 4. the refusals ────────────────────────────────────────────────────
+    // ── 5. the refusals ────────────────────────────────────────────────────
     let refused = dispatch(serde_json::json!({ "shots": [] })).await;
     assert!(refused.is_err(), "an empty shot list is refused");
     let refused = dispatch(serde_json::json!({

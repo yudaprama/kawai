@@ -11,11 +11,58 @@
 //! produces (`scripts/ffmpeg/out/`, a compile-time path that only exists in a
 //! dev checkout). Recipe + source pins: `scripts/ffmpeg/LOCK`.
 //!
-//! Android: no sidecar there at all — Android 10+ W^X forbids `exec()` from
-//! app-writable dirs (the reason BoneDry is in-process), and the video lane
-//! has no renderer on Android anyway (Jolteon is omitted with the memory
-//! argument). The future mobile encoder is MediaCodec + MediaMuxer through the
-//! platform framework, behind the same call shape.
+//! Android: no sidecar there — Android 10+ W^X forbids `exec()` from
+//! app-writable dirs, so encoding goes through `logic::video_encoder` (the
+//! platform MediaCodec + MediaMuxer backend over JNI); image-backed
+//! storyboards need no encoder at all.
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
+/// Android MediaCodec accepts planar YUV420 (I420) frames; this pure-Rust
+/// conversion keeps PNG decode/frame preparation out of JNI and pins the
+/// chroma sampling contract on every host. The Android bridge consumes Y,
+/// then U, then V planes with 2×2 averaged chroma.
+// Only the Android encoder and the tests below call it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn rgba_to_i420(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
+        return Err(format!("I420 needs non-zero even dimensions, got {width}x{height}"));
+    }
+    let pixels = width as usize * height as usize;
+    if rgba.len() != pixels * 4 {
+        return Err(format!("RGBA byte length {} does not match {width}x{height}", rgba.len()));
+    }
+
+    let mut out = vec![0_u8; pixels + pixels / 2];
+    let (y_plane, chroma) = out.split_at_mut(pixels);
+    let (u_plane, v_plane) = chroma.split_at_mut(pixels / 4);
+    let w = width as usize;
+    let h = height as usize;
+    for row in 0..h {
+        for col in 0..w {
+            let base = (row * w + col) * 4;
+            let (r, g, b) = (rgba[base] as i32, rgba[base + 1] as i32, rgba[base + 2] as i32);
+            y_plane[row * w + col] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(0, 255) as u8;
+        }
+    }
+    for row in (0..h).step_by(2) {
+        for col in (0..w).step_by(2) {
+            let mut u_sum = 0_i32;
+            let mut v_sum = 0_i32;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let base = ((row + dy) * w + col + dx) * 4;
+                    let (r, g, b) = (rgba[base] as i32, rgba[base + 1] as i32, rgba[base + 2] as i32);
+                    u_sum += ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                    v_sum += ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                }
+            }
+            let at = (row / 2) * (w / 2) + col / 2;
+            u_plane[at] = (u_sum / 4).clamp(0, 255) as u8;
+            v_plane[at] = (v_sum / 4).clamp(0, 255) as u8;
+        }
+    }
+    Ok(out)
+}
 
 use std::path::{Path, PathBuf};
 
@@ -30,13 +77,14 @@ use tokio_util::sync::CancellationToken;
 pub const FFMPEG_TAG: &str = "n8.1";
 
 pub const UNSUPPORTED_MESSAGE: &str =
-    "Video hanya tersedia di aplikasi desktop — perangkat ini tidak bisa menjalankan encoder.";
+    "Video hanya tersedia di aplikasi desktop dan Android — perangkat ini tidak bisa menjalankan encoder.";
 
-/// The lane runs on desktop hosts only (runtime gate, not a Cargo feature —
-/// `release-android` inherits `release-desktop`, so a feature cannot express
-/// this).
+/// The lane runs wherever an encoder exists: desktop hosts use the pinned
+/// ffmpeg sidecar; Android uses the platform MediaCodec backend
+/// (`logic::video_encoder`). A Cargo feature cannot express this —
+/// `release-android` inherits `release-desktop`.
 pub fn supported() -> bool {
-    !cfg!(any(target_os = "android", target_os = "ios"))
+    !cfg!(any(target_os = "android", target_os = "ios")) || crate::logic::video_encoder::supported()
 }
 
 fn exe_name() -> &'static str {
@@ -100,7 +148,17 @@ pub struct FfmpegStatus {
 /// Cheap readiness for toolset construction: the marker plus the binary
 /// exist, or a dev candidate file exists. No subprocess.
 pub fn ready_fast() -> bool {
-    supported() && (installed_bin().exists() || dev_candidates().iter().any(|p| p.exists()))
+    if !supported() {
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    {
+        crate::logic::video_encoder::ready()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        installed_bin().exists() || dev_candidates().iter().any(|p| p.exists())
+    }
 }
 
 async fn version_of(bin: &Path) -> Result<String, String> {
@@ -129,6 +187,25 @@ pub async fn status() -> FfmpegStatus {
     if !supported() {
         return FfmpegStatus::default();
     }
+    #[cfg(target_os = "android")]
+    {
+        FfmpegStatus {
+            supported: true,
+            ready: crate::logic::video_encoder::ready(),
+            version: Some("platform:mediacodec".to_string()),
+            source: Some("platform".to_string()),
+            error: None,
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        status_sidecar().await
+    }
+}
+
+/// Desktop arm of [`status`]: probe the sidecar install.
+#[cfg(not(target_os = "android"))]
+async fn status_sidecar() -> FfmpegStatus {
     if marker_version().is_some() && installed_bin().exists() {
         return FfmpegStatus {
             supported: true,
@@ -212,6 +289,19 @@ pub async fn run_setup() -> Result<String, String> {
     if !supported() {
         return Err(UNSUPPORTED_MESSAGE.to_string());
     }
+    #[cfg(target_os = "android")]
+    {
+        Ok("platform:mediacodec".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        run_setup_sidecar().await
+    }
+}
+
+/// Desktop arm of [`run_setup`]: locate → install → verify the sidecar.
+#[cfg(not(target_os = "android"))]
+async fn run_setup_sidecar() -> Result<String, String> {
     let mut source: Option<(PathBuf, &'static str)> = None;
     if installed_bin().exists() {
         source = Some((installed_bin(), "installed"));
@@ -407,6 +497,24 @@ fn write_wav_pcm16(data: &[u8], rate: u32, channels: u16) -> Vec<u8> {
 /// returns the encoded bytes — the run dir (and the MP4 inside it) is swept
 /// on return, so the caller must store what it is handed.
 pub async fn encode(
+    spec: &EncodeSpec,
+    total_seconds: f64,
+    on_progress: impl Fn(u64, u64) + Send,
+    token: &CancellationToken,
+) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::logic::video_encoder::encode(spec, total_seconds, on_progress, token).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        encode_sidecar(spec, total_seconds, on_progress, token).await
+    }
+}
+
+/// Desktop arm of [`encode`]: run the pinned sidecar in a swept run dir.
+#[cfg(not(target_os = "android"))]
+async fn encode_sidecar(
     spec: &EncodeSpec,
     total_seconds: f64,
     on_progress: impl Fn(u64, u64) + Send,
@@ -626,4 +734,18 @@ mod tests {
         assert_eq!(escape_concat_path(Path::new("/a/b.png")), "'/a/b.png'");
         assert_eq!(escape_concat_path(Path::new("/a'c/b.png")), "'/a'\\''c/b.png'");
     }
+    #[test]
+    fn rgba_to_i420_is_planar_and_averages_chroma() {
+        let red = [255, 0, 0, 255];
+        let out = rgba_to_i420(&[red, red, red, red].concat(), 2, 2).unwrap();
+        assert_eq!(&out[..4], &[82, 82, 82, 82]);
+        assert_eq!(&out[4..], &[90, 240]);
+    }
+
+    #[test]
+    fn rgba_to_i420_refuses_odd_or_wrong_sized_frames() {
+        assert!(rgba_to_i420(&[], 1, 2).is_err());
+        assert!(rgba_to_i420(&[0; 15], 2, 2).is_err());
+    }
+
 }
