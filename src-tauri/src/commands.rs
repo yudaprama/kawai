@@ -1422,6 +1422,64 @@ pub async fn manimgx_setup(
     run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None, "provisioning the animation runtime").await
 }
 
+/// Locate (or install) the ffmpeg sidecar and answer its version — a stream
+/// only for shape parity with `manimgx_setup`; one locate pass, no downloads
+/// yet. Desktop-only: no web route (the lane has no web surface, same
+/// deliberate break as the other local media lanes).
+#[cfg(feature = "jolteon")]
+#[tauri::command]
+pub async fn ffmpeg_status() -> Result<logic::ffmpeg::FfmpegStatus, String> {
+    Ok(logic::ffmpeg::status().await)
+}
+
+/// Install the sidecar into `<data_root>/ffmpeg/bin/` from the first working
+/// candidate, writing the `installed.json` marker. Desktop-only, no web route.
+#[cfg(feature = "jolteon")]
+#[tauri::command]
+pub async fn ffmpeg_setup(
+    stream_id: String,
+    on_event: Channel<logic::ffmpeg::SetupEvent>,
+    registry: State<'_, StreamRegistry>,
+) -> Result<(), String> {
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::ffmpeg::setup_stream(),
+        None,
+        "provisioning the video encoder",
+    )
+    .await
+}
+
+/// Encode a storyboard manifest into one MP4. Desktop-only: no web route —
+/// the lane composes jolteon + tts artifacts and runs beside the sidecar.
+#[cfg(feature = "jolteon")]
+#[tauri::command]
+pub async fn video_render(
+    session: State<'_, Session>,
+    stream_id: String,
+    on_event: Channel<logic::video::VideoEvent>,
+    registry: State<'_, StreamRegistry>,
+    manifest_file_id: String,
+    fps: Option<u32>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let request = logic::video::VideoRequest {
+        manifest_file_id,
+        fps,
+    };
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::video::render_stream(&user_id, request),
+        None,
+        "rendering a video",
+    )
+    .await
+}
+
 /// Auth streaming op: render one scene into the Library. Flat invoke args
 /// (the frontend's `streamOperation` spreads input at the top level).
 #[tauri::command]

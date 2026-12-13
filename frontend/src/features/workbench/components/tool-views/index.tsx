@@ -83,6 +83,7 @@ import {
 import { renderMediaAnimation } from "@/components/ai-elements/tool-renderers/media-animation";
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
+import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -374,6 +375,7 @@ const registry: Record<string, StepView> = {
   media_world_generate: (p) => renderMediaWorld(p),
   media_rig_animate: (p) => renderMediaRig(p),
   media_storyboard: (p) => renderMediaStoryboard(p),
+  media_video_render: (p) => renderMediaVideo(p),
   speech_synthesize: (p) => renderSpeechAudio(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)

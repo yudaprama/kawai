@@ -88,7 +88,9 @@ impl AgentTool for StoryboardTool {
              \n\
              The envelope returns `shots[]` (`imageFileId`/`audioFileId`/`seconds`/`narration` \
              each — play the audio inline from the card), `totalSeconds`, `fileId` (a markdown \
-             index document in the Library) and `issues[]` naming any shot that failed with its \
+             index document in the Library), `manifestFileId` (the machine-readable manifest — \
+             hand THAT to media_video_render to encode the whole story into one MP4) and \
+             `issues[]` naming any shot that failed with its \
              repair — failed shots are skipped, never fatal, so fix and re-run those only. \
              `ok:false` with an empty `shots[]` means every shot failed.",
             1,
@@ -177,6 +179,8 @@ fn envelope(outcome: &StoryboardOutcome) -> String {
         "lane": "story",
         "fileId": outcome.file_id,
         "fileName": outcome.file_name,
+        "manifestFileId": outcome.manifest_file_id,
+        "manifestFileName": outcome.manifest_file_name,
         "shots": outcome.shots,
         "totalSeconds": outcome.total_seconds,
         "issues": outcome.issues,
@@ -214,6 +218,8 @@ mod tests {
         StoryboardOutcome {
             file_id: "doc_s0".to_string(),
             file_name: "desa-storyboard.md".to_string(),
+            manifest_file_id: "doc_s5".to_string(),
+            manifest_file_name: "desa-storyboard-manifest.json".to_string(),
             shots: vec![
                 ShotOutcome {
                     name: "pembuka".to_string(),
@@ -221,6 +227,8 @@ mod tests {
                     truncated: false,
                     seconds: 2.4,
                     posed_at: Some(0.5),
+                    width: 1280,
+                    height: 720,
                     image_file_id: "doc_s1".to_string(),
                     image_file_name: "desa-01-pembuka.png".to_string(),
                     audio_file_id: "doc_s2".to_string(),
@@ -232,6 +240,8 @@ mod tests {
                     truncated: true,
                     seconds: 1.9,
                     posed_at: None,
+                    width: 1280,
+                    height: 720,
                     image_file_id: "doc_s3".to_string(),
                     image_file_name: "desa-02-tutup.png".to_string(),
                     audio_file_id: "doc_s4".to_string(),
@@ -255,6 +265,7 @@ mod tests {
         assert_eq!(body["kind"], "media_storyboard");
         assert_eq!(body["lane"], "story");
         assert_eq!(body["fileId"], "doc_s0");
+        assert_eq!(body["manifestFileId"], "doc_s5", "video_render consumes this");
         assert_eq!(body["totalSeconds"], 4.3);
         assert_eq!(body["ok"], true);
         assert_eq!(body["shots"].as_array().map(Vec::len), Some(2));

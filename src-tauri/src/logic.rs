@@ -698,6 +698,19 @@ pub mod glb_pose;
 pub mod storyboard;
 #[cfg(feature = "jolteon")]
 pub mod storyboard_tools;
+// The ffmpeg sidecar seam: candidates/status/setup for the pinned minimal
+// LGPL binary plus the single-pass encode — the ONLY module that touches the
+// encoder subprocess, so a future Android encoder (MediaCodec via JNI) slots
+// in behind the same call shape.
+#[cfg(feature = "jolteon")]
+pub mod ffmpeg;
+// The video lane: a storyboard manifest becomes one MP4 (H.264 + AAC,
+// fast-start) in the office Library — the composition step after the
+// storyboard. Desktop-only at runtime, like the lanes it composes.
+#[cfg(feature = "jolteon")]
+pub mod video;
+#[cfg(feature = "jolteon")]
+pub mod video_tools;
 // The solid-modeling lane of the Generator panel: a polyhedral CAD kernel and
 // its scripting language turn a script into a real solid, lint it, and export
 // STEP/3MF/STL/OBJ/GLB into the office Library. Desktop-only at RUNTIME

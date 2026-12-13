@@ -20,6 +20,7 @@ import { renderMarketStructure, renderMexcFuturesPositions } from "@/components/
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
+import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -874,6 +875,46 @@ describe("dispatch gate: media_storyboard claims its shot list", () => {
     expect(renderMediaStoryboard({ kind: "media_3d", fileId: "doc_x" })).toBeNull();
     expect(renderMediaStoryboard({ kind: "media_storyboard" })).toBeNull();
     expect(renderMediaStoryboard({ ...MEDIA_STORYBOARD_OK, shots: [] })).not.toBeNull();
+  });
+});
+
+/** `media_video` envelope, verbatim from `src-tauri/src/logic/video_tools.rs`
+ * (the video lane: a storyboard manifest encoded into one MP4 — H.264 + AAC,
+ * fast-start — and stored in the office Library). */
+const MEDIA_VIDEO_OK = {
+  kind: "media_video",
+  lane: "video",
+  fileId: "doc_v1",
+  fileName: "kisah-desa.mp4",
+  totalSeconds: 6.0,
+  fps: 24,
+  width: 1280,
+  height: 720,
+  sizeBytes: 278741,
+  shots: 3,
+  elapsedMs: 812,
+  note: "Video 3 shot (6.0 detik, 24 fps) tersimpan di Library — kawai-file://doc_v1.",
+};
+
+describe("dispatch gate: media_video_render claims its clip", () => {
+  it("renders the video card with its timeline facts", () => {
+    const node = renderStepReport("media_video_render", JSON.stringify(MEDIA_VIDEO_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("kisah-desa.mp4");
+    expect(markup).toContain("3 shot");
+    expect(markup).toContain("24 fps");
+    expect(markup).toContain("1,280×720");
+    expect(markup).toContain("272 KB");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_video_render", MEDIA_VIDEO_OK)).not.toBeNull();
+    expect(renderMediaVideo(MEDIA_VIDEO_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaVideo({ kind: "media_storyboard", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaVideo({ kind: "media_video" })).toBeNull();
   });
 });
 /** `media_3d_model` envelope, verbatim from `src-tauri/src/logic/sculta_tools.rs`

@@ -216,6 +216,14 @@ pub fn run() {
         commands::manimgx_status,
         commands::manimgx_setup,
         commands::manimgx_render,
+        // The video lane — compiles with the storyboard (jolteon); the sidecar
+        // and the runtime gate answer per process, like every local lane.
+        #[cfg(feature = "jolteon")]
+        commands::ffmpeg_status,
+        #[cfg(feature = "jolteon")]
+        commands::ffmpeg_setup,
+        #[cfg(feature = "jolteon")]
+        commands::video_render,
         commands::manimgx_generate,
         // Local media engines (vector / mesh / level / world / rig) — the panel
         // faces of the Generator's local lanes. Compile-gated with their crate;

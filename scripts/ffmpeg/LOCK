@@ -1,0 +1,23 @@
+# ffmpeg sidecar — source pins
+#
+# The sidecar binary is built from THESE tarballs only, verified by sha256 in
+# scripts/ffmpeg/build-minimal.sh before any compile step. Never bump a pin
+# without re-running the storyboard-shaped encode probe (3 stills + narration
+# WAVs → single-pass MP4 → duration = sum of shots) against the new build.
+
+ffmpeg n8.1
+  https://github.com/FFmpeg/ffmpeg/archive/refs/tags/n8.1.tar.gz
+  sha256 dd308201bb1239a1b73185f80c6b4121f4efdfa424a009ce544fd00bf736bb2e
+
+openh264 v2.7.0
+  https://github.com/cisco/openh264/archive/refs/tags/v2.7.0.tar.gz
+  sha256 5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d
+
+# License stack of the produced binary (verified 2026-12-13):
+#   ffmpeg core        LGPL-2.1-or-later (no --enable-gpl in buildconf)
+#   libopenh264        BSD-2-Clause
+#   aac encoder        native ffmpeg (LGPL core), no fdk-aac
+# The binary ships as a SUBPROCESS beside the app — never linked into the
+# Cargo graph. Android does not receive it at all: W^X forbids sidecar exec,
+# and the Android encoder (when the renderer lands) is MediaCodec +
+# MediaMuxer via the platform framework.

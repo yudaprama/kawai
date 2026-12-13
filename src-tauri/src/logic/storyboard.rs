@@ -83,7 +83,7 @@ pub struct ShotRequest {
 }
 
 /// One landed shot.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShotOutcome {
     pub name: String,
@@ -95,10 +95,38 @@ pub struct ShotOutcome {
     pub seconds: f64,
     /// The sampled pose time, when the shot posed a rigged model.
     pub posed_at: Option<f64>,
+    pub width: u32,
+    pub height: u32,
     pub image_file_id: String,
     pub image_file_name: String,
     pub audio_file_id: String,
     pub audio_file_name: String,
+}
+
+/// Machine-readable twin of the index document — the input
+/// `media_video_render` consumes. `version` rides the payload so a future
+/// shape change refuses old manifests with a clear message instead of
+/// misreading them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryboardManifest {
+    pub version: u32,
+    pub title: String,
+    pub fps: Option<u32>,
+    pub total_seconds: f64,
+    pub shots: Vec<ShotOutcome>,
+}
+
+pub const MANIFEST_VERSION: u32 = 1;
+
+pub fn manifest_json(title: &str, shots: &[ShotOutcome]) -> StoryboardManifest {
+    StoryboardManifest {
+        version: MANIFEST_VERSION,
+        title: title.to_string(),
+        fps: None,
+        total_seconds: shots.iter().map(|s| s.seconds).sum(),
+        shots: shots.to_vec(),
+    }
 }
 
 /// What the tool envelope and the smoke read.
@@ -107,6 +135,10 @@ pub struct ShotOutcome {
 pub struct StoryboardOutcome {
     pub file_id: String,
     pub file_name: String,
+    /// The machine-readable manifest `media_video_render` consumes — stored
+    /// beside the index document so a video needs no re-render of the stills.
+    pub manifest_file_id: String,
+    pub manifest_file_name: String,
     /// The shots that LANDED, in order. Failed shots ride `issues` instead —
     /// a storyboard with five of six shots is still a storyboard the user can
     /// judge (and re-run for the missing one).
@@ -179,6 +211,18 @@ pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<Sto
         "storyboard",
         None,
     )?;
+    let manifest = manifest_json(&title, &shots);
+    let manifest_name = format!("{}-manifest.json", slug(&title));
+    let manifest_file = store::import_as(
+        user_id,
+        &manifest_name,
+        serde_json::to_string(&manifest)
+            .map_err(|e| format!("manifest serialize: {e}"))?
+            .as_bytes(),
+        ArtifactKind::Document,
+        "storyboard",
+        None,
+    )?;
 
     let note = if issues.is_empty() {
         format!(
@@ -202,6 +246,8 @@ pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<Sto
     Ok(StoryboardOutcome {
         file_id: file.id,
         file_name: file.original_name,
+        manifest_file_id: manifest_file.id,
+        manifest_file_name: manifest_file.original_name,
         shots,
         total_seconds,
         issues,
@@ -264,6 +310,8 @@ async fn render_shot(
         truncated,
         seconds,
         posed_at: still.posed_at,
+        width: still.width,
+        height: still.height,
         image_file_id: still.file_id,
         image_file_name: still.file_name,
         audio_file_id: audio.id,

@@ -2259,6 +2259,11 @@ fn plan_core_tools() -> Vec<&'static str> {
     // where this build carries neither lane.
     #[cfg(all(feature = "jolteon", feature = "tts", feature = "office"))]
     tools.push(crate::logic::storyboard_tools::STORY_TOOL);
+    // The video lane: encodes a storyboard manifest — needs the same build
+    // features as the storyboard plus the provisioned sidecar (the toolset
+    // gate answers per-device), so it rides the same no-catalog-row path.
+    #[cfg(all(feature = "jolteon", feature = "tts", feature = "office"))]
+    tools.push(crate::logic::video_tools::VIDEO_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry
