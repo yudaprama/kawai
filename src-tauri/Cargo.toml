@@ -382,7 +382,7 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
 # writable dirs) and its openssl chain is vendored for the android target.
 release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
-release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit"]
+release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
 # through Play Billing, so this build's UI swaps the QRIS panel for the IAP

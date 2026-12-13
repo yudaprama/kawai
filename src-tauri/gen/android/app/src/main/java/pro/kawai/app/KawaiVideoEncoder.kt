@@ -106,6 +106,7 @@ object KawaiVideoEncoder {
     jobs.remove(id)
   }
 
+
   // ---- encode ----
 
   private class Sample(val data: ByteArray, val ptsUs: Long, val key: Boolean)
