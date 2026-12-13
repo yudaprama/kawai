@@ -3,6 +3,35 @@
 Read this before touching the code. Full design lives in `ARCHITECTURE.md`.
 This file is the operational rulebook.
 
+## ⛔ DANGER — MACHINE LOAD (READ BEFORE RUNNING ANYTHING)
+
+This repo is developed on the user's daily-driver Mac. Wide or cold builds
+make the machine unusable (all-core compile for many minutes, UI freezes).
+NEVER start a long, wide, or cold build locally without asking the user
+first — this rule outranks any "run the checks" instinct below.
+
+**NEVER run locally (CI covers them):**
+- `bun tauri dev` / `bun tauri build` / any `tauri android` build after a
+  dependency or lockfile change — a bump recompiles the whole ~1,400-crate
+  graph (10–30 min, every core). A dev build to *verify* something needs
+  the user's explicit OK.
+- `cargo ndk … check/build`, `cargo check --target aarch64-apple-ios*`
+  cross-compile graphs (cold: tens of minutes).
+- Any bazel build (`bundle:litert`, dylib rebuilds, litert smokes that need
+  them).
+- `cargo test --features litert`, whole test suites, CI-equivalent jobs
+  (see "Verify before considering work done" below for the job list).
+
+**Safe to run by default (cached, seconds to ~2 min):**
+- `bun run build`, `bun run typecheck`, `bun run lint`, `bun test <file>`
+- `cargo check` and `--features` variants of code you touched — EXCEPT when
+  a lockfile just changed: that makes even `cargo check` recompile every
+  downstream crate, so ask first if the tree is cold.
+- One targeted test file or `--example` that exercises the edit.
+
+When unsure, run the cheapest cached check, name what you deferred to CI,
+and ask. A green CI run is the deliverable for anything heavy.
+
 ## What this project is
 
 **Product: an AI agents app.** Users pick from a catalog of specialized agents (finance, knowledge, weather, …); each agent is an LLM persona with a curated toolset assembled from `kawai_tools::ToolSet` registries (`kawai_tools::AgentTool` implementations; generated catalogs under `crates/generated-tools/`, per-category `toolset_for(names)`). UI: three-pane layout (left sidebar = agent list, center = active agent's chat/content, right sidebar = sessions of the selected agent), dark theme.
