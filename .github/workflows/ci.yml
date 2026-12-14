@@ -1070,7 +1070,7 @@ jobs:
       # proof the frame sweep ran instead of quietly falling back to the still.
       - name: video_smoke (manifest → single-pass MP4 + orbit motion)
         working-directory: src-tauri
-        run: cargo run --example video_smoke --features jolteon,tts -- tests/fixtures/motion-cube.obj
+        run: cargo run --example video_smoke --features jolteon,tts -- --glb tests/fixtures/motion-cube.obj
 
   # Hosted-runner reclaims killed linux-smoke twice in two days (~47min in,
   # "The runner has received a shutdown signal" — community discussion 209375;
