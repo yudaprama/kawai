@@ -177,6 +177,9 @@ mod inner {
             .await
             .map_err(|e| match e {
                 supertonic::SupertonicError::DownloadFailed(msg) => {
+                    // The UI shows the same line; app.log/Loki keep it too, so
+                    // a failed download is diagnosable off-device.
+                    tracing::warn!("[tts] model download failed: {msg}");
                     TtsError::DownloadFailed(msg)
                 }
                 other => TtsError::ModelNotFound(other.to_string()),
