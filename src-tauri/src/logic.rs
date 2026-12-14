@@ -689,6 +689,12 @@ pub mod jolteon_tools;
 /// stills lane can render a BoneDry rig mid-motion instead of its bind pose.
 #[cfg(feature = "jolteon")]
 pub mod glb_pose;
+/// Motion shots for the storyboard/video lanes: validates a shot's `pose` /
+/// `orbit` request against a stored model and renders the frame sweep into a
+/// scratch dir at encode time (frames are never stored in the Library). Needs
+/// the renderer, so it is cfg-gated exactly like `jolteon`.
+#[cfg(feature = "jolteon")]
+pub mod motion;
 // The storyboard lane of the Generator panel: an ordered shot list becomes
 // frames + Supertonic narration clips in the office Library — the composition
 // step between the frame sources and the video lane. Runtime gate is

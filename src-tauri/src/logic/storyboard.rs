@@ -6,7 +6,14 @@
 //! Jolteon model or scene and render it into the frame. Every frame gets one
 //! Supertonic narration clip whose duration IS the shot's screen time. The
 //! deliverable is a flat envelope plus a markdown index and machine-readable
-//! manifest in the Library, so video encoding never re-renders the shots.
+//! manifest in the Library, so video encoding consumes stored stills — a shot
+//! that declared `motion` grows its frames there.
+//!
+//! A shot may also ask to MOVE (`motion`): a stored model is posed across its
+//! clip (`pose`) or the camera is swept around it (`orbit`). The request is
+//! validated HERE — where a bad one can still fail the shot — and the resolved
+//! motion rides the manifest; the frames themselves are rendered by the video
+//! lane at encode time (see `logic::motion`), never stored as PNGs.
 
 use std::time::Instant;
 
@@ -86,6 +93,45 @@ pub struct ShotRequest {
     pub azimuth: Option<f32>,
     /// Camera elevation for the generated camera, degrees.
     pub elevation: Option<f32>,
+    /// Make the frame MOVE for the shot's whole screen time. Requires a stored
+    /// model (`fileId`): an image is a single frame, and an authored `script`
+    /// scene's camera IS its framing. Rendered by the video lane — the still
+    /// here stays the shot's poster frame.
+    pub motion: Option<MotionRequest>,
+}
+
+/// Which movement, and its range. Both kinds interpolate across the shot's
+/// narration duration at the encode's fps.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MotionRequest {
+    /// `"pose"` — sample a rigged `.glb`'s clip; `"orbit"` — sweep the camera
+    /// around the model.
+    pub kind: String,
+    /// Pose: first sampled second (default 0). Orbit: starting azimuth in
+    /// degrees (default the shot's `azimuth`, else 22).
+    pub from: Option<f64>,
+    /// Pose: last sampled second (default the clip's duration). Orbit: ending
+    /// azimuth in degrees (default `from` + 360).
+    pub to: Option<f64>,
+}
+
+/// The resolved motion, carried in the manifest so the video lane renders the
+/// frames without re-asking the storyboard. `from`/`to` are seconds for a
+/// pose and degrees for an orbit.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShotMotion {
+    /// `"pose"` or `"orbit"`.
+    pub kind: String,
+    pub from: f64,
+    pub to: f64,
+    /// The stored model the frames render from.
+    pub file_id: String,
+    /// Camera azimuth for a pose frame (the still's own camera), degrees.
+    pub azimuth: f32,
+    /// Camera elevation, degrees.
+    pub elevation: f32,
 }
 
 /// One landed shot.
@@ -107,12 +153,16 @@ pub struct ShotOutcome {
     pub image_file_name: String,
     pub audio_file_id: String,
     pub audio_file_name: String,
+    /// The resolved movement for this shot, when it moves. Absent on a still —
+    /// v1 manifests simply never carry the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<ShotMotion>,
 }
 
 /// Machine-readable twin of the index document — the input
-/// `media_video_render` consumes. `version` rides the payload so a future
-/// shape change refuses old manifests with a clear message instead of
-/// misreading them.
+/// `media_video_render` consumes. `version` rides the payload so a shape
+/// change is answered with a clear message instead of a mis-read: v1 is the
+/// all-stills slideshow, v2 adds per-shot `motion`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryboardManifest {
@@ -123,7 +173,13 @@ pub struct StoryboardManifest {
     pub shots: Vec<ShotOutcome>,
 }
 
-pub const MANIFEST_VERSION: u32 = 1;
+/// The version this build writes. `motion` is the v2 addition; a v1 manifest
+/// still encodes (the video lane accepts the whole range) because every added
+/// field is optional on the wire.
+pub const MANIFEST_VERSION: u32 = 2;
+
+/// The oldest manifest the video lane still encodes.
+pub const MIN_MANIFEST_VERSION: u32 = 1;
 
 pub fn manifest_json(title: &str, shots: &[ShotOutcome]) -> StoryboardManifest {
     StoryboardManifest {
@@ -318,6 +374,31 @@ async fn render_shot(
     let (narration, truncated) = truncate_shot(narration);
     let source = shot_source(shot)?;
 
+    // Motion needs a stored model: an image is one frozen frame, and an
+    // authored scene's camera IS its framing — there is nothing to sweep.
+    if shot.motion.is_some() && !matches!(&source, ShotSource::Model) {
+        return Err(
+            "motion needs a stored model (`fileId`) — an imageFileId is a single frame and a \
+             `script` scene carries its own camera"
+                .to_string(),
+        );
+    }
+    // The request is resolved HERE so a bad range fails the shot instead of a
+    // video encode minutes later; the resolved motion rides the manifest.
+    #[cfg(feature = "jolteon")]
+    let motion = match (&shot.motion, shot.file_id.as_deref()) {
+        (Some(request), Some(file_id)) => Some(crate::logic::motion::resolve(
+            user_id,
+            file_id,
+            request,
+            shot.azimuth,
+            shot.elevation,
+        )?),
+        _ => None,
+    };
+    #[cfg(not(feature = "jolteon"))]
+    let motion: Option<ShotMotion> = None;
+
     let (image_file_id, image_file_name, width, height, posed_at) = match source {
         ShotSource::Image { file_id } => {
             // The frame IS the Library image — dims read from the bytes, no
@@ -404,6 +485,7 @@ async fn render_shot(
         image_file_name,
         audio_file_id: audio.id,
         audio_file_name: audio.original_name,
+        motion,
     })
 }
 
@@ -436,6 +518,9 @@ fn index_markdown(title: &str, shots: &[ShotOutcome], issues: &[String]) -> (Str
             shot.audio_file_name,
             format_seconds(shot.seconds),
         ));
+        if let Some(motion) = &shot.motion {
+            md.push_str(&format!("- gerak: {}\n", motion_label(motion)));
+        }
     }
     if !issues.is_empty() {
         md.push_str("\n## Masalah\n\n");
@@ -472,6 +557,14 @@ pub(crate) fn slug(text: &str) -> String {
 
 fn format_seconds(seconds: f64) -> String {
     format!("{seconds:.1}")
+}
+
+/// One line naming a shot's movement, for the index document and the card.
+pub fn motion_label(motion: &ShotMotion) -> String {
+    match motion.kind.as_str() {
+        "orbit" => format!("orbit {:.0}°→{:.0}°", motion.from, motion.to),
+        _ => format!("pose {:.2}–{:.2} detik", motion.from, motion.to),
+    }
 }
 #[cfg(test)]
 mod tests {

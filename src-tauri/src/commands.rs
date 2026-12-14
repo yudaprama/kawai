@@ -1453,7 +1453,8 @@ pub async fn ffmpeg_setup(
 
 /// Encode a storyboard manifest into one MP4. No web route — the lane
 /// composes Library artifacts and (on desktop) the sidecar; on Android the
-/// MediaCodec encoder slots in behind the same seam.
+/// MediaCodec encoder slots in behind the same seam. `cancel_stream` stops a
+/// motion frame sweep between frames and kills the encoder child.
 #[tauri::command]
 pub async fn video_render(
     session: State<'_, Session>,
@@ -1468,12 +1469,13 @@ pub async fn video_render(
         manifest_file_id,
         fps,
     };
+    let token = tokio_util::sync::CancellationToken::new();
     run_streaming(
         stream_id,
         on_event,
         &registry,
-        logic::video::render_stream(&user_id, request),
-        None,
+        logic::video::render_stream(&user_id, request, token.clone()),
+        Some(token),
         "rendering a video",
     )
     .await

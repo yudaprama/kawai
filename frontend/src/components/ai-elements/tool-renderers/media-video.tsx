@@ -31,7 +31,8 @@ function VideoPlayer({ fileId, name }: { fileId: string; name: string }) {
 }
 
 /** `media_video` → {kind:"media_video", lane:"video", fileId, fileName,
- *  totalSeconds, fps, width, height, sizeBytes, shots, elapsedMs, note}. */
+ *  totalSeconds, fps, width, height, sizeBytes, shots, motionShots, issues,
+ *  elapsedMs, note}. */
 export function renderMediaVideo(output: unknown): ReactNode {
   const d = parse(output);
   if (!isRecord(d) || d.kind !== "media_video") return null;
@@ -44,14 +45,19 @@ export function renderMediaVideo(output: unknown): ReactNode {
   const height = num(d.height);
   const size = num(d.sizeBytes);
   const shots = num(d.shots);
+  const motionShots = num(d.motionShots);
   const elapsed = num(d.elapsedMs);
   const note = str(d.note);
+  const issues = Array.isArray(d.issues)
+    ? d.issues.filter((issue): issue is string => typeof issue === "string" && issue.length > 0)
+    : [];
 
   const meta: string[] = [];
   if (total != null) meta.push(`${fmtNum(total)}s`);
   if (fps != null) meta.push(`${fmtNum(fps)} fps`);
   if (width != null && height != null) meta.push(`${fmtNum(width)}×${fmtNum(height)}`);
   if (size != null) meta.push(`${fmtNum(Math.round(size / 1024))} KB`);
+  if (motionShots != null && motionShots > 0) meta.push(`${fmtNum(motionShots)} gerak`);
   if (elapsed != null) meta.push(`${fmtNum(elapsed)} ms`);
 
   return (
@@ -79,6 +85,15 @@ export function renderMediaVideo(output: unknown): ReactNode {
           </div>
         </div>
       </button>
+      {issues.length > 0 && (
+        <ul className="text-muted-foreground mt-2 space-y-1 text-xs">
+          {issues.map((issue) => (
+            <li className="break-words font-mono" key={issue}>
+              {issue}
+            </li>
+          ))}
+        </ul>
+      )}
       {note != null && <p className="text-muted-foreground text-xs leading-snug">{note}</p>}
     </TextCard>
   );

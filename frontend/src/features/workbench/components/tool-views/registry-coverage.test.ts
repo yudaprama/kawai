@@ -809,7 +809,8 @@ describe("dispatch gate: media_3d_render claims its still", () => {
 
 /** `media_storyboard` envelope, verbatim from `src-tauri/src/logic/storyboard_tools.rs`
  * (the storyboard lane: an ordered shot list of posed Jolteon stills + Supertonic
- * narration clips, plus the markdown index document). */
+ * narration clips, a resolved `motion` on a moving shot, plus the markdown index
+ * document). */
 const MEDIA_STORYBOARD_OK = {
   kind: "media_storyboard",
   lane: "story",
@@ -826,13 +827,21 @@ const MEDIA_STORYBOARD_OK = {
       imageFileName: "desa-01-pembuka.png",
       audioFileId: "doc_sb2",
       audioFileName: "desa-01-pembuka.wav",
+      motion: {
+        kind: "orbit",
+        from: 22,
+        to: 382,
+        fileId: "doc_glb",
+        azimuth: 22,
+        elevation: 18,
+      },
     },
     {
       name: "tutup",
       narration: "Terima kasih sudah menonton cerita hari ini.",
       truncated: true,
       seconds: 2.2,
-      posedAt: null,
+      posedAt: 1.2,
       imageFileId: "doc_sb3",
       imageFileName: "desa-02-tutup.png",
       audioFileId: "doc_sb4",
@@ -856,11 +865,12 @@ describe("dispatch gate: media_storyboard claims its shot list", () => {
     expect(markup).toContain("5.3s");
   });
 
-  it("renders every shot with its pose time, narration and cut marker", () => {
+  it("renders every shot with its pose time, narration, movement and cut marker", () => {
     const node = renderStepReport("media_storyboard", JSON.stringify(MEDIA_STORYBOARD_OK));
     const markup = renderToStaticMarkup(node as never);
     expect(markup).toContain("pembuka");
-    expect(markup).toContain("pose 0.5s");
+    expect(markup).toContain("orbit 22°→382°");
+    expect(markup).toContain("pose 1.2s");
     expect(markup).toContain("Selamat pagi, warga desa.");
     expect(markup).toContain("(dipotong)");
     expect(markup).toContain("shot-03: narration is empty");
@@ -880,7 +890,8 @@ describe("dispatch gate: media_storyboard claims its shot list", () => {
 
 /** `media_video` envelope, verbatim from `src-tauri/src/logic/video_tools.rs`
  * (the video lane: a storyboard manifest encoded into one MP4 — H.264 + AAC,
- * fast-start — and stored in the office Library). */
+ * fast-start — with `motionShots` counting the sweeps that encoded and `issues`
+ * naming a moving shot that fell back to its still). */
 const MEDIA_VIDEO_OK = {
   kind: "media_video",
   lane: "video",
@@ -892,8 +903,10 @@ const MEDIA_VIDEO_OK = {
   height: 720,
   sizeBytes: 278741,
   shots: 3,
+  motionShots: 1,
   elapsedMs: 812,
-  note: "Video 3 shot (6.0 detik, 24 fps) tersimpan di Library — kawai-file://doc_v1.",
+  issues: ["shot 3/3: gerak butuh 120 frame, melewati batas 96 per shot — still dipakai"],
+  note: "Video 3 shot (6.0 detik, 24 fps, 1 shot bergerak) tersimpan di Library — kawai-file://doc_v1.",
 };
 
 describe("dispatch gate: media_video_render claims its clip", () => {
@@ -905,6 +918,8 @@ describe("dispatch gate: media_video_render claims its clip", () => {
     expect(markup).toContain("24 fps");
     expect(markup).toContain("1,280×720");
     expect(markup).toContain("272 KB");
+    expect(markup).toContain("1 gerak");
+    expect(markup).toContain("melewati batas 96 per shot");
   });
 
   it("renders through the chat registry too", () => {

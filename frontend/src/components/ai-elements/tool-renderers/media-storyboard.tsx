@@ -1,8 +1,8 @@
 //! Storyboard renderer: the Generator agent's flat `media_storyboard`
 //! envelope — one card per landed shot (posed still, narration text, inline
-//! narration audio, screen time), the Library index document, and the
-//! `issues` list naming skipped shots. A foreign payload is refused (null),
-//! never half-rendered.
+//! narration audio, screen time, a moving shot's resolved range), the Library
+//! index document, and the `issues` list naming skipped shots. A foreign
+//! payload is refused (null), never half-rendered.
 
 import { type ReactNode } from "react";
 
@@ -21,6 +21,20 @@ interface Shot {
   imageFileName: string;
   audioFileId: string;
   audioFileName: string;
+  /** The resolved movement, already worded (see `motionLabel`). */
+  motion: string | null;
+}
+
+/** The backend's `storyboard::motion_label`, in the card's own units: the
+ *  manifest carries seconds for a pose and degrees for an orbit. */
+function motionLabel(row: unknown): string | null {
+  if (!isRecord(row)) return null;
+  const kind = str(row.kind);
+  const from = num(row.from);
+  const to = num(row.to);
+  if (!kind || from == null || to == null) return null;
+  if (kind === "orbit") return `orbit ${Math.round(from)}°→${Math.round(to)}°`;
+  return `pose ${from.toFixed(2)}–${to.toFixed(2)}s`;
 }
 
 function toShot(row: unknown): Shot | null {
@@ -38,6 +52,7 @@ function toShot(row: unknown): Shot | null {
     imageFileName: str(row.imageFileName) ?? imageFileId,
     audioFileId,
     audioFileName: str(row.audioFileName) ?? audioFileId,
+    motion: motionLabel(row.motion),
   };
 }
 
@@ -74,8 +89,8 @@ function ShotAudio({ fileId, name }: { fileId: string; name: string }) {
 
 /** `media_storyboard` → {kind:"media_storyboard", lane:"story", fileId,
  *  fileName, shots:[{name, narration, truncated, seconds, posedAt,
- *  imageFileId, imageFileName, audioFileId, audioFileName}], totalSeconds,
- *  issues, ok, elapsedMs, note}. */
+ *  imageFileId, imageFileName, audioFileId, audioFileName, motion?}],
+ *  totalSeconds, issues, ok, elapsedMs, note}. */
 export function renderMediaStoryboard(output: unknown): ReactNode {
   const d = parse(output);
   if (!isRecord(d) || d.kind !== "media_storyboard") return null;
@@ -109,7 +124,11 @@ export function renderMediaStoryboard(output: unknown): ReactNode {
           <div className="text-muted-foreground flex items-center justify-between font-mono text-[0.6875rem]">
             <span>
               {index + 1}. {shot.name}
-              {shot.posedAt != null ? ` · pose ${fmtNum(shot.posedAt)}s` : ""}
+              {shot.motion
+                ? ` · ${shot.motion}`
+                : shot.posedAt != null
+                  ? ` · pose ${fmtNum(shot.posedAt)}s`
+                  : ""}
             </span>
             <span>{fmtNum(shot.seconds)}s</span>
           </div>

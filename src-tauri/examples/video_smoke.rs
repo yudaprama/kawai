@@ -8,8 +8,17 @@
 // match the storyboard's declared shot-second sum. Then the contracts: a
 // video without a manifest is refused, a bogus manifest id is refused.
 //
+// With `--glb <path>` a second, MOVING storyboard runs: the stored model is one
+// shot whose frame is a camera orbit (`motion: {kind:"orbit", from:22, to:382}`).
+// The still stays the poster; `media_video_render` renders the frames at video
+// time and flattens them into the same single-pass encode. The envelope must
+// report `motionShots: 1` with NO issue — that is the proof the motion ladder
+// ran instead of quietly falling back to the still (a refused or over-cap
+// motion lands in `issues` and keeps the still).
+//
 // Usage (from src-tauri/):
 //   cargo run --features jolteon,tts --example video_smoke
+//   cargo run --features jolteon,tts --example video_smoke -- --glb path/to/model.glb
 //
 // Prereq: the sidecar binary exists (scripts/ffmpeg/build-minimal.sh) or is
 // installed (ffmpeg_setup) — the toolset is None without it and the smoke
@@ -26,6 +35,28 @@ const SHOTS: &str = r#"{
   "resolution": "640x360",
   "voice": "F1"
 }"#;
+
+/// `--glb <path>` adds the moving-shot pass (see the header).
+struct Opts {
+    glb: Option<String>,
+}
+
+impl Opts {
+    fn parse() -> Self {
+        let mut opts = Opts { glb: None };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--glb" => opts.glb = args.next(),
+                other => {
+                    eprintln!("unknown argument: {other}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        opts
+    }
+}
 
 async fn dispatch(
     toolset: &ToolSet,
@@ -74,6 +105,7 @@ fn measured_duration_seconds(bin: &std::path::Path, mp4: &std::path::Path) -> Re
 
 #[tokio::main]
 async fn main() {
+    let opts = Opts::parse();
     kawai_lib::auth::load_dotenv();
 
     let root = std::env::temp_dir().join(format!("kawai-video-smoke-{}", std::process::id()));
@@ -178,6 +210,87 @@ async fn main() {
         "a missing manifestFileId must say so"
     );
     println!("[video_smoke] refusals hold");
+
+    // 5. motion: a stored model whose frame sweeps the camera for the whole line
+    if let Some(glb) = opts.glb.as_deref() {
+        let bytes = std::fs::read(glb).unwrap_or_else(|e| panic!("read {glb}: {e}"));
+        let file_name = std::path::Path::new(glb)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("model.glb");
+        let stored = kawai_office::store::import_bytes("smoke-user", file_name, &bytes)
+            .unwrap_or_else(|e| panic!("import {glb}: {e}"));
+        println!("[video_smoke] model stored as {}", stored.id);
+
+        // the storyboard validates the motion request (a bad range fails HERE)
+        // and carries it into the manifest; the still is the poster frame
+        let moving = dispatch(
+            &toolset,
+            kawai_lib::logic::storyboard_tools::STORY_TOOL,
+            serde_json::json!({
+                "name": "orbit",
+                "resolution": "640x360",
+                "voice": "F1",
+                "shots": [{
+                    "name": "keliling",
+                    "narration": "Desa ini indah saat senja.",
+                    "fileId": stored.id,
+                    "motion": { "kind": "orbit", "from": 22, "to": 382 }
+                }]
+            }),
+        )
+        .await
+        .expect("the moving storyboard lands");
+        let shot = &moving["shots"][0];
+        assert_eq!(shot["motion"]["kind"], "orbit", "motion must reach the manifest");
+        assert_eq!(shot["motion"]["from"].as_f64(), Some(22.0), "orbit start");
+        assert_eq!(shot["motion"]["to"].as_f64(), Some(382.0), "orbit end");
+        let board_issues = moving["issues"].as_array().cloned().unwrap_or_default();
+        assert!(
+            board_issues.is_empty(),
+            "the motion request was refused: {board_issues:?}"
+        );
+        let moving_manifest = moving["manifestFileId"]
+            .as_str()
+            .expect("manifestFileId")
+            .to_string();
+        let moving_declared = moving["totalSeconds"].as_f64().expect("totalSeconds");
+
+        // the video re-renders the shot's frames at video time and flattens
+        // them into the same single-pass encode
+        let moving_video = dispatch(
+            &toolset,
+            kawai_lib::logic::video_tools::VIDEO_TOOL,
+            serde_json::json!({ "manifestFileId": moving_manifest }),
+        )
+        .await
+        .expect("the moving video lands");
+        assert_eq!(moving_video["kind"], "media_video");
+        assert_eq!(moving_video["shots"], 1);
+        assert_eq!(moving_video["motionShots"], 1, "one moving shot expected");
+        let video_issues = moving_video["issues"].as_array().cloned().unwrap_or_default();
+        assert!(
+            video_issues.is_empty(),
+            "motion fell back to the still: {video_issues:?}"
+        );
+        let moving_id = moving_video["fileId"].as_str().expect("fileId").to_string();
+
+        let (_, moving_mp4) =
+            kawai_office::store::read_file("smoke-user", &moving_id).expect("stored mp4");
+        assert_eq!(&moving_mp4[4..8], b"ftyp", "not an MP4 container");
+        let moving_path = root.join("orbit.mp4");
+        std::fs::write(&moving_path, &moving_mp4).expect("temp orbit mp4");
+        let moving_measured =
+            measured_duration_seconds(&bin, &moving_path).expect("duration parses");
+        assert!(
+            (moving_measured - moving_declared).abs() < 0.5,
+            "orbit: measured {moving_measured:.2}s vs declared {moving_declared:.2}s"
+        );
+        println!(
+            "[video_smoke] motion: orbit 22°→382° over {moving_declared:.1}s → {moving_id} ({} bytes, measured {moving_measured:.2}s) — frames rendered, not the still",
+            moving_mp4.len()
+        );
+    }
 
     println!("[video_smoke] OK");
 }

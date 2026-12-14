@@ -355,6 +355,10 @@ pub struct ShotInput {
     pub wav: PathBuf,
     /// Screen time of this shot (the narration clip's duration).
     pub seconds: f64,
+    /// A motion shot's per-frame PNGs, in order — the shot's narration is
+    /// spread across them. `None` (or empty) holds `png` for the whole
+    /// `seconds`, the still behaviour.
+    pub frames: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone)]
@@ -363,6 +367,39 @@ pub struct EncodeSpec {
     pub fps: u32,
     pub width: u32,
     pub height: u32,
+}
+
+/// The frame count a shot occupies at `fps` (at least one frame). The one
+/// definition both encoder arms and the motion renderer share: a motion sweep
+/// renders exactly this many frames, so the clip's length stays the narration's.
+pub fn shot_frame_count(seconds: f64, fps: u32) -> u64 {
+    ((seconds.max(0.0) * fps as f64).round() as u64).max(1)
+}
+
+/// The most frames ONE moving shot may render, answered by the active encoder
+/// backend. On desktop a frame is one PNG the concat demuxer reads from disk,
+/// so the cap is a render-time budget (240 = 10 s at 24 fps). The Android
+/// MediaCodec bridge hands Kotlin EVERY decoded frame up front (a 720p I420
+/// frame is 1.3 MB, held twice while the JNI arrays copy), so the phone budget
+/// is memory, not time — four seconds of 24 fps is about as much as a normal
+/// app heap carries.
+pub fn max_motion_shot_frames() -> u64 {
+    if cfg!(target_os = "android") {
+        96
+    } else {
+        240
+    }
+}
+
+/// The most frames one moving run may render across every shot. A board past
+/// this keeps the remaining shots as stills; the note says so instead of
+/// quietly changing the rate.
+pub fn max_motion_run_frames() -> u64 {
+    if cfg!(target_os = "android") {
+        144
+    } else {
+        720
+    }
 }
 
 fn escape_concat_path(path: &Path) -> String {
@@ -383,17 +420,41 @@ fn escape_concat_path(path: &Path) -> String {
 }
 
 fn shots_file_text(spec: &EncodeSpec) -> String {
+    // Flatten to frame entries: a motion shot contributes one entry per
+    // rendered frame, a still shot one entry held for its narration.
+    let mut entries: Vec<(&Path, f64)> = Vec::new();
+    for shot in &spec.shots {
+        match &shot.frames {
+            Some(frames) if !frames.is_empty() => {
+                // Spread the shot's narration across its frames instead of
+                // holding each for exactly 1/fps: the sweep's video time then
+                // EQUALS the narration, so a rounded frame count never leaves
+                // a cumulative sub-frame deficit that `-shortest` pays for by
+                // cutting the end of the clip. `-vsync cfr` resamples the
+                // timeline at the encode fps, so the frames still land on
+                // frame boundaries.
+                let hold = (shot.seconds / frames.len() as f64).max(0.001);
+                for frame in frames {
+                    entries.push((frame.as_path(), hold));
+                }
+            }
+            _ => entries.push((shot.png.as_path(), shot.seconds)),
+        }
+    }
+
     let mut text = String::new();
-    let last = spec.shots.len().saturating_sub(1);
-    for (index, shot) in spec.shots.iter().enumerate() {
-        text.push_str(&format!("file {}\n", escape_concat_path(&shot.png)));
+    let last = entries.len().saturating_sub(1);
+    for (index, (path, seconds)) in entries.iter().enumerate() {
+        text.push_str(&format!("file {}\n", escape_concat_path(path)));
         // EVERY entry carries its duration — the demuxer ignores the
         // directive on the final entry, which is why the last file repeats:
         // the repeat makes the intended last entry non-final (probe-verified:
         // a missing duration truncated the whole clip to the first shot).
-        text.push_str(&format!("duration {:.3}\n", shot.seconds));
+        // Six decimals: a per-frame hold is a fraction of a second, and three
+        // would drift visibly over a long sweep.
+        text.push_str(&format!("duration {seconds:.6}\n"));
         if index == last {
-            text.push_str(&format!("file {}\n", escape_concat_path(&shot.png)));
+            text.push_str(&format!("file {}\n", escape_concat_path(path)));
         }
     }
     text
@@ -712,8 +773,8 @@ mod tests {
     fn shots_file_lists_every_file_and_repeats_the_last() {
         let spec = EncodeSpec {
             shots: vec![
-                ShotInput { png: PathBuf::from("/tmp/one.png"), wav: PathBuf::from("/tmp/a.wav"), seconds: 2.0 },
-                ShotInput { png: PathBuf::from("/tmp/two.png"), wav: PathBuf::from("/tmp/b.wav"), seconds: 1.5 },
+                ShotInput { png: PathBuf::from("/tmp/one.png"), wav: PathBuf::from("/tmp/a.wav"), seconds: 2.0, frames: None },
+                ShotInput { png: PathBuf::from("/tmp/two.png"), wav: PathBuf::from("/tmp/b.wav"), seconds: 1.5, frames: None },
             ],
             fps: 24,
             width: 1280,
@@ -722,11 +783,72 @@ mod tests {
         let text = shots_file_text(&spec);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "file '/tmp/one.png'");
-        assert_eq!(lines[1], "duration 2.000");
+        assert_eq!(lines[1], "duration 2.000000");
         assert_eq!(lines[2], "file '/tmp/two.png'");
-        assert_eq!(lines[3], "duration 1.500");
+        assert_eq!(lines[3], "duration 1.500000");
         assert_eq!(lines[4], "file '/tmp/two.png'", "the last file repeats");
         assert_eq!(lines.len(), 5);
+    }
+
+    #[test]
+    fn a_motion_shot_flattens_to_one_entry_per_frame() {
+        // A 1.5 s shot at 24 fps rounds to 36 frames, and the narration is
+        // spread across them (1.5 / 36 s each) so the sweep's video time
+        // equals the narration — the still is ignored when frames are present.
+        let frames: Vec<PathBuf> = (1..=36)
+            .map(|i| PathBuf::from(format!("/tmp/f{i:02}.png")))
+            .collect();
+        let spec = EncodeSpec {
+            shots: vec![ShotInput {
+                png: PathBuf::from("/tmp/poster.png"),
+                wav: PathBuf::from("/tmp/a.wav"),
+                seconds: 1.5,
+                frames: Some(frames),
+            }],
+            fps: 24,
+            width: 1280,
+            height: 720,
+        };
+        let text = shots_file_text(&spec);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "file '/tmp/f01.png'");
+        assert_eq!(lines[1], "duration 0.041667");
+        assert_eq!(lines[70], "file '/tmp/f36.png'");
+        assert_eq!(lines[71], "duration 0.041667");
+        assert_eq!(lines[72], "file '/tmp/f36.png'", "the last frame repeats");
+        assert_eq!(lines.len(), 73);
+        assert!(!text.contains("poster.png"), "the poster is not an entry");
+        let total: f64 = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("duration "))
+            .map(|value| value.parse::<f64>().expect("duration is a number"))
+            .sum();
+        assert!((total - 1.5).abs() < 1e-4, "frames span the narration: {total}");
+    }
+
+    #[test]
+    fn an_empty_frame_list_falls_back_to_the_still() {
+        let spec = EncodeSpec {
+            shots: vec![ShotInput {
+                png: PathBuf::from("/tmp/one.png"),
+                wav: PathBuf::from("/tmp/a.wav"),
+                seconds: 2.0,
+                frames: Some(Vec::new()),
+            }],
+            fps: 24,
+            width: 1280,
+            height: 720,
+        };
+        let text = shots_file_text(&spec);
+        assert_eq!(text.lines().next(), Some("file '/tmp/one.png'"));
+    }
+
+    #[test]
+    fn a_shots_frame_count_follows_the_narration_at_the_encode_fps() {
+        assert_eq!(shot_frame_count(3.0, 24), 72);
+        assert_eq!(shot_frame_count(1.5, 30), 45);
+        assert_eq!(shot_frame_count(0.01, 24), 1, "never zero frames");
+        assert_eq!(shot_frame_count(-1.0, 24), 1, "never negative");
     }
 
     #[test]

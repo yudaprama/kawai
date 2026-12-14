@@ -24,6 +24,7 @@ use futures_util::StreamExt as _;
 use kawai_tools::{terr, AgentTool, ToolError, ToolSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::logic::{ffmpeg, video};
 
@@ -69,9 +70,15 @@ impl AgentTool for VideoTool {
              while it runs; the whole encode is a single ffmpeg pass and finishes well inside \
              {} s.\n\
              \n\
+             A shot that declared `motion` at storyboard time grows its own frame sweep here: \
+             the still stays the shot's poster, the frames are rendered at encode time and never \
+             stored. A sweep that cannot run (a shot over the frame budget, a host without the \
+             desktop renderer) keeps the still and lands a line in `issues` — the rate is never \
+             changed silently.\n\
+             \n\
              The envelope returns `fileId` (the MP4 in the Library), `totalSeconds`, `fps`, \
-             `width`/`height`, `sizeBytes` and `shots`. `ok:false` means the encode failed — \
-             the message names the shot artifact that broke.",
+             `width`/`height`, `sizeBytes`, `shots`, `motionShots` and `issues`. `ok:false` means \
+             the encode failed — the message names the shot artifact that broke.",
             TOOL_BUDGET.as_secs(),
         )
     }
@@ -102,6 +109,7 @@ impl AgentTool for VideoTool {
                 manifest_file_id,
                 fps: args.fps,
             },
+            CancellationToken::new(),
         ));
         let mut progress_events = 0_usize;
         while let Some(event) = stream.next().await {
@@ -115,7 +123,9 @@ impl AgentTool for VideoTool {
                     height,
                     size_bytes,
                     shots,
+                    motion_shots,
                     elapsed_ms,
+                    issues,
                     note,
                 } => {
                     let outcome = video::VideoOutcome {
@@ -127,7 +137,9 @@ impl AgentTool for VideoTool {
                         height,
                         size_bytes,
                         shots,
+                        motion_shots,
                         elapsed_ms,
+                        issues,
                         note,
                     };
                     return Ok(envelope(&outcome));
@@ -156,6 +168,8 @@ fn envelope(outcome: &video::VideoOutcome) -> String {
         "height": outcome.height,
         "sizeBytes": outcome.size_bytes,
         "shots": outcome.shots,
+        "motionShots": outcome.motion_shots,
+        "issues": outcome.issues,
         "elapsedMs": outcome.elapsed_ms,
         "note": outcome.note,
     })
@@ -196,9 +210,11 @@ mod tests {
             height: 720,
             size_bytes: 278_741,
             shots: 3,
+            motion_shots: 1,
             elapsed_ms: 812,
+            issues: vec!["shot 3/3: gerak butuh 300 frame, melewati batas 240 per shot — still dipakai".to_string()],
             note: Some(
-                "Video 3 shot (6.0 detik, 24 fps) tersimpan di Library — kawai-file://doc_v1."
+                "Video 3 shot (6.0 detik, 24 fps, 1 shot bergerak) tersimpan di Library — kawai-file://doc_v1."
                     .to_string(),
             ),
         }
@@ -217,6 +233,8 @@ mod tests {
         assert_eq!(body["height"], 720);
         assert_eq!(body["sizeBytes"], 278_741);
         assert_eq!(body["shots"], 3);
+        assert_eq!(body["motionShots"], 1);
+        assert_eq!(body["issues"].as_array().unwrap().len(), 1);
         assert!(body["note"].as_str().unwrap().contains("kawai-file://doc_v1"));
     }
 
@@ -231,6 +249,9 @@ mod tests {
         assert!(description.contains("no re-render"), "{description}");
         assert!(description.contains("H.264 + AAC"), "{description}");
         assert!(description.contains("fast-start"), "{description}");
+        assert!(description.contains("`motion`"), "{description}");
+        assert!(description.contains("motionShots"), "{description}");
+        assert!(description.contains("`issues`"), "{description}");
         assert_eq!(tool.produces(), vec!["fileId".to_string()]);
         assert_eq!(VideoTool::NAME, "media_video_render");
     }
@@ -252,13 +273,17 @@ mod tests {
 
     #[test]
     fn the_manifest_version_gate_is_honest() {
-        // The lane refuses a manifest of the wrong version with a pointer at
-        // the storyboard tool — pinned here so the message never regresses.
+        // The lane refuses a manifest outside [MIN_MANIFEST_VERSION,
+        // MANIFEST_VERSION] with a pointer at the storyboard tool — pinned here
+        // so the message never regresses. The range itself is covered by
+        // `video::tests`.
         let message = format!(
-            "versi manifest {} tidak didukung (butuh {}) — jalankan ulang media_storyboard",
+            "versi manifest {} tidak didukung (butuh {}–{}) — jalankan ulang media_storyboard",
             0,
+            storyboard::MIN_MANIFEST_VERSION,
             storyboard::MANIFEST_VERSION
         );
         assert!(message.contains("media_storyboard"), "{message}");
+        assert!(message.contains("1–2"), "{message}");
     }
 }

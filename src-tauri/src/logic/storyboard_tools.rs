@@ -51,6 +51,33 @@ pub struct ShotArgs {
     pub at: Option<f64>,
     pub azimuth: Option<f32>,
     pub elevation: Option<f32>,
+    /// Make the frame MOVE for the shot's whole screen time (`fileId` only).
+    pub motion: Option<MotionArgs>,
+}
+
+/// A moving shot: `pose` samples a rigged `.glb`'s clip, `orbit` sweeps the
+/// camera around a stored model.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MotionArgs {
+    /// `"pose"` or `"orbit"`.
+    pub kind: String,
+    /// Pose: first sampled second (default 0). Orbit: starting azimuth in
+    /// degrees (default the shot's `azimuth`).
+    pub from: Option<f64>,
+    /// Pose: last sampled second (default the clip's end). Orbit: ending
+    /// azimuth in degrees (default `from` + 360).
+    pub to: Option<f64>,
+}
+
+impl From<MotionArgs> for storyboard::MotionRequest {
+    fn from(args: MotionArgs) -> Self {
+        Self {
+            kind: args.kind,
+            from: args.from,
+            to: args.to,
+        }
+    }
 }
 
 pub struct StoryboardTool {
@@ -68,6 +95,8 @@ impl AgentTool for StoryboardTool {
             "Compose a narrated STORYBOARD on this device: each shot combines one image and a spoken narration clip — no cloud call, no cost. The narration duration IS its screen time.\n\
              \n\
              `shots` ({}–{}), each requires `narration` (any language; ≤{} chars) and exactly one frame source: `imageFileId` (a Library PNG/JPEG/WebP — works on Android and never renders), or desktop-only `fileId` (stored model; rigged .glb plus `at` poses a clip), or desktop-only `script` (Jolteon-Pipe). `azimuth`/`elevation` apply only to a rendered model.\n\
+             \n\
+             Add `motion` to make a shot MOVE for its whole line — desktop `fileId` only: `{{\"kind\":\"pose\",\"from\":0,\"to\":2.5}}` samples a rigged .glb's clip in seconds, `{{\"kind\":\"orbit\",\"from\":22,\"to\":382}}` sweeps the camera in degrees (default one full turn). The request is validated HERE (a bad range fails the shot, not a later encode); media_video_render renders the frames — the still here stays the shot's poster.\n\
              \n\
              Shared: `name` (story title), `resolution` (rendered shots only, \"WIDTHxHEIGHT\", default 1280x720), `voice` (Supertonic M1–F5). A video requires all source frames to have identical even dimensions; it refuses a mismatch rather than stretching composition.\n\
              \n\
@@ -96,7 +125,17 @@ impl AgentTool for StoryboardTool {
                             "script": { "type": "string", "description": "Desktop only: a full Jolteon-Pipe scene. Mutually exclusive with imageFileId and fileId." },
                             "at": { "type": "number", "description": "Seconds into the rig's animation to pose at (desktop fileId + .glb only)." },
                             "azimuth": { "type": "number", "description": "Desktop model-render orbit angle degrees (default 22)." },
-                            "elevation": { "type": "number", "description": "Desktop model-render camera elevation degrees (default 18)." }
+                            "elevation": { "type": "number", "description": "Desktop model-render camera elevation degrees (default 18)." },
+                            "motion": {
+                                "type": "object",
+                                "description": "Make the frame move for the shot's whole narration (desktop fileId only).",
+                                "properties": {
+                                    "kind": { "type": "string", "enum": ["pose", "orbit"], "description": "pose samples a rigged .glb's clip; orbit sweeps the camera around the model." },
+                                    "from": { "type": "number", "description": "Pose: first sampled second (default 0). Orbit: starting azimuth degrees (default the shot's azimuth)." },
+                                    "to": { "type": "number", "description": "Pose: last sampled second (default the clip's end). Orbit: ending azimuth degrees (default from + 360)." }
+                                },
+                                "required": ["kind"]
+                            }
                         },
                         "required": ["narration"]
                     },
@@ -139,6 +178,7 @@ impl AgentTool for StoryboardTool {
                         at: s.at,
                         azimuth: s.azimuth,
                         elevation: s.elevation,
+                        motion: s.motion.map(Into::into),
                     })
                     .collect(),
                 name: args.name,
@@ -213,6 +253,14 @@ mod tests {
                     image_file_name: "desa-01-pembuka.png".to_string(),
                     audio_file_id: "doc_s2".to_string(),
                     audio_file_name: "desa-01-pembuka.wav".to_string(),
+                    motion: Some(storyboard::ShotMotion {
+                        kind: "orbit".to_string(),
+                        from: 22.0,
+                        to: 382.0,
+                        file_id: "doc_glb".to_string(),
+                        azimuth: 22.0,
+                        elevation: 18.0,
+                    }),
                 },
                 ShotOutcome {
                     name: "tutup".to_string(),
@@ -226,6 +274,7 @@ mod tests {
                     image_file_name: "desa-02-tutup.png".to_string(),
                     audio_file_id: "doc_s4".to_string(),
                     audio_file_name: "desa-02-tutup.wav".to_string(),
+                    motion: None,
                 },
             ],
             total_seconds: 4.3,
@@ -255,7 +304,14 @@ mod tests {
         assert_eq!(shot["audioFileId"], "doc_s2");
         assert_eq!(shot["seconds"], 2.4);
         assert_eq!(shot["posedAt"], 0.5, "the bake time rides the shot");
+        assert_eq!(shot["motion"]["kind"], "orbit", "the resolved motion rides the manifest");
+        assert_eq!(shot["motion"]["from"], 22.0);
+        assert_eq!(shot["motion"]["to"], 382.0);
         assert_eq!(body["shots"][1]["truncated"], true, "cut narration is visible");
+        assert!(
+            body["shots"][1].get("motion").is_none(),
+            "a still shot carries no motion key"
+        );
         assert_eq!(body["issues"][0], "shot-03: narration is empty");
         assert!(body["note"].as_str().unwrap().contains("kawai-file://doc_s0"));
     }
@@ -291,6 +347,7 @@ mod tests {
         );
         assert_eq!(params["properties"]["shots"]["items"]["properties"]["imageFileId"]["type"], "string");
         assert!(description.contains("imageFileId"), "{description}");
+        assert!(description.contains("`motion`"), "{description}");
     }
 
     #[test]
@@ -303,6 +360,31 @@ mod tests {
         assert!(args.shots[0].file_id.is_none());
         assert!(args.shots[0].script.is_none());
      }
+
+    #[test]
+    fn a_motion_request_deserializes_and_lowers_into_the_lane() {
+        let args: StoryboardArgs = serde_json::from_value(json!({
+            "shots": [{
+                "narration": "berputar",
+                "fileId": "doc_glb",
+                "motion": { "kind": "orbit", "from": 22, "to": 382 }
+            }]
+        }))
+        .expect("valid motion args");
+        let motion = args.shots[0].motion.clone().expect("motion parsed");
+        assert_eq!(motion.kind, "orbit");
+        assert_eq!(motion.from, Some(22.0));
+        let lowered: storyboard::MotionRequest = motion.into();
+        assert_eq!(lowered.to, Some(382.0));
+        // The schema teaches both kinds and requires the discriminator.
+        let tool = StoryboardTool {
+            user_id: "probe".to_string(),
+        };
+        let params = tool.parameters();
+        let motion_schema = &params["properties"]["shots"]["items"]["properties"]["motion"];
+        assert_eq!(motion_schema["required"][0], "kind");
+        assert_eq!(motion_schema["properties"]["kind"]["enum"][0], "pose");
+    }
 
     #[test]
     fn slugs_are_path_safe_and_never_empty() {

@@ -4,7 +4,8 @@
 //! Android, where a sidecar cannot run (Android 10+ W^X forbids `exec()` from
 //! app-writable storage); desktop keeps the pinned LGPL ffmpeg subprocess.
 //!
-//! Frame preparation stays in Rust: each stored shot image is decoded to RGBA
+//! Frame preparation stays in Rust: each stored shot image — and every frame
+//! of a moving shot's sweep — is decoded to RGBA
 //! ([`kawai_office::store::image_rgba_at`]) and converted to planar I420
 //! ([`crate::logic::ffmpeg::rgba_to_i420`]) BEFORE crossing JNI, so Kotlin only
 //! ever feeds prepared frames to the codec.
@@ -101,27 +102,44 @@ mod android {
                 .map_err(|e| format!("gagal menyiapkan folder encoder: {e}"))?;
         }
 
-        // 1. Prepare every frame (RGBA → I420) and the per-shot repeat counts.
-        let mut frames: Vec<Vec<u8>> = Vec::with_capacity(spec.shots.len());
-        let mut repeats: Vec<i32> = Vec::with_capacity(spec.shots.len());
+        // 1. Prepare every frame (RGBA → I420) and the per-entry repeat counts.
+        //    A still shot is ONE entry held for its narration; a motion shot is
+        //    one entry per rendered frame, each held for exactly one video
+        //    frame — Kotlin repeats entries, so motion needs no Kotlin change.
+        let mut frames: Vec<Vec<u8>> = Vec::new();
+        let mut repeats: Vec<i32> = Vec::new();
         let mut wavs: Vec<String> = Vec::with_capacity(spec.shots.len());
         let total_frames: u64 = spec
             .shots
             .iter()
-            .map(|s| shot_frames(s.seconds, spec.fps))
+            .map(|s| match &s.frames {
+                Some(paths) if !paths.is_empty() => paths.len() as u64,
+                _ => ffmpeg::shot_frame_count(s.seconds, spec.fps),
+            })
             .sum();
         let mut done = 0_u64;
         for shot in &spec.shots {
-            let png = std::fs::read(&shot.png)
-                .map_err(|e| format!("gagal membaca gambar shot {}: {e}", shot.png.display()))?;
-            let rgba = kawai_office::store::image_rgba_at(&png, spec.width, spec.height)?;
-            let i420 = ffmpeg::rgba_to_i420(&rgba, spec.width, spec.height)?;
-            frames.push(i420);
-            let count = shot_frames(shot.seconds, spec.fps);
-            repeats.push(count.min(i32::MAX as u64) as i32);
+            match &shot.frames {
+                Some(paths) if !paths.is_empty() => {
+                    for path in paths {
+                        if token.is_cancelled() {
+                            return Err("encode dibatalkan".to_string());
+                        }
+                        frames.push(decode_i420(path, spec)?);
+                        repeats.push(1);
+                        done = (done + 1).min(total_frames);
+                        on_progress(done, total_frames);
+                    }
+                }
+                _ => {
+                    frames.push(decode_i420(&shot.png, spec)?);
+                    let count = ffmpeg::shot_frame_count(shot.seconds, spec.fps);
+                    repeats.push(count.min(i32::MAX as u64) as i32);
+                    done = (done + count).min(total_frames);
+                    on_progress(done, total_frames);
+                }
+            }
             wavs.push(shot.wav.to_string_lossy().into_owned());
-            done = (done + count).min(total_frames);
-            on_progress(done, total_frames);
         }
 
         // 2. Hand the job to Kotlin (it returns immediately, work on its own
@@ -164,9 +182,12 @@ mod android {
         Ok(bytes)
     }
 
-    /// The frame count a shot occupies at `fps` (at least one frame).
-    fn shot_frames(seconds: f64, fps: u32) -> u64 {
-        ((seconds.max(0.0) * fps as f64).round() as u64).max(1)
+    /// Decode one stored frame PNG to the planar I420 the codec consumes.
+    fn decode_i420(path: &Path, spec: &EncodeSpec) -> Result<Vec<u8>, String> {
+        let png = std::fs::read(path)
+            .map_err(|e| format!("gagal membaca gambar frame {}: {e}", path.display()))?;
+        let rgba = kawai_office::store::image_rgba_at(&png, spec.width, spec.height)?;
+        ffmpeg::rgba_to_i420(&rgba, spec.width, spec.height)
     }
 
     /// MediaMuxer writes to app data — never `std::env::temp_dir()`, which a
