@@ -521,18 +521,19 @@ const ATTACHED_FILES_MAX: usize = 20;
 /// (roughly two spreadsheets; anything beyond falls back to a data_schema hint).
 const FILE_SCHEMA_CHARS_TOTAL: usize = 4_000;
 
-/// Names of the files attached to this run's session, as a planner-context
-/// block. Without it the planner is blind to attachments: a neutral goal
-/// ("make a summary") would plan no knowledge_search step, and the attached
-/// files would never be read by any step. Names give the planner the semantic
-/// signal to plan retrieval and write good queries; tabular files are flagged
-/// so the planner routes them to the analytics tools instead. Best-effort —
-/// a read failure degrades to an empty block, planning never fails on it.
-/// Builds the `<attached-files>` planner-context block. For tabular files
-/// the schema (fileId, columns, sample row) is embedded so the planner can
-/// phrase concrete `data_query_nl` queries — data execution is reserved for
-/// `data_query_nl` at plan time (`data_query` is a revision-only tool).
-async fn attached_files_block(user_id: &str, session_id: i64) -> String {
+/// The `<attached-files>` planner-context block for this run's session: names
+/// give the planner the semantic signal to plan retrieval and write good
+/// queries; tabular files are flagged and their schema embedded so the planner
+/// can phrase concrete queries. Without it the planner is blind to
+/// attachments: a neutral goal ("make a summary") would plan no
+/// knowledge_search step, and the attached files would never be read by any
+/// step. Best-effort — a read failure degrades to an empty block, planning
+/// never fails on it.
+///
+/// It names the analytics tools ONLY when the run's registry carries them
+/// (`data_tools`): the office registry does not, and a planner told to "query
+/// via data_query_nl" plans a step `validate_plan` rejects as `UnknownTool`.
+async fn attached_files_block(user_id: &str, session_id: i64, data_tools: bool) -> String {
     let files = match crate::logic::rag::list_session_files(user_id, session_id).await {
         Ok(files) if !files.is_empty() => files,
         _ => return String::new(),
@@ -540,6 +541,13 @@ async fn attached_files_block(user_id: &str, session_id: i64) -> String {
     let mut out = String::from(
         "<attached-files>\nThe user attached these files to this run (their contents are searchable via knowledge_search):\n",
     );
+    // The routing hint is only true when the registry carries the analytics
+    // tools (see `PLANNER_DATA_GUIDANCE`).
+    let route = if data_tools {
+        " — tabular; query via data_query_nl"
+    } else {
+        " — tabular"
+    };
     let mut schema_chars = 0usize;
     for f in files.iter().take(ATTACHED_FILES_MAX) {
         if kawai_office::store::is_tabular_ext(&f.ext) {
@@ -549,10 +557,7 @@ async fn attached_files_block(user_id: &str, session_id: i64) -> String {
                 };
                 let md = kawai_office::tabular_schema_markdown(&path, &f.ext, &f.original_name);
                 if md.is_empty() {
-                    out.push_str(&format!(
-                        "- {} ({} — tabular; query via data_query_nl)\n",
-                        f.original_name, f.id
-                    ));
+                    out.push_str(&format!("- {} ({}{})\n", f.original_name, f.id, route));
                     continue;
                 }
                 schema_chars += md.chars().count();
@@ -561,19 +566,19 @@ async fn attached_files_block(user_id: &str, session_id: i64) -> String {
                     f.id, md
                 ));
             } else {
-                out.push_str(&format!(
-                    "- {} ({} — tabular; query via data_query_nl)\n",
-                    f.original_name, f.id
-                ));
+                out.push_str(&format!("- {} ({}{})\n", f.original_name, f.id, route));
             }
         } else {
             out.push_str(&format!("- {}\n", f.original_name));
         }
     }
-    out.push_str(
-        "\n</attached-files>\n\nAnswer data questions about tabular files above with `data_query_nl` — \
-         the fileId and columns are exact.\n",
-    );
+    out.push_str("\n</attached-files>\n\n");
+    if data_tools {
+        out.push_str(
+            "Answer data questions about tabular files above with `data_query_nl` — \
+             the fileId and columns are exact.\n",
+        );
+    }
     out
 }
 
@@ -1162,7 +1167,7 @@ pub async fn plan_task(
         kawai_memory::persona_prompt_block(user_id),
         kawai_memory::prompt_block_relevant(user_id, goal),
         kawai_skills::prompt_block(user_id),
-        attached_files_block(user_id, session_id),
+        attached_files_block(user_id, session_id, registry.get("data_query_nl").is_some()),
         experiences_block(user_id, goal),
         kawai_memory::profile_prompt_block(user_id),
         open_synced_catalog(PLAN_SEARCH_SYNC_TIMEOUT),
@@ -1212,6 +1217,7 @@ pub async fn plan_task(
     let system = plan_loop_system_prompt(
         &registry.catalog_lines_for(&core_tools),
         &kawai_cli::prompt_block(),
+        registry,
     );
     let mut task = if context.is_empty() {
         format!("User goal:\n{goal}")
@@ -2531,7 +2537,47 @@ fn repair_extra_close_json(raw: &str) -> Option<String> {
     None
 }
 
-fn plan_loop_system_prompt(core_tools: &str, cli_block: &str) -> String {
+/// The data-tool block of the planner prompt — emitted ONLY when the registry
+/// in hand actually carries `data_query_nl`. One prompt serves every agent,
+/// but registries are per-domain (`build_supervisor_registry`): the office
+/// registry has no analytics tools, so naming `data_query_nl` handed the
+/// planner a step `validate_plan` must reject as `UnknownTool` — measured
+/// 2026-12-14 (`planner_smoke`: `step "s2" references unknown tool
+/// "data_query_nl"`, both corrective rounds burned).
+const PLANNER_DATA_GUIDANCE: &str = "\
+ - For data questions use data_query_nl and for charts use data_chart_nl — \"data_query\" and \"data_chart\" are NOT available at
+   planning time (validation rejects them): the plan-REVISION phase writes
+   the structured query/chart after data_schema has run.
+ - DEFAULT to data_query_nl for data questions: its arguments are trivial
+   (fileId + query) and the tool self-corrects internally. NEVER use \"*\" as
+   a column name anywhere.
+ - data_query_nl translates via an LLM and can take 1–2 minutes end to end:
+   set \"timeoutMs\": 120000 on data_query_nl steps (30000/60000 time them out).
+";
+
+/// Build the planner system prompt. Tool-name guidance is filtered against
+/// `registry`, so the prompt never names a tool the registry cannot dispatch
+/// (see `PLANNER_DATA_GUIDANCE`).
+fn plan_loop_system_prompt(core_tools: &str, cli_block: &str, registry: &ToolRegistry) -> String {
+    // Tool names in the prompt are REGISTRY-FILTERED: see `PLANNER_DATA_GUIDANCE`.
+    let data_guidance = if registry.get("data_query_nl").is_some() {
+        PLANNER_DATA_GUIDANCE
+    } else {
+        ""
+    };
+    let doc_tools: Vec<&str> = [
+        "office_create_document",
+        "office_create_deck",
+        "pdf_create_from_markdown",
+    ]
+    .into_iter()
+    .filter(|name| registry.get(*name).is_some())
+    .collect();
+    let doc_guidance = if doc_tools.is_empty() {
+        String::new()
+    } else {
+        format!(" - To create documents use {}.\n", doc_tools.join(" / "))
+    };
     format!(
         r#"You are a task planner for a deterministic supervisor.
 The full tool catalog is NOT provided. Discover tools by searching.
@@ -2590,10 +2636,8 @@ Plan rules:
    1–2 minutes: set "timeoutMs": 120000 on cli_run steps that use `intent`.
    Pass exact `args` only when you are confident about the flags (fast
    path, instant). NEVER name a CLI that is not listed in <cli-tools>.
- - FORBIDDEN tools — validation will reject them: deep_write, draft_document, plan_task, plan_revise, artifact_recall, data_query, data_chart. Never name them in steps. For data questions use data_query_nl. For visualizations use data_chart_nl. To create documents use office_create_document / office_create_deck / pdf_create_from_markdown.
- - For data questions use data_query_nl and for charts use data_chart_nl — "data_query" and "data_chart" are NOT available at
-   planning time (validation rejects them): the plan-REVISION phase writes
-   the structured query/chart after data_schema has run.
+ - FORBIDDEN tools — validation will reject them: deep_write, draft_document, plan_task, plan_revise, artifact_recall, data_query, data_chart. Never name them in steps.
+{data_guidance}{doc_guidance}
  - The supervisor AUTOMATICALLY writes the final user-facing deliverable
    (answer / summary / report) from the step outputs after they finish — via a
    built-in writer agent you never see. NEVER plan a
@@ -2619,11 +2663,6 @@ Plan rules:
    images: those get the default markdown deliverable. When you set it, do
    NOT plan an office_create_deck step: plan only the research / data steps
    whose outputs the deck should be built from.
- - DEFAULT to data_query_nl for data questions: its arguments are trivial
-   (fileId + query) and the tool self-corrects internally. NEVER use "*" as
-   a column name anywhere.
- - data_query_nl translates via an LLM and can take 1–2 minutes end to end:
-   set "timeoutMs": 120000 on data_query_nl steps (30000/60000 time them out).
  - If told the search budget is exhausted, respond ONLY with the final plan JSON.
 "#,
         kawai_router::types::MAX_PLAN_STEPS,
@@ -2633,12 +2672,30 @@ Plan rules:
     )
 }
 
+/// The data-tool block of the reviser prompt — emitted only when the registry
+/// carries `data_query`. The revision phase runs AFTER `data_schema`, so the
+/// structured query IS dispatchable there (the planner prompt must never name
+/// it). See `PLANNER_DATA_GUIDANCE` for the registry-filtering rule.
+const REVISER_DATA_GUIDANCE: &str = "\
+ - data_query IS available to you (the execution report contains data_schema's
+   real columns) — prefer it for data questions; data_query_nl only for
+   genuinely open-ended requests.
+ - NEVER use \"*\" as a column name — to count all rows, aggregate any real column.
+ - Set \"timeoutMs\": 120000 on data_query_nl steps — translation can take
+   1–2 minutes end to end.
+";
+
 /// System prompt for the failure-driven PLAN REVISION call. Deliberately
 /// NOT `plan_loop_system_prompt`: the reviser sees the FULL tool catalog
 /// (no search rounds remain) and must never respond with the planner's
 /// `{"action":"search"}` protocol — observed live 2026: both corrective
 /// rounds were burned on search-protocol replies that fail plan validation.
-fn revise_system_prompt(catalog: &str) -> String {
+fn revise_system_prompt(catalog: &str, registry: &ToolRegistry) -> String {
+    let data_guidance = if registry.get("data_query").is_some() {
+        REVISER_DATA_GUIDANCE
+    } else {
+        ""
+    };
     format!(
         r#"You are a task-plan REVISER for a deterministic supervisor.
 A previous plan failed mid-execution. Your job: produce a CORRECTED plan that
@@ -2659,9 +2716,7 @@ Rules:
 - Keep "arguments" complete and precise — they are what the tool executes.
 {confirmation_rules}
 - Never name FORBIDDEN internal tools: deep_write, draft_document, plan_task, plan_revise, artifact_recall.
-- data_query IS available to you (the execution report contains data_schema's
-  real columns) — prefer it for data questions.
-- NEVER use "*" as a column name — to count all rows, aggregate any real column.
+{data_guidance}
 - "fileId" arguments must be a real file id: a LITERAL id (from
   office_list_files or the attached-files context) or an "inputs" binding to
   a step that produces a file id. NEVER from data_schema output (no file id
@@ -2673,11 +2728,6 @@ Rules:
   "finalWriter":"deck_writer" ONLY when the user EXPLICITLY asks for a slide
   deck / presentation / .pptx — NEVER for data analysis or when the user asks
   for a short/ringkas numeric answer.
-- PREFER data_query for data questions — the execution report already
-  contains the real columns. data_query_nl only for genuinely open-ended
-  requests.
-- Set "timeoutMs": 120000 on data_query_nl steps — translation can take
-  1–2 minutes end to end.
 - No prose outside the JSON.
 
 FULL tool catalog (schemas included — copy required properties exactly):
@@ -5274,7 +5324,7 @@ async fn revise_plan(
     // Reviser gets the FULL catalog and a search-free prompt — the revision
     // loop has no search handler, so a `{"action":"search"}` reply is an
     // automatic dead end (observed live 2026: both corrective rounds burned).
-    let system = revise_system_prompt(&registry.catalog_lines());
+    let system = revise_system_prompt(&registry.catalog_lines(), registry);
 
     let mut materials = repair_materials(
         original,

@@ -69,9 +69,17 @@ if [ ! -f "$OH264/lib/libopenh264.a" ]; then
 fi
 
 # ── minimal ffmpeg (LGPLv2.1) ──────────────────────────────────────────────
+# FFmpeg's release tarball unpacks under the repository's own spelling —
+# `FFmpeg-<tag>` (capital F). A case-insensitive checkout (macOS APFS)
+# resolves that against `ffmpeg-<tag>`; Linux CI's ext4 does not, and the `cd`
+# below died with "No such file or directory" the first time the sidecar cache
+# missed. Extract into the directory we name instead of relying on the
+# tarball's root entry.
 FFDIR="$OUT_ROOT/ffmpeg-$FFMPEG_TAG"
 rm -rf "$FFDIR"
-tar xzf "ffmpeg-$FFMPEG_TAG.tar.gz"
+mkdir -p "$FFDIR"
+tar xzf "ffmpeg-$FFMPEG_TAG.tar.gz" --strip-components=1 -C "$FFDIR"
+[ -f "$FFDIR/configure" ] || { echo "FAIL: ffmpeg sources missing in $FFDIR" >&2; exit 1; }
 cd "$FFDIR"
 echo "[ffmpeg-sidecar] configuring ffmpeg $FFMPEG_TAG (minimal LGPL)"
 PKG_CONFIG_PATH="$OH264/lib/pkgconfig" ./configure \
