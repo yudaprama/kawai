@@ -6804,6 +6804,7 @@ dependencies = [
  "hullyeah-core",
  "hullyeah-lang",
  "iana-time-zone",
+ "image",
  "jni 0.22.4",
  "jolteon-dsl",
  "jsonwebtoken",

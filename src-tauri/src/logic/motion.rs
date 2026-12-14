@@ -2,7 +2,7 @@
 //! time.
 //!
 //! The storyboard resolves the request once (`storyboard::ShotMotion` rides the
-//! manifest); this module does the two jobs that need the renderer:
+//! manifest); this module does the two jobs that make the still move:
 //!
 //! * **`resolve`** — validate a shot's `motion` request and turn it into the
 //!   concrete range the manifest carries. Called at storyboard time, where a
@@ -12,34 +12,49 @@
 //!   is 72 PNGs, and storing them would bury the Library and cost more than the
 //!   clip itself. The still stays the shot's poster frame.
 //!
-//! Both kinds drive the same renderer and the same framing as
-//! `media_3d_render`:
+//! Three kinds, two engines:
 //!
+//! * `kenburns` — a slow zoom across the shot's own Library image (the classic
+//!   documentary push-in over a photograph). The source is decoded ONCE and
+//!   each frame is a centered crop at the interpolated zoom, bilinearly
+//!   resampled to the frame size. Needs NO renderer — this is the one motion
+//!   that works on Android (and everywhere else), and the whole reason the
+//!   module compiles unconditionally.
 //! * `pose` — sample a rigged `.glb`'s clip across `from`..`to` seconds (the
 //!   frames of a BoneDry walking/talking export). Each frame is a pose-bake, so
-//!   each frame is its own import.
+//!   each frame is its own import. Jolteon-gated.
 //! * `orbit` — sweep the generated camera's azimuth across `from`..`to`
 //!   degrees. ONE import, then a camera-only re-eval per frame: the session
 //!   reuses its cached BVH and baked environment, so a frame costs a render,
-//!   not a re-parse.
+//!   not a re-parse. Jolteon-gated.
 //!
-//! The engine is blocking (`render_scene_with_cache` has no cancel hook), so
+//! The 3D engine is blocking (`render_scene_with_cache` has no cancel hook), so
 //! every sweep runs on one `spawn_blocking` task and checks the token between
 //! frames — a cancel stops at the next frame instead of after the shot.
 
 use std::path::{Path, PathBuf};
 
-use jolteon_dsl::Session;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "jolteon")]
+use jolteon_dsl::Session;
+
 use crate::logic::storyboard::{MotionRequest, ShotMotion};
-use crate::logic::{glb_pose, jolteon};
+#[cfg(feature = "jolteon")]
+use crate::logic::jolteon;
+use crate::logic::glb_pose;
 use kawai_office::store;
 
 /// Meshes the renderer can import — the same set `media_3d_render` accepts.
 const MESH_EXTENSIONS: [&str; 4] = ["glb", "gltf", "obj", "stl"];
 
-/// Validate a shot's motion request against the stored model it names.
+/// Images `kenburns` can sweep — exactly the decoders the shared `image`
+/// feature set compiles (the same declaration office_oxide carries). A `.gif`
+/// in the Library is a valid artifact but not decodable here, so it is refused
+/// with the supported set instead of failing at frame time.
+const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Validate a shot's motion request against the stored file it names.
 ///
 /// `pose` reads the glb header through [`glb_pose::bake`] at the start time,
 /// which is what makes the defaults honest: `to` defaults to the clip's own
@@ -63,6 +78,12 @@ pub fn resolve(
 
     let (from, to) = match kind.as_str() {
         "pose" => {
+            if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+                return Err(format!(
+                    "{file_id} is an image — the only image motion is \"kenburns\" (a slow \
+                     zoom); \"pose\" sweeps a rigged .glb"
+                ));
+            }
             if ext != "glb" {
                 return Err(format!(
                     "motion \"pose\" samples a rigged .glb — {file_id} is a .{ext}; use \
@@ -93,6 +114,12 @@ pub fn resolve(
             (from, to)
         }
         "orbit" => {
+            if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+                return Err(format!(
+                    "{file_id} is an image — the only image motion is \"kenburns\" (a slow \
+                     zoom); \"orbit\" sweeps a stored model"
+                ));
+            }
             if !MESH_EXTENSIONS.contains(&ext.as_str()) {
                 return Err(format!(
                     "{file_id} is a .{ext} file — the renderer reads {}",
@@ -101,10 +128,20 @@ pub fn resolve(
             }
             orbit_range(request, azimuth)?
         }
+        "kenburns" => {
+            if !IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+                return Err(format!(
+                    "\"kenburns\" zooms a stored IMAGE ({}) — {file_id} is a .{ext}; a model \
+                     moves via \"pose\"/\"orbit\"",
+                    IMAGE_EXTENSIONS.join(" / ")
+                ));
+            }
+            kenburns_range(request)?
+        }
         other => {
             return Err(format!(
-                "unknown motion kind \"{other}\" — use \"pose\" (sample a rigged .glb) or \
-                 \"orbit\" (sweep the camera)"
+                "unknown motion kind \"{other}\" — use \"pose\" (sample a rigged .glb), \
+                 \"orbit\" (sweep the camera), or \"kenburns\" (zoom a stored image)"
             ))
         }
     };
@@ -132,6 +169,32 @@ fn orbit_range(request: &MotionRequest, azimuth: Option<f32>) -> Result<(f64, f6
     Ok((from, to))
 }
 
+/// The Ken Burns zoom sweep: `from`/`to` are zoom FACTORS — 1.0× is the
+/// untouched frame, larger crops tighter. Defaults to the classic slow
+/// push-in (1.0× → 1.2×); zooming OUT (`to` < `from`, start tight, widen) is
+/// allowed.
+fn kenburns_range(request: &MotionRequest) -> Result<(f64, f64), String> {
+    const MIN_ZOOM: f64 = 1.0;
+    const MAX_ZOOM: f64 = 4.0;
+    let from = request.from.unwrap_or(1.0);
+    let to = request.to.unwrap_or(1.2);
+    for (name, value) in [("from", from), ("to", to)] {
+        if !(MIN_ZOOM..=MAX_ZOOM).contains(&value) {
+            return Err(format!(
+                "motion \"kenburns\" zoom {name}={value:.2}× is outside \
+                 {MIN_ZOOM}–{MAX_ZOOM}× — 1.0× is the untouched frame"
+            ));
+        }
+    }
+    if (to - from).abs() < 0.01 {
+        return Err(format!(
+            "motion \"kenburns\" sweeps {from:.2}×→{to:.2}× — widen `from`/`to` to at least \
+             0.01× of zoom"
+        ));
+    }
+    Ok((from, to))
+}
+
 /// One frame sweep: what to render, at which size, into which scratch dir.
 pub struct FrameRequest<'a> {
     pub user_id: &'a str,
@@ -151,9 +214,6 @@ pub async fn render_frames(
     request: FrameRequest<'_>,
     token: CancellationToken,
 ) -> Result<Vec<PathBuf>, String> {
-    if !jolteon::supported() {
-        return Err(jolteon::UNSUPPORTED_MESSAGE.to_string());
-    }
     let (path, _info) = store::resolve(request.user_id, &request.motion.file_id)
         .map_err(|e| format!("model file {}: {e}", request.motion.file_id))?;
     let motion = request.motion.clone();
@@ -164,8 +224,10 @@ pub async fn render_frames(
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("gagal membuat direktori frame: {e}"))?;
         match motion.kind.as_str() {
-            "pose" => pose_frames(&path, &motion, width, height, frames, &dir, &token),
-            "orbit" => orbit_frames(&path, &motion, width, height, frames, &dir, &token),
+            "kenburns" => kenburns_frames(&path, &motion, width, height, frames, &dir, &token),
+            "pose" | "orbit" => {
+                renderer_frames(&path, &motion, width, height, frames, &dir, &token)
+            }
             other => Err(format!("unknown motion kind \"{other}\"")),
         }
     })
@@ -173,7 +235,143 @@ pub async fn render_frames(
     .map_err(|e| format!("render frame gerak gagal: {e}"))?
 }
 
+/// Ken Burns sweep: a slow zoom across the shot's own Library image — the one
+/// motion that needs no renderer, so it runs on Android too. The source is
+/// decoded once; each frame is a centered crop at the interpolated zoom,
+/// resampled to the frame size and encoded as a PNG.
+fn kenburns_frames(
+    path: &Path,
+    motion: &ShotMotion,
+    width: u32,
+    height: u32,
+    frames: u64,
+    dir: &Path,
+    token: &CancellationToken,
+) -> Result<Vec<PathBuf>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("gagal membaca gambar: {e}"))?;
+    let src = image::load_from_memory(&bytes)
+        .map_err(|e| format!("gambar tidak bisa dibaca: {e}"))?
+        .to_rgba8();
+    let mut out = Vec::with_capacity(frames as usize);
+    for index in 0..frames {
+        if token.is_cancelled() {
+            return Err("render gerak dibatalkan".to_string());
+        }
+        let zoom = sample(motion, frames, index);
+        let rgba = sample_zoom(&src, zoom, width, height);
+        out.push(export_rgba(&rgba, width, height, dir, index)?);
+    }
+    Ok(out)
+}
+
+/// Centered crop of `src` at `zoom`, bilinearly resampled to
+/// `width`×`height`.
+///
+/// The source IS the shot still — its aspect equals the frame's, so a centered
+/// window at any zoom keeps that aspect and the resample is a straight map of
+/// the window onto the output grid. At zoom 1.0 with matching sizes this is
+/// the identity; edge clamping keeps the corners inside the image.
+fn sample_zoom(src: &image::RgbaImage, zoom: f64, width: u32, height: u32) -> Vec<u8> {
+    let (sw, sh) = src.dimensions();
+    let win_w = ((sw as f64 / zoom).round() as u32).clamp(1, sw);
+    let win_h = ((sh as f64 / zoom).round() as u32).clamp(1, sh);
+    let x0 = sw.saturating_sub(win_w) / 2;
+    let y0 = sh.saturating_sub(win_h) / 2;
+    let mut out = vec![0u8; (width as usize) * (height as usize) * 4];
+    for oy in 0..height {
+        // Output pixel center → window coordinate → source coordinate
+        // (continuous; minus 0.5 turns a pixel-center coordinate into the
+        // corner convention floor/frac sample between).
+        let sy = (oy as f64 + 0.5) * (win_h as f64 / height as f64) + y0 as f64 - 0.5;
+        let sy0 = sy.floor();
+        let fy = sy - sy0;
+        let ya = (sy0 as i64).clamp(0, sh as i64 - 1) as u32;
+        let yb = (sy0 as i64 + 1).clamp(0, sh as i64 - 1) as u32;
+        for ox in 0..width {
+            let sx = (ox as f64 + 0.5) * (win_w as f64 / width as f64) + x0 as f64 - 0.5;
+            let sx0 = sx.floor();
+            let fx = sx - sx0;
+            let xa = (sx0 as i64).clamp(0, sw as i64 - 1) as u32;
+            let xb = (sx0 as i64 + 1).clamp(0, sw as i64 - 1) as u32;
+            let base = ((oy as usize) * (width as usize) + (ox as usize)) * 4;
+            for channel in 0..4 {
+                let p00 = src.get_pixel(xa, ya)[channel] as f64;
+                let p10 = src.get_pixel(xb, ya)[channel] as f64;
+                let p01 = src.get_pixel(xa, yb)[channel] as f64;
+                let p11 = src.get_pixel(xb, yb)[channel] as f64;
+                let top = p00 + (p10 - p00) * fx;
+                let bottom = p01 + (p11 - p01) * fx;
+                let value = top + (bottom - top) * fy;
+                out[base + channel] = value.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Encode one RGBA buffer as the sweep's numbered frame PNG.
+fn export_rgba(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    dir: &Path,
+    index: u64,
+) -> Result<PathBuf, String> {
+    let path = dir.join(format!("frame-{:04}.png", index + 1));
+    let frame = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| "ukuran buffer frame tidak cocok".to_string())?;
+    let mut png = Vec::new();
+    frame
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("encode png: {e}"))?;
+    std::fs::write(&path, png).map_err(|e| format!("gagal menulis frame: {e}"))?;
+    Ok(path)
+}
+
+/// The renderer-backed sweep (`pose`/`orbit`) — feature-gated exactly like
+/// `jolteon`, runtime-gated like every desktop-only tier.
+#[cfg(feature = "jolteon")]
+fn renderer_frames(
+    path: &Path,
+    motion: &ShotMotion,
+    width: u32,
+    height: u32,
+    frames: u64,
+    dir: &Path,
+    token: &CancellationToken,
+) -> Result<Vec<PathBuf>, String> {
+    if !jolteon::supported() {
+        return Err(jolteon::UNSUPPORTED_MESSAGE.to_string());
+    }
+    match motion.kind.as_str() {
+        "pose" => pose_frames(path, motion, width, height, frames, dir, token),
+        "orbit" => orbit_frames(path, motion, width, height, frames, dir, token),
+        other => Err(format!("unknown motion kind \"{other}\"")),
+    }
+}
+
+/// Without the renderer compiled in, only `kenburns` can sweep — `pose`/`orbit`
+/// are refused with the lane's renderer message (the storyboard itself never
+/// resolves them there).
+#[cfg(not(feature = "jolteon"))]
+fn renderer_frames(
+    _path: &Path,
+    _motion: &ShotMotion,
+    _width: u32,
+    _height: u32,
+    _frames: u64,
+    _dir: &Path,
+    _token: &CancellationToken,
+) -> Result<Vec<PathBuf>, String> {
+    Err(
+        "gerak pose/orbit butuh renderer desktop — gunakan \"kenburns\" (zoom gambar) di \
+         build ini"
+            .to_string(),
+    )
+}
+
 /// Pose sweep: bake the rigged clip at each sampled time, import it, render.
+#[cfg(feature = "jolteon")]
 fn pose_frames(
     path: &Path,
     motion: &ShotMotion,
@@ -213,6 +411,7 @@ fn pose_frames(
 }
 
 /// Orbit sweep: one import, then a camera-only re-eval per frame.
+#[cfg(feature = "jolteon")]
 fn orbit_frames(
     path: &Path,
     motion: &ShotMotion,
@@ -263,6 +462,7 @@ fn orbit_frames(
 
 /// The generated still camera, plus the render statement that sets the size and
 /// tone. Mirrors `jolteon::import_script` so a motion frame matches the poster.
+#[cfg(feature = "jolteon")]
 fn framing(width: u32, height: u32, azimuth: f32, elevation: f32) -> String {
     format!(
         "env(\"studio_3point\", ev=0.0, rot=25)\n\
@@ -272,7 +472,8 @@ fn framing(width: u32, height: u32, azimuth: f32, elevation: f32) -> String {
 }
 
 /// The value the frame interpolates to: seconds for a pose, degrees for an
-/// orbit. A single-frame sweep sits at the range's start.
+/// orbit, a zoom factor for kenburns. A single-frame sweep sits at the range's
+/// start.
 fn sample(motion: &ShotMotion, frames: u64, index: u64) -> f64 {
     let t = if frames <= 1 {
         0.0
@@ -282,6 +483,7 @@ fn sample(motion: &ShotMotion, frames: u64, index: u64) -> f64 {
     motion.from + (motion.to - motion.from) * t
 }
 
+#[cfg(feature = "jolteon")]
 fn export(session: &mut Session, dir: &Path, index: u64) -> Result<PathBuf, String> {
     let path = dir.join(format!("frame-{:04}.png", index + 1));
     session.export_png_to_path(&path)?;
@@ -298,6 +500,22 @@ mod tests {
             from,
             to,
         }
+    }
+
+    fn kenburns(from: Option<f64>, to: Option<f64>) -> MotionRequest {
+        MotionRequest {
+            kind: "kenburns".to_string(),
+            from,
+            to,
+        }
+    }
+
+    /// A gradient image, `v = x + y * 4` per channel, so every pixel is
+    /// distinct and interpolation values are hand-computable.
+    fn gradient(w: u32, h: u32) -> image::RgbaImage {
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([(x + y * 4) as u8, (x + y * 4) as u8, (x + y * 4) as u8, 255])
+        })
     }
 
     #[test]
@@ -327,5 +545,95 @@ mod tests {
         assert_eq!(sample(&motion, 3, 1), 180.0);
         assert_eq!(sample(&motion, 3, 2), 360.0);
         assert_eq!(sample(&motion, 1, 0), 0.0, "one frame sits at the start");
+    }
+
+    #[test]
+    fn kenburns_defaults_to_the_classic_slow_push_in() {
+        let (from, to) = kenburns_range(&kenburns(None, None)).expect("defaults");
+        assert!((from - 1.0).abs() < 1e-9, "{from}");
+        assert!((to - 1.2).abs() < 1e-9, "{to}");
+    }
+
+    #[test]
+    fn kenburns_zoom_out_of_range_is_refused() {
+        for value in [0.5, 4.5] {
+            let err = kenburns_range(&kenburns(Some(value), Some(1.2))).unwrap_err();
+            assert!(err.contains("1.0"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_kenburns_shallower_than_one_hundredth_is_refused() {
+        let err = kenburns_range(&kenburns(Some(1.0), Some(1.005))).unwrap_err();
+        assert!(err.contains("widen"), "{err}");
+    }
+
+    #[test]
+    fn kenburns_zoom_out_is_allowed() {
+        let (from, to) = kenburns_range(&kenburns(Some(1.3), Some(1.0))).expect("zoom out");
+        assert!((from - 1.3).abs() < 1e-9, "{from}");
+        assert!((to - 1.0).abs() < 1e-9, "{to}");
+    }
+
+    #[test]
+    fn sample_zoom_at_one_is_the_untouched_frame() {
+        let src = gradient(4, 4);
+        let out = sample_zoom(&src, 1.0, 4, 4);
+        assert_eq!(out, src.into_raw(), "zoom 1.0 is the identity");
+    }
+
+    #[test]
+    fn sample_zoom_tightens_to_the_center() {
+        let src = gradient(4, 4);
+        // Zoom 2.0 crops the centered 2×2 window (source pixels 1..2) back to
+        // 4×4. Output pixel (2, 2) samples source coordinate 1.75 — a 0.75
+        // blend of source pixels 1 and 2 on both axes: channels land on 9.
+        let out = sample_zoom(&src, 2.0, 4, 4);
+        let pixel = |x: u32, y: u32| -> [u8; 4] {
+            let base = ((y as usize) * 4 + (x as usize)) * 4;
+            out[base..base + 4].try_into().expect("pixel")
+        };
+        assert_eq!(pixel(2, 2), [9, 9, 9, 255], "center blends 5/6/9/10");
+        // And output (0, 0) samples source 0.75 — 0.75 toward pixel 1: 3.75 → 4.
+        assert_eq!(pixel(0, 0)[0], 4, "corner blends 0/1/4/5");
+    }
+
+    #[test]
+    fn a_kenburns_sweep_encodes_every_frame_and_pushes_in() {
+        let dir = std::env::temp_dir().join(format!("kawai-kenburns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let src = gradient(8, 8);
+        let path = dir.join("still.png");
+        src.save(&path).expect("encode source png");
+
+        let motion = ShotMotion {
+            kind: "kenburns".to_string(),
+            from: 1.0,
+            to: 2.0,
+            file_id: "doc_image".to_string(),
+            azimuth: 0.0,
+            elevation: 0.0,
+        };
+        let frames =
+            kenburns_frames(&path, &motion, 8, 8, 3, &dir, &CancellationToken::new())
+                .expect("sweep");
+        assert_eq!(frames.len(), 3);
+        assert!(
+            frames.iter().enumerate().all(|(i, p)| {
+                p.file_name().and_then(|n| n.to_str())
+                    == Some(format!("frame-{:04}.png", i + 1).as_str())
+            }),
+            "numbered frames: {frames:?}"
+        );
+
+        // The first frame IS the untouched still; the last frame is zoomed.
+        let first = image::open(&frames[0]).expect("decode").to_rgba8();
+        assert_eq!(first.dimensions(), (8, 8));
+        assert_eq!(*first.get_pixel(4, 4), *src.get_pixel(4, 4));
+        let last = image::open(&frames[2]).expect("decode").to_rgba8();
+        assert_ne!(*last.get_pixel(4, 4), *src.get_pixel(4, 4));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

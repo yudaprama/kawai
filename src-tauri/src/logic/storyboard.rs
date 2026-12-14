@@ -93,10 +93,11 @@ pub struct ShotRequest {
     pub azimuth: Option<f32>,
     /// Camera elevation for the generated camera, degrees.
     pub elevation: Option<f32>,
-    /// Make the frame MOVE for the shot's whole screen time. Requires a stored
-    /// model (`fileId`): an image is a single frame, and an authored `script`
-    /// scene's camera IS its framing. Rendered by the video lane — the still
-    /// here stays the shot's poster frame.
+    /// Make the frame MOVE for the shot's whole screen time. `kenburns` (a
+    /// slow zoom) sweeps an `imageFileId` shot's own Library image and needs
+    /// no renderer; `pose`/`orbit` sweep a stored model (`fileId`) through the
+    /// desktop renderer. Rendered by the video lane — the still here stays the
+    /// shot's poster frame.
     pub motion: Option<MotionRequest>,
 }
 
@@ -106,23 +107,25 @@ pub struct ShotRequest {
 #[serde(rename_all = "camelCase", default)]
 pub struct MotionRequest {
     /// `"pose"` — sample a rigged `.glb`'s clip; `"orbit"` — sweep the camera
-    /// around the model.
+    /// around the model; `"kenburns"` — slow-zoom the shot's own image.
     pub kind: String,
     /// Pose: first sampled second (default 0). Orbit: starting azimuth in
-    /// degrees (default the shot's `azimuth`, else 22).
+    /// degrees (default the shot's `azimuth`, else 22). KenBurns: starting
+    /// zoom factor (default 1.0 — the untouched frame).
     pub from: Option<f64>,
     /// Pose: last sampled second (default the clip's duration). Orbit: ending
-    /// azimuth in degrees (default `from` + 360).
+    /// azimuth in degrees (default `from` + 360). KenBurns: ending zoom factor
+    /// (default 1.2; 1.0–4.0, zoom-out allowed).
     pub to: Option<f64>,
 }
 
 /// The resolved motion, carried in the manifest so the video lane renders the
 /// frames without re-asking the storyboard. `from`/`to` are seconds for a
-/// pose and degrees for an orbit.
+/// pose, degrees for an orbit, and zoom factors for kenburns.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShotMotion {
-    /// `"pose"` or `"orbit"`.
+    /// `"pose"`, `"orbit"`, or `"kenburns"`.
     pub kind: String,
     pub from: f64,
     pub to: f64,
@@ -374,30 +377,60 @@ async fn render_shot(
     let (narration, truncated) = truncate_shot(narration);
     let source = shot_source(shot)?;
 
-    // Motion needs a stored model: an image is one frozen frame, and an
-    // authored scene's camera IS its framing — there is nothing to sweep.
-    if shot.motion.is_some() && !matches!(&source, ShotSource::Model) {
-        return Err(
-            "motion needs a stored model (`fileId`) — an imageFileId is a single frame and a \
-             `script` scene carries its own camera"
-                .to_string(),
-        );
-    }
-    // The request is resolved HERE so a bad range fails the shot instead of a
-    // video encode minutes later; the resolved motion rides the manifest.
-    #[cfg(feature = "jolteon")]
-    let motion = match (&shot.motion, shot.file_id.as_deref()) {
-        (Some(request), Some(file_id)) => Some(crate::logic::motion::resolve(
-            user_id,
-            file_id,
-            request,
-            shot.azimuth,
-            shot.elevation,
-        )?),
-        _ => None,
+    // Motion is validated HERE so a bad range fails the shot instead of a
+    // video encode minutes later; the resolved motion rides the manifest. The
+    // file the frames sweep depends on the kind: `pose`/`orbit` sweep a stored
+    // model (the desktop renderer), `kenburns` zooms the shot's own Library
+    // image — the one motion available without the renderer.
+    let motion = match (&shot.motion, &source) {
+        (None, _) => None,
+        (Some(_), ShotSource::Script) => {
+            return Err(
+                "an authored `script` scene carries its own camera — there is nothing to \
+                 sweep; move it with pose/orbit motion on a `fileId` shot instead"
+                    .to_string(),
+            );
+        }
+        (Some(request), ShotSource::Image { file_id }) => {
+            if request.kind.trim().to_ascii_lowercase() != "kenburns" {
+                return Err(
+                    "an imageFileId is a single frame — its only motion is \"kenburns\" (a \
+                     slow zoom); pose/orbit need a stored model (`fileId`)"
+                        .to_string(),
+                );
+            }
+            Some(crate::logic::motion::resolve(
+                user_id,
+                file_id,
+                request,
+                shot.azimuth,
+                shot.elevation,
+            )?)
+        }
+        (Some(request), ShotSource::Model) => {
+            #[cfg(feature = "jolteon")]
+            {
+                let file_id = shot
+                    .file_id
+                    .as_deref()
+                    .ok_or("motion needs the shot's `fileId`")?;
+                Some(crate::logic::motion::resolve(
+                    user_id,
+                    file_id,
+                    request,
+                    shot.azimuth,
+                    shot.elevation,
+                )?)
+            }
+            // Without the renderer the Model still fails below; nothing to
+            // resolve.
+            #[cfg(not(feature = "jolteon"))]
+            {
+                let _ = request;
+                None
+            }
+        }
     };
-    #[cfg(not(feature = "jolteon"))]
-    let motion: Option<ShotMotion> = None;
 
     let (image_file_id, image_file_name, width, height, posed_at) = match source {
         ShotSource::Image { file_id } => {
@@ -563,6 +596,7 @@ fn format_seconds(seconds: f64) -> String {
 pub fn motion_label(motion: &ShotMotion) -> String {
     match motion.kind.as_str() {
         "orbit" => format!("orbit {:.0}°→{:.0}°", motion.from, motion.to),
+        "kenburns" => format!("kenburns {:.2}×→{:.2}×", motion.from, motion.to),
         _ => format!("pose {:.2}–{:.2} detik", motion.from, motion.to),
     }
 }

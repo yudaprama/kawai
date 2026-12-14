@@ -847,12 +847,30 @@ const MEDIA_STORYBOARD_OK = {
       audioFileId: "doc_sb4",
       audioFileName: "desa-02-tutup.wav",
     },
+    {
+      name: "kenang",
+      narration: "Gambar kenangan perlahan mendekat.",
+      truncated: false,
+      seconds: 1.8,
+      imageFileId: "doc_sb5",
+      imageFileName: "desa-03-kenang.png",
+      audioFileId: "doc_sb6",
+      audioFileName: "desa-03-kenang.wav",
+      motion: {
+        kind: "kenburns",
+        from: 1.0,
+        to: 1.2,
+        fileId: "doc_sb5",
+        azimuth: 22,
+        elevation: 18,
+      },
+    },
   ],
-  totalSeconds: 5.3,
-  issues: ["shot-03: narration is empty"],
+  totalSeconds: 7.1,
+  issues: ["shot-04: narration is empty"],
   ok: true,
   elapsedMs: 6210,
-  note: "Storyboard 2 adegan (5.3 detik) tersimpan di Library — dokumen rangkuman: kawai-file://doc_sb0.",
+  note: "Storyboard 3 adegan (7.1 detik) tersimpan di Library — dokumen rangkuman: kawai-file://doc_sb0.",
 };
 
 describe("dispatch gate: media_storyboard claims its shot list", () => {
@@ -861,8 +879,8 @@ describe("dispatch gate: media_storyboard claims its shot list", () => {
     expect(node, "media_storyboard fell through to the generic fallback").not.toBeNull();
     const markup = renderToStaticMarkup(node as never);
     expect(markup).toContain("desa-storyboard.md");
-    expect(markup).toContain("2 shot");
-    expect(markup).toContain("5.3s");
+    expect(markup).toContain("3 shot");
+    expect(markup).toContain("7.1s");
   });
 
   it("renders every shot with its pose time, narration, movement and cut marker", () => {
@@ -871,9 +889,10 @@ describe("dispatch gate: media_storyboard claims its shot list", () => {
     expect(markup).toContain("pembuka");
     expect(markup).toContain("orbit 22°→382°");
     expect(markup).toContain("pose 1.2s");
+    expect(markup).toContain("kenburns 1.00×→1.20×");
     expect(markup).toContain("Selamat pagi, warga desa.");
     expect(markup).toContain("(dipotong)");
-    expect(markup).toContain("shot-03: narration is empty");
+    expect(markup).toContain("shot-04: narration is empty");
   });
 
   it("renders through the chat registry too", () => {

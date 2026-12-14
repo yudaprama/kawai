@@ -961,13 +961,119 @@ jobs:
         working-directory: src-tauri
         run: cargo run --example monad_wallet_smoke --features monad
 
+  # ── Media lanes gate: tts + storyboard + video (per-shot motion) ──────────
+  # The three generator-lane smokes share ONE feature set (jolteon,tts), so
+  # this job pays the compile once and runs all three. Before this job existed
+  # they ran nowhere: a local pass relinks the whole dev graph (minutes of
+  # all-core compile per run), and the video lane is desktop-only so
+  # linux-smokes' litert set does not carry it. Linux is proven for the MNN
+  # stack (paddle_ocr_smoke in linux-check) and jolteon is pure Rust, so the
+  # desktop media lanes run identically here.
+  media-smoke:
+    runs-on: ubuntu-22.04
+    # Bot bump commits (chore(release): vX) only move the version string —
+    # nothing to regress. All jobs skip; the run still completes GREEN so
+    # release.yml's workflow_run gate keeps firing (terminator + retry).
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
+    # Cold compile of the kawai lib + tauri + the static MNN link reaches
+    # ~25-40 min on a 4-core runner; the three smokes themselves are seconds.
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+
+      # office (store import: office_oxide + pdf_oxide) + tts (supertonic →
+      # ocr-rs's MNN prebuilt via rust-paddle-ocr) + jolteon (pinned git rev)
+      # + kawai-vault. No litert: the media lanes never load the on-device LLM.
+      - name: Init submodules
+        run: git submodule update --init --recursive crates kawai-embedding kawai-vault office_oxide pdf_oxide rust-paddle-ocr
+
+      # Same set as linux-smokes — the `desktop` default feature compiles the
+      # tauri crate, which needs the webkit2gtk stack; libclang for the
+      # libsql/aws-lc bindgens. nasm: openh264 (x86_64 asm) AND ffmpeg's
+      # configure both require it — the sidecar recipe assumes it only on macOS.
+      - name: Install system deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config nasm libdigest-sha-perl
+
+      # The sidecar is a SUBPROCESS, never a Cargo dep: the lane discovers it
+      # at <src-tauri>/../scripts/ffmpeg/out/ffmpeg (ffmpeg::dev_bin), which
+      # this build writes. Cache keyed on the source pins.
+      - name: Restore ffmpeg sidecar
+        id: ffmpeg-sidecar
+        uses: actions/cache@v4
+        with:
+          path: scripts/ffmpeg/out
+          save-always: true
+          key: ffmpeg-sidecar-${{ hashFiles('scripts/ffmpeg/LOCK', 'scripts/ffmpeg/build-minimal.sh') }}
+
+      - name: Build ffmpeg sidecar (pinned LGPL build)
+        if: steps.ffmpeg-sidecar.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          bash scripts/ffmpeg/build-minimal.sh || {
+            tail -n 60 /tmp/kawai-ffmpeg-build/*.log 2>/dev/null || true
+            exit 1
+          }
+
+      - name: Verify ffmpeg sidecar
+        run: ./scripts/ffmpeg/out/ffmpeg -version
+
+      # Supertonic's fp16 models (~191 MB) download on first synth. 191 MB is
+      # small enough to cache — the 3.5 GB E4B entry was what thrashed the
+      # repo's 10 GB Actions-cache quota, this is not that.
+      - name: Supertonic model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.kawai/models/tts
+          save-always: true
+          key: tts-supertonic-v3
+
+      # Smoke 1 — the speech engine alone (download → load → synth → WAV).
+      # This is also the step that populates the model cache for the other two.
+      - name: tts_smoke (supertonic download + synth)
+        working-directory: src-tauri
+        run: cargo run --example tts_smoke --features tts
+
+      # Smoke 2 — the storyboard lane end-to-end (Jolteon stills + narration
+      # clips + manifest in the office store).
+      - name: storyboard_smoke (stills + narration + manifest)
+        working-directory: src-tauri
+        run: cargo run --example storyboard_smoke --features jolteon,tts
+
+      # Smoke 3 — the video lane end-to-end, INCLUDING the per-shot motion
+      # pass: the committed cube fixture is one orbit shot whose frames are
+      # rendered at video time; motionShots:1 with an empty issues list is the
+      # proof the frame sweep ran instead of quietly falling back to the still.
+      - name: video_smoke (manifest → single-pass MP4 + orbit motion)
+        working-directory: src-tauri
+        run: cargo run --example video_smoke --features jolteon,tts -- tests/fixtures/motion-cube.obj
+
   # Hosted-runner reclaims killed linux-smoke twice in two days (~47min in,
   # "The runner has received a shutdown signal" — community discussion 209375;
   # not a concurrency cancel and not a test failure). This job inspects the
   # failed jobs' logs and retries ONLY when the infra-kill signature is
   # present. A genuine test failure reruns NOTHING and stays red immediately.
   auto-rerun:
-    needs: [web, linux-check, android-check, macos-smoke, linux-build, linux-smokes]
+    needs: [web, linux-check, android-check, macos-smoke, linux-build, linux-smokes, media-smoke]
     # cancelled() is required: a runner-shutdown kill concludes the run
     # "cancelled", not "failure".
     if: (failure() || cancelled()) && github.run_attempt == 1

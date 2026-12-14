@@ -51,22 +51,25 @@ pub struct ShotArgs {
     pub at: Option<f64>,
     pub azimuth: Option<f32>,
     pub elevation: Option<f32>,
-    /// Make the frame MOVE for the shot's whole screen time (`fileId` only).
+    /// Make the frame MOVE for the shot's whole screen time (`kenburns` on an
+    /// `imageFileId`; `pose`/`orbit` on a `fileId`).
     pub motion: Option<MotionArgs>,
 }
 
 /// A moving shot: `pose` samples a rigged `.glb`'s clip, `orbit` sweeps the
-/// camera around a stored model.
+/// camera around a stored model, `kenburns` slow-zooms the shot's own image.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MotionArgs {
-    /// `"pose"` or `"orbit"`.
+    /// `"pose"`, `"orbit"`, or `"kenburns"`.
     pub kind: String,
     /// Pose: first sampled second (default 0). Orbit: starting azimuth in
-    /// degrees (default the shot's `azimuth`).
+    /// degrees (default the shot's `azimuth`). KenBurns: starting zoom factor
+    /// (default 1.0).
     pub from: Option<f64>,
     /// Pose: last sampled second (default the clip's end). Orbit: ending
-    /// azimuth in degrees (default `from` + 360).
+    /// azimuth in degrees (default `from` + 360). KenBurns: ending zoom factor
+    /// (default 1.2; 1.0–4.0, zoom-out allowed).
     pub to: Option<f64>,
 }
 
@@ -96,7 +99,7 @@ impl AgentTool for StoryboardTool {
              \n\
              `shots` ({}–{}), each requires `narration` (any language; ≤{} chars) and exactly one frame source: `imageFileId` (a Library PNG/JPEG/WebP — works on Android and never renders), or desktop-only `fileId` (stored model; rigged .glb plus `at` poses a clip), or desktop-only `script` (Jolteon-Pipe). `azimuth`/`elevation` apply only to a rendered model.\n\
              \n\
-             Add `motion` to make a shot MOVE for its whole line — desktop `fileId` only: `{{\"kind\":\"pose\",\"from\":0,\"to\":2.5}}` samples a rigged .glb's clip in seconds, `{{\"kind\":\"orbit\",\"from\":22,\"to\":382}}` sweeps the camera in degrees (default one full turn). The request is validated HERE (a bad range fails the shot, not a later encode); media_video_render renders the frames — the still here stays the shot's poster.\n\
+             Add `motion` to make a shot MOVE for its whole line. On an `imageFileId` shot (Android included) the kind is `{{\"kind\":\"kenburns\"}}` — a slow zoom over the image itself, `from`/`to` are zoom factors (default 1.0→1.2, up to 4.0, zoom-out allowed). On a desktop `fileId` shot: `{{\"kind\":\"pose\",\"from\":0,\"to\":2.5}}` samples a rigged .glb's clip in seconds, `{{\"kind\":\"orbit\",\"from\":22,\"to\":382}}` sweeps the camera in degrees (default one full turn). The request is validated HERE (a bad range fails the shot, not a later encode); media_video_render renders the frames — the still here stays the shot's poster.\n\
              \n\
              Shared: `name` (story title), `resolution` (rendered shots only, \"WIDTHxHEIGHT\", default 1280x720), `voice` (Supertonic M1–F5). A video requires all source frames to have identical even dimensions; it refuses a mismatch rather than stretching composition.\n\
              \n\
@@ -128,11 +131,11 @@ impl AgentTool for StoryboardTool {
                             "elevation": { "type": "number", "description": "Desktop model-render camera elevation degrees (default 18)." },
                             "motion": {
                                 "type": "object",
-                                "description": "Make the frame move for the shot's whole narration (desktop fileId only).",
+                                "description": "Make the frame move for the shot's whole narration: kenburns on an imageFileId (works on Android), pose/orbit on a desktop fileId.",
                                 "properties": {
-                                    "kind": { "type": "string", "enum": ["pose", "orbit"], "description": "pose samples a rigged .glb's clip; orbit sweeps the camera around the model." },
-                                    "from": { "type": "number", "description": "Pose: first sampled second (default 0). Orbit: starting azimuth degrees (default the shot's azimuth)." },
-                                    "to": { "type": "number", "description": "Pose: last sampled second (default the clip's end). Orbit: ending azimuth degrees (default from + 360)." }
+                                    "kind": { "type": "string", "enum": ["pose", "orbit", "kenburns"], "description": "pose samples a rigged .glb's clip; orbit sweeps the camera around the model; kenburns slow-zooms the shot's own image." },
+                                    "from": { "type": "number", "description": "Pose: first sampled second (default 0). Orbit: starting azimuth degrees (default the shot's azimuth). KenBurns: starting zoom factor (default 1.0)." },
+                                    "to": { "type": "number", "description": "Pose: last sampled second (default the clip's end). Orbit: ending azimuth degrees (default from + 360). KenBurns: ending zoom factor (default 1.2; 1.0–4.0, zoom-out allowed)." }
                                 },
                                 "required": ["kind"]
                             }
@@ -376,7 +379,7 @@ mod tests {
         assert_eq!(motion.from, Some(22.0));
         let lowered: storyboard::MotionRequest = motion.into();
         assert_eq!(lowered.to, Some(382.0));
-        // The schema teaches both kinds and requires the discriminator.
+        // The schema teaches all three kinds and requires the discriminator.
         let tool = StoryboardTool {
             user_id: "probe".to_string(),
         };
@@ -384,6 +387,31 @@ mod tests {
         let motion_schema = &params["properties"]["shots"]["items"]["properties"]["motion"];
         assert_eq!(motion_schema["required"][0], "kind");
         assert_eq!(motion_schema["properties"]["kind"]["enum"][0], "pose");
+        let enum_kinds: Vec<&str> = motion_schema["properties"]["kind"]["enum"]
+            .as_array()
+            .expect("enum")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(enum_kinds, ["pose", "orbit", "kenburns"]);
+    }
+
+    #[test]
+    fn a_kenburns_request_lowers_into_the_lane_with_zoom_defaults() {
+        let args: StoryboardArgs = serde_json::from_value(json!({
+            "shots": [{
+                "narration": "perlahan mendekat",
+                "imageFileId": "doc_img",
+                "motion": { "kind": "kenburns" }
+            }]
+        }))
+        .expect("valid kenburns args");
+        assert_eq!(args.shots[0].image_file_id.as_deref(), Some("doc_img"));
+        let lowered: storyboard::MotionRequest =
+            args.shots[0].motion.clone().expect("motion parsed").into();
+        assert_eq!(lowered.kind, "kenburns");
+        assert_eq!(lowered.from, None, "the lane supplies the zoom defaults");
+        assert_eq!(lowered.to, None);
     }
 
     #[test]

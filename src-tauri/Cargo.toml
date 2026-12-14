@@ -93,6 +93,11 @@ youtube_transcript = { path = "../crates/integrations/youtube-transcript", optio
 # in the graph; upstream lags office_oxide's DocumentIR schema).
 office_oxide = { path = "../office_oxide", optional = true }
 pdf_oxide = { git = "https://github.com/yudaprama/pdf_oxide", optional = true }
+# Ken Burns frames (logic::motion): decode a stored image and encode per-frame
+# PNGs for the video lane. Non-optional because motion is compiled everywhere;
+# the version + features MATCH office_oxide's declaration so both resolve to
+# one feature set — this adds no new compiled code to any build.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Not optional: `citations` (compiled in every build) parses citation links
 # and the writer's tokens with it, and the translate path protects them.
 regex = "1"

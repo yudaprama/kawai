@@ -72,9 +72,10 @@ impl AgentTool for VideoTool {
              \n\
              A shot that declared `motion` at storyboard time grows its own frame sweep here: \
              the still stays the shot's poster, the frames are rendered at encode time and never \
-             stored. A sweep that cannot run (a shot over the frame budget, a host without the \
-             desktop renderer) keeps the still and lands a line in `issues` — the rate is never \
-             changed silently.\n\
+             stored. `kenburns` zooms the shot's image and runs on every host; `pose`/`orbit` \
+             sweep the desktop renderer. A sweep that cannot run (a shot over the frame budget, \
+             a host without the renderer) keeps the still and lands a line in `issues` — the \
+             rate is never changed silently.\n\
              \n\
              The envelope returns `fileId` (the MP4 in the Library), `totalSeconds`, `fps`, \
              `width`/`height`, `sizeBytes`, `shots`, `motionShots` and `issues`. `ok:false` means \

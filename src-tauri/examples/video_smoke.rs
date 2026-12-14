@@ -8,6 +8,11 @@
 // match the storyboard's declared shot-second sum. Then the contracts: a
 // video without a manifest is refused, a bogus manifest id is refused.
 //
+// An unconditional third pass runs `kenburns` — an `imageFileId` shot that
+// slow-zooms with NO renderer (the one motion available on Android): the
+// manifest must carry the zoom defaults and the video must report
+// `motionShots: 1` with an empty `issues`.
+//
 // With `--glb <path>` a second, MOVING storyboard runs: the stored model is one
 // shot whose frame is a camera orbit (`motion: {kind:"orbit", from:22, to:382}`).
 // The still stays the poster; `media_video_render` renders the frames at video
@@ -19,6 +24,9 @@
 // Usage (from src-tauri/):
 //   cargo run --features jolteon,tts --example video_smoke
 //   cargo run --features jolteon,tts --example video_smoke -- --glb path/to/model.glb
+//     (any mesh the Jolteon loader reads works — a committed cube fixture
+//      lives at tests/fixtures/motion-cube.obj, which CI's media-smoke job
+//      passes; .glb/.gltf/.obj/.stl are all valid orbit inputs)
 //
 // Prereq: the sidecar binary exists (scripts/ffmpeg/build-minimal.sh) or is
 // installed (ffmpeg_setup) — the toolset is None without it and the smoke
@@ -211,7 +219,69 @@ async fn main() {
     );
     println!("[video_smoke] refusals hold");
 
-    // 5. motion: a stored model whose frame sweeps the camera for the whole line
+    // 5. kenburns: an image shot that moves with NO renderer — the one motion
+    //    available on Android. The source is a gradient PNG generated HERE (no
+    //    committed fixture), so this pass runs everywhere the smoke runs.
+    let src = image::RgbaImage::from_fn(64, 64, |x, y| {
+        image::Rgba([(x * 4) as u8, (y * 4) as u8, 128, 255])
+    });
+    let mut kb_png = Vec::new();
+    src.write_to(&mut std::io::Cursor::new(&mut kb_png), image::ImageFormat::Png)
+        .expect("gradient png");
+    let stored_ken = kawai_office::store::import_bytes("smoke-user", "kenburns.png", &kb_png)
+        .expect("store the gradient");
+    let zoomed = dispatch(
+        &toolset,
+        kawai_lib::logic::storyboard_tools::STORY_TOOL,
+        serde_json::json!({
+            "name": "kenburns",
+            "voice": "F1",
+            "shots": [{
+                "name": "mendekat",
+                "narration": "Perlahan mendekat ke gambar.",
+                "imageFileId": stored_ken.id,
+                "motion": { "kind": "kenburns" }
+            }]
+        }),
+    )
+    .await
+    .expect("the kenburns storyboard lands");
+    let kb_shot = &zoomed["shots"][0];
+    assert_eq!(kb_shot["motion"]["kind"], "kenburns");
+    assert_eq!(kb_shot["motion"]["from"].as_f64(), Some(1.0), "zoom default");
+    assert_eq!(kb_shot["motion"]["to"].as_f64(), Some(1.2), "zoom default");
+    let kb_manifest = zoomed["manifestFileId"]
+        .as_str()
+        .expect("manifestFileId")
+        .to_string();
+    let kb_declared = zoomed["totalSeconds"].as_f64().expect("totalSeconds");
+
+    let kb_video = dispatch(
+        &toolset,
+        kawai_lib::logic::video_tools::VIDEO_TOOL,
+        serde_json::json!({ "manifestFileId": kb_manifest }),
+    )
+    .await
+    .expect("the kenburns video lands");
+    assert_eq!(kb_video["motionShots"], 1, "the image shot swept");
+    let kb_issues = kb_video["issues"].as_array().cloned().unwrap_or_default();
+    assert!(kb_issues.is_empty(), "kenburns fell back: {kb_issues:?}");
+    let kb_id = kb_video["fileId"].as_str().expect("fileId").to_string();
+    let (_, kb_mp4) = kawai_office::store::read_file("smoke-user", &kb_id).expect("stored mp4");
+    assert_eq!(&kb_mp4[4..8], b"ftyp", "not an MP4 container");
+    let kb_path = root.join("kenburns.mp4");
+    std::fs::write(&kb_path, &kb_mp4).expect("temp kenburns mp4");
+    let kb_measured = measured_duration_seconds(&bin, &kb_path).expect("duration parses");
+    assert!(
+        (kb_measured - kb_declared).abs() < 0.5,
+        "kenburns: measured {kb_measured:.2}s vs declared {kb_declared:.2}s"
+    );
+    println!(
+        "[video_smoke] kenburns: zoom 1.0×→1.2× over {kb_declared:.1}s → {kb_id} ({} bytes, measured {kb_measured:.2}s) — the image swept with no renderer",
+        kb_mp4.len()
+    );
+
+    // 6. motion: a stored model whose frame sweeps the camera for the whole line
     if let Some(glb) = opts.glb.as_deref() {
         let bytes = std::fs::read(glb).unwrap_or_else(|e| panic!("read {glb}: {e}"));
         let file_name = std::path::Path::new(glb)

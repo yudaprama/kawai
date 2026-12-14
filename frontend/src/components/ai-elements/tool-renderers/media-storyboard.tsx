@@ -26,7 +26,8 @@ interface Shot {
 }
 
 /** The backend's `storyboard::motion_label`, in the card's own units: the
- *  manifest carries seconds for a pose and degrees for an orbit. */
+ *  manifest carries seconds for a pose, degrees for an orbit, and zoom
+ *  factors for kenburns. */
 function motionLabel(row: unknown): string | null {
   if (!isRecord(row)) return null;
   const kind = str(row.kind);
@@ -34,6 +35,7 @@ function motionLabel(row: unknown): string | null {
   const to = num(row.to);
   if (!kind || from == null || to == null) return null;
   if (kind === "orbit") return `orbit ${Math.round(from)}°→${Math.round(to)}°`;
+  if (kind === "kenburns") return `kenburns ${from.toFixed(2)}×→${to.toFixed(2)}×`;
   return `pose ${from.toFixed(2)}–${to.toFixed(2)}s`;
 }
 

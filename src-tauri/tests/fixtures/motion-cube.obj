@@ -1,0 +1,18 @@
+# kawai test fixture — one unit cube for the media smokes.
+# Consumed by the motion path (`video_smoke --glb …`) via the office store:
+# the Jolteon OBJ loader needs only `v` + `f` lines (normals optional), and
+# faces are quad-triangulated by the loader. Winding is outward CCW.
+v -0.5 -0.5  0.5
+v  0.5 -0.5  0.5
+v  0.5  0.5  0.5
+v -0.5  0.5  0.5
+v -0.5 -0.5 -0.5
+v  0.5 -0.5 -0.5
+v  0.5  0.5 -0.5
+v -0.5  0.5 -0.5
+f 1 2 3 4
+f 6 5 8 7
+f 4 3 7 8
+f 1 5 6 2
+f 2 6 7 3
+f 1 4 8 5

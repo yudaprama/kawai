@@ -687,13 +687,15 @@ pub mod jolteon_tools;
 /// Pose-bake for rigged `.glb` inputs: samples a skin + animation clip +
 /// facial morph weights at `t` seconds into a posed static glb, so the 3D
 /// stills lane can render a BoneDry rig mid-motion instead of its bind pose.
-#[cfg(feature = "jolteon")]
+/// Pure preprocessing (serde_json over glb bytes) — compiled everywhere so
+/// motion's `pose` validation is honest in every build.
 pub mod glb_pose;
-/// Motion shots for the storyboard/video lanes: validates a shot's `pose` /
-/// `orbit` request against a stored model and renders the frame sweep into a
-/// scratch dir at encode time (frames are never stored in the Library). Needs
-/// the renderer, so it is cfg-gated exactly like `jolteon`.
-#[cfg(feature = "jolteon")]
+/// Motion shots for the storyboard/video lanes: validates a shot's motion
+/// request and renders the frame sweep into a scratch dir at encode time
+/// (frames are never stored in the Library). COMPILES EVERYWHERE (like
+/// `logic::tts`): `kenburns` (a slow zoom over a stored Library image) needs
+/// no renderer and works on Android, while `pose`/`orbit` sweep the Jolteon
+/// renderer and are feature-gated + runtime-gated inside.
 pub mod motion;
 // The storyboard lane of the Generator panel: an ordered shot list becomes
 // frames + Supertonic narration clips in the office Library — the composition

@@ -6,19 +6,18 @@
 //! ENCODE only — the posed stills and narration clips are never re-rendered;
 //! they come from the Library by id.
 //!
-//! The encoder is the ffmpeg sidecar (`logic::ffmpeg`) — desktop only, behind
-//! the same runtime rules as the storyboard lane. A future Android encoder
-//! (MediaCodec + MediaMuxer via JNI) slots in behind `ffmpeg::encode`'s call
-//! shape; nothing else in this file would change.
+//! The encoder is platform-shaped behind one call (`ffmpeg::encode`): the
+//! pinned minimal LGPL ffmpeg sidecar on desktop, the MediaCodec + MediaMuxer
+//! bridge (`logic::video_encoder`) on Android — where a sidecar cannot run.
 //!
 //! The default clip is the slideshow: one still per shot held for the
 //! narration's duration at 24 fps. A shot that declares `motion` (v2
 //! manifests) gets a frame sweep instead: [`crate::logic::motion`] renders
 //! `round(seconds × fps)` frames into a SCRATCH directory at encode time — the
 //! still stays the shot's poster and Library artifact, the frames are never
-//! stored. A sweep that cannot run (no desktop renderer, a shot over the frame
-//! cap) keeps the still and lands a line in `issues`; the rate is never
-//! silently changed.
+//! stored. A sweep that cannot run (a `pose`/`orbit` shot without the desktop
+//! renderer, a shot over the frame cap) keeps the still and lands a line in
+//! `issues`; the rate is never silently changed.
 
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -28,8 +27,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::logic::{ffmpeg, storyboard};
 use kawai_office::store::{self, ArtifactKind};
 
-#[cfg(feature = "jolteon")]
-use crate::logic::{jolteon, motion};
+use crate::logic::motion;
 
 pub const DEFAULT_FPS: u32 = 24;
 
@@ -180,12 +178,10 @@ fn ensure_version(version: u32) -> Result<(), String> {
 /// before this drops, and the drop sweeps them: a 3 s shot is 72 PNGs, and none
 /// of them belong in the Library. A process killed mid-run leaves one
 /// directory under `<data_root>/storyboard-video/`, swept on a later run.
-#[cfg(feature = "jolteon")]
 struct Scratch {
     dir: std::path::PathBuf,
 }
 
-#[cfg(feature = "jolteon")]
 impl Scratch {
     fn new() -> Self {
         let root = kawai_paths::data_root().join("storyboard-video");
@@ -200,7 +196,6 @@ impl Scratch {
     }
 }
 
-#[cfg(feature = "jolteon")]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -209,7 +204,6 @@ impl Drop for Scratch {
 
 /// Remove run directories older than six hours — the same backstop the 3D
 /// stills lane keeps for a process killed mid-render.
-#[cfg(feature = "jolteon")]
 fn sweep_stale(root: &std::path::Path) {
     const STALE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -281,9 +275,7 @@ async fn run_video(
     let mut inputs = Vec::with_capacity(manifest.shots.len());
     let mut issues: Vec<String> = Vec::new();
     let mut motion_shots = 0_usize;
-    #[cfg(feature = "jolteon")]
     let scratch = Scratch::new();
-    #[cfg(feature = "jolteon")]
     let mut motion_budget = ffmpeg::max_motion_run_frames();
     for (index, shot) in manifest.shots.iter().enumerate() {
         if token.is_cancelled() {
@@ -294,66 +286,56 @@ async fn run_video(
         let mut frames = None;
         if let Some(moving) = &shot.motion {
             let label = format!("shot {}/{}", index + 1, manifest.shots.len());
-            #[cfg(feature = "jolteon")]
-            {
-                let count = ffmpeg::shot_frame_count(shot.seconds, fps);
-                let per_shot = ffmpeg::max_motion_shot_frames();
-                if !jolteon::supported() {
-                    issues.push(format!(
-                        "{label}: gerak butuh renderer desktop — still dipakai"
-                    ));
-                } else if count > per_shot {
-                    issues.push(format!(
-                        "{label}: gerak butuh {count} frame, melewati batas {per_shot} per shot \
-                         — still dipakai"
-                    ));
-                } else if count > motion_budget {
-                    issues.push(format!(
-                        "{label}: gerak butuh {count} frame, sisa anggaran run {motion_budget} — \
-                         still dipakai"
-                    ));
-                } else {
-                    let _ = tx.send(VideoEvent::Stage {
-                        stage: "motion".to_string(),
-                        message: format!(
-                            "merender {count} frame gerak untuk {label} ({})",
-                            storyboard::motion_label(moving)
-                        ),
-                    });
-                    let dir = scratch.dir.join(format!("shot-{:02}", index + 1));
-                    match motion::render_frames(
-                        motion::FrameRequest {
-                            user_id,
-                            motion: moving,
-                            width,
-                            height,
-                            frames: count,
-                            dir: &dir,
-                        },
-                        token.clone(),
-                    )
-                    .await
-                    {
-                        Ok(paths) => {
-                            motion_budget -= count;
-                            motion_shots += 1;
-                            frames = Some(paths);
+            let count = ffmpeg::shot_frame_count(shot.seconds, fps);
+            let per_shot = ffmpeg::max_motion_shot_frames();
+            if count > per_shot {
+                issues.push(format!(
+                    "{label}: gerak butuh {count} frame, melewati batas {per_shot} per shot \
+                     — still dipakai"
+                ));
+            } else if count > motion_budget {
+                issues.push(format!(
+                    "{label}: gerak butuh {count} frame, sisa anggaran run {motion_budget} — \
+                     still dipakai"
+                ));
+            } else {
+                let _ = tx.send(VideoEvent::Stage {
+                    stage: "motion".to_string(),
+                    message: format!(
+                        "merender {count} frame gerak untuk {label} ({})",
+                        storyboard::motion_label(moving)
+                    ),
+                });
+                let dir = scratch.dir.join(format!("shot-{:02}", index + 1));
+                // `render_frames` dispatches by kind: kenburns sweeps the
+                // still image itself (no renderer), pose/orbit sweep the
+                // desktop renderer and are refused where it is absent — every
+                // refusal lands in `issues` and the still is used.
+                match motion::render_frames(
+                    motion::FrameRequest {
+                        user_id,
+                        motion: moving,
+                        width,
+                        height,
+                        frames: count,
+                        dir: &dir,
+                    },
+                    token.clone(),
+                )
+                .await
+                {
+                    Ok(paths) => {
+                        motion_budget -= count;
+                        motion_shots += 1;
+                        frames = Some(paths);
+                    }
+                    Err(e) => {
+                        if token.is_cancelled() {
+                            return Err("render video dibatalkan".to_string());
                         }
-                        Err(e) => {
-                            if token.is_cancelled() {
-                                return Err("render video dibatalkan".to_string());
-                            }
-                            issues.push(format!("{label}: gerak gagal ({e}) — still dipakai"));
-                        }
+                        issues.push(format!("{label}: gerak gagal ({e}) — still dipakai"));
                     }
                 }
-            }
-            #[cfg(not(feature = "jolteon"))]
-            {
-                let _ = moving;
-                issues.push(format!(
-                    "{label}: gerak butuh renderer desktop — still dipakai"
-                ));
             }
         }
         inputs.push(ffmpeg::ShotInput {
@@ -392,7 +374,6 @@ async fn run_video(
     };
     let bytes = ffmpeg::encode(&spec, total_seconds, on_progress, &token).await?;
     // The frames are no longer needed — sweep them before the store write.
-    #[cfg(feature = "jolteon")]
     drop(scratch);
 
     // 4. into the Library
