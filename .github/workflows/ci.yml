@@ -1001,8 +1001,13 @@ jobs:
       # office (store import: office_oxide + pdf_oxide) + tts (supertonic →
       # ocr-rs's MNN prebuilt via rust-paddle-ocr) + jolteon (pinned git rev)
       # + kawai-vault. No litert: the media lanes never load the on-device LLM.
+      # local-llm + cognee-litert-lm are manifest-only checkouts (left
+      # non-recursive — vendor/LiteRT-LM is only needed when litert builds):
+      # cargo resolves every [dependencies] entry's manifest even when the dep
+      # is optional, so a missing local-llm path fails the resolve outright
+      # ("no matching package named local-llm found").
       - name: Init submodules
-        run: git submodule update --init --recursive crates kawai-embedding kawai-vault office_oxide pdf_oxide rust-paddle-ocr
+        run: git submodule update --init --recursive crates kawai-embedding kawai-vault office_oxide pdf_oxide rust-paddle-ocr local-llm cognee-litert-lm
 
       # Same set as linux-smokes — the `desktop` default feature compiles the
       # tauri crate, which needs the webkit2gtk stack; libclang for the
