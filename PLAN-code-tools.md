@@ -60,7 +60,7 @@ level dalam stack 256 KiB; frame debug tanpa opt overflow (resep yang sama
 untuk `omp-shell` di workspace upstream).
 
 Verifikasi vendor (semua hijau): `cargo test -p omp-diff -p omp-vfs -p
-omp-xfs -p omp-ast -p omp-edit` — 940 tes, 25 suite (+ semua suite integrasi
+omp-xfs -p omp-ast -p omp-edit` — 910 tes, 25 suite (+ semua suite integrasi
 patch/apply_patch/parity) — suite upstream, bukan tes kawai; gate
 `cargo check -p omp-xfs --no-default-features` (bentuk Android) dan cek
 silang windows `cargo check -p omp-vfs --target aarch64-pc-windows-msvc`.
