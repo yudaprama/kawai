@@ -1,0 +1,298 @@
+/* Transcript — calm gutter-labeled rows; user turns sit on a raised card.
+ * `tr-` namespace, ported from oh-my-pi's collab-web `transcript/transcript.css`
+ * (see PLAN-omp-webui.md). Token mapping: collab-web's design tokens resolve
+ * to kawai's shadcn tokens here (--fg→--foreground, --bg-raised→--card,
+ * --accent→--primary, …), so rows follow every palette and dark mode.
+ * The tr-md markdown block is NOT ported — kawai's markdown belongs to the
+ * vendored streamdown renderer.
+ */
+
+.tr-root {
+	height: 100%;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	padding: 24px 24px 16px;
+	font-family: var(--font-sans);
+	font-size: 14px;
+	line-height: 1.6;
+	color: var(--foreground);
+	/* Local aliases for the ported rules below. */
+	--tr-faint: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+	--tr-border-strong: color-mix(in oklab, var(--muted-foreground) 25%, var(--border));
+	--tr-accent-muted: color-mix(in oklab, var(--primary) 12%, transparent);
+	--tr-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tr-empty {
+	padding: 48px 0;
+	text-align: center;
+	color: var(--tr-faint);
+	font-size: 13px;
+}
+
+/* ---- rows ---- */
+
+.tr-row {
+	display: grid;
+	grid-template-columns: 64px minmax(0, 1fr);
+	gap: 0 16px;
+	padding: 7px 0;
+	animation: tr-rise 320ms var(--tr-ease-out) backwards;
+}
+
+.tr-gutter {
+	padding-top: 3px;
+	text-align: right;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--tr-faint);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	user-select: none;
+}
+
+.tr-row--user .tr-gutter {
+	padding-top: 12px;
+	color: var(--muted-foreground);
+}
+
+/* User turns: a raised card so prompts stand apart from agent prose. */
+.tr-row--user .tr-body {
+	justify-self: start;
+	max-width: 100%;
+	padding: 9px 14px;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow-sm);
+}
+
+.tr-body {
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
+}
+
+.tr-row--assistant .tr-body {
+	gap: 8px;
+}
+
+.tr-row--custom .tr-body {
+	color: var(--muted-foreground);
+}
+
+/* Tool rows carry the tv-card chrome; stretch it across the body column. */
+.tr-row--tool .tr-body {
+	align-self: stretch;
+}
+
+.tr-body > .tv-card {
+	align-self: stretch;
+	background: var(--card);
+	border-radius: var(--radius);
+}
+
+/* ---- chips ---- */
+
+.tr-chip {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 8px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--card);
+	color: var(--muted-foreground);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.tr-chip--err {
+	border-color: color-mix(in oklch, var(--destructive) 50%, var(--border));
+	color: var(--destructive);
+	background: color-mix(in oklch, var(--destructive) 10%, transparent);
+}
+
+.tr-chip--ok {
+	border-color: color-mix(in oklch, var(--success) 50%, var(--border));
+	color: var(--success);
+	background: color-mix(in oklch, var(--success) 10%, transparent);
+}
+
+.tr-chip--warn {
+	border-color: color-mix(in oklch, var(--warning) 50%, var(--border));
+	color: var(--warning);
+	background: color-mix(in oklch, var(--warning) 10%, transparent);
+}
+
+.tr-stop {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin-top: 2px;
+	flex-wrap: wrap;
+}
+
+.tr-stop-msg {
+	color: var(--destructive);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* ---- thinking ---- */
+
+.tr-think-head {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0;
+	border: none;
+	background: none;
+	cursor: pointer;
+	color: var(--tr-faint);
+	font-family: var(--font-sans);
+	font-size: 12px;
+	font-style: italic;
+}
+
+.tr-think-head:hover {
+	color: var(--muted-foreground);
+}
+
+.tr-think-body {
+	align-self: stretch;
+	margin: 2px 0;
+	padding: 2px 0 2px 10px;
+	border-left: 2px solid var(--border);
+	color: var(--muted-foreground);
+	font-style: italic;
+	font-size: 12px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.tr-chev {
+	transition: transform 150ms ease-out;
+}
+
+.tr-chev--open {
+	transform: rotate(90deg);
+}
+
+/* ---- dividers & markers ---- */
+
+.tr-divider {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 16px 0;
+	color: var(--tr-faint);
+	font-size: 12px;
+	user-select: none;
+}
+
+.tr-divider::before,
+.tr-divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--border);
+}
+
+.tr-marker {
+	color: var(--tr-faint);
+	font-family: var(--font-mono);
+	font-size: 11px;
+}
+
+.tr-earlier {
+	display: block;
+	margin: 4px auto 16px;
+	height: 28px;
+	padding: 0 14px;
+	border: 1px solid var(--tr-border-strong);
+	border-radius: 999px;
+	background: var(--card);
+	color: var(--muted-foreground);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.tr-earlier:hover {
+	color: var(--foreground);
+}
+
+.tr-shimmer {
+	color: var(--muted-foreground);
+	font-size: 12.5px;
+	animation: tr-pulse 1.4s ease-in-out infinite;
+}
+
+/* ---- animation ---- */
+
+@keyframes tr-rise {
+	from {
+		opacity: 0;
+		translate: 0 6px;
+	}
+}
+
+@keyframes tr-pulse {
+	0%,
+	100% {
+		opacity: 0.45;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tr-row {
+		animation: none;
+	}
+
+	.tr-shimmer {
+		animation: none;
+		opacity: 0.7;
+	}
+
+	.tr-chev {
+		transition: none;
+	}
+}
+
+/* ---- responsive mobile ---- */
+@media (max-width: 640px) {
+	.tr-row {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 8px 0;
+	}
+
+	.tr-root {
+		padding: 16px 14px 12px;
+	}
+
+	.tr-gutter,
+	.tr-row--user .tr-gutter {
+		text-align: left;
+		padding-top: 0;
+		font-size: 11px;
+		margin-bottom: 2px;
+	}
+
+	/* No gutter labels in kawai yet — hide the empty column entirely. */
+	.tr-gutter:empty {
+		display: none;
+	}
+}

@@ -14,9 +14,12 @@ import { appendChangedFiles } from "@/features/chat/hooks/plan-reducer";
 export type CodeRunEvent =
   | { type: "started"; goal: string; maxRounds: number; tier: string }
   | { type: "round"; index: number; maxRounds: number }
+  | { type: "textDelta"; text: string }
+  | { type: "thinking"; text: string }
   | { type: "toolCall"; id: string; tool: string; args: string }
   | { type: "toolResult"; id: string; tool: string; ok: boolean; elapsedMs: number; output: string }
   | { type: "answer"; text: string }
+  | { type: "compacted"; summarized: number }
   | { type: "finished"; stopReason: string; rounds: number; toolCalls: number; files: string[]; elapsedMs: number }
   | { type: "error"; message: string };
 
@@ -50,8 +53,19 @@ export interface CodeRunState {
   /** Latest round index (1-based); 0 before the first model call. */
   round: number;
   tools: CodeToolEntry[];
+  /** Prose streamed live from the current round (tool-call markup filtered
+   *  out backend-side). Cleared when the round settles; the final `answer`
+   *  stays authoritative. */
+  streamText: string;
+  /** Provider reasoning preview (cloud tier) — the FULL retained tail with
+   *  replace semantics (each `thinking` event carries it whole). Cleared
+   *  when the next round opens; survives `toolCall`/`textDelta`/`answer` so
+   *  the block stays above what it produced. */
+  thinking: string;
   answer: string | null;
   changedFiles: ChangedFile[];
+  /** How many times older steps were summarized to fit the context budget. */
+  compactions: number;
   summary: CodeRunSummary | null;
   error: string | null;
 }
@@ -64,8 +78,11 @@ export function initialCodeRunState(): CodeRunState {
     maxRounds: null,
     round: 0,
     tools: [],
+    streamText: "",
+    thinking: "",
     answer: null,
     changedFiles: [],
+    compactions: 0,
     summary: null,
     error: null,
   };
@@ -81,16 +98,26 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
         maxRounds: action.maxRounds,
       };
     case "round":
-      return { ...state, round: action.index, maxRounds: action.maxRounds };
+      // A new model call started — its stream replaces any prior one, and
+      // the prior round's reasoning preview goes with it.
+      return { ...state, round: action.index, maxRounds: action.maxRounds, streamText: "", thinking: "" };
+    case "thinking":
+      // Replace, never append — the backend carries the full retained tail.
+      return { ...state, thinking: action.text };
+    case "textDelta":
+      return { ...state, streamText: state.streamText + action.text };
     case "toolCall": {
+      // The reply turned out to be a call — any pre-marker prose goes with
+      // the round; the cards carry the substance.
       const entry: CodeToolEntry = { id: action.id, tool: action.tool, args: action.args, state: "running" };
       const existing = state.tools.findIndex((t) => t.id === action.id);
+      const tools = [...state.tools];
       if (existing >= 0) {
-        const tools = [...state.tools];
         tools[existing] = { ...tools[existing], ...entry };
-        return { ...state, tools };
+      } else {
+        tools.push(entry);
       }
-      return { ...state, tools: [...state.tools, entry] };
+      return { ...state, tools, streamText: "" };
     }
     case "toolResult": {
       const idx = state.tools.findIndex((t) => t.id === action.id);
@@ -112,7 +139,9 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
       return { ...state, tools, changedFiles: appendChangedFiles(state.changedFiles, action.output) };
     }
     case "answer":
-      return { ...state, answer: action.text };
+      return { ...state, answer: action.text, streamText: "" };
+    case "compacted":
+      return { ...state, compactions: state.compactions + 1 };
     case "finished":
       return {
         ...state,
@@ -152,4 +181,51 @@ export function codeRunOutcome(state: CodeRunState, stopped: boolean): CodeRunOu
   const rounds = state.summary?.rounds ?? state.round;
   const hitCap = state.summary?.stopReason === "maxRounds" || (state.maxRounds != null && rounds >= state.maxRounds);
   return { kind: "limit", reason: hitCap ? "rounds" : "time", rounds };
+}
+
+// ── persisted run history (`code_get_latest_run`) ─────────────────────────
+
+/** Mirrors `logic::code_run::CodeRunToolRecord`. */
+export interface CodeRunToolRecord {
+  tool: string;
+  args: string;
+  ok: boolean;
+  elapsedMs: number;
+  output: string;
+}
+
+/** Mirrors `logic::code_run::ChangedFileInfo` (created decides the revert mode). */
+export interface CodeRunChangedFile {
+  path: string;
+  created: boolean;
+}
+
+/** One completed run inside a coding session — mirrors `logic::code_run::CodeRunTurn`. */
+export interface CodeRunTurn {
+  goal: string;
+  answer: string | null;
+  error: string | null;
+  stopReason: string;
+  rounds: number;
+  tools: CodeRunToolRecord[];
+  changedFiles: CodeRunChangedFile[];
+  /** The last round's provider reasoning preview (cloud tier). Older
+   *  persisted turns lack the field — absent reads as no thinking. */
+  thinking?: string;
+}
+
+/** Mirrors `logic::code_run::CodeRunSnapshot` — the newest persisted run for a workspace. */
+export interface CodeRunSnapshot {
+  runId: string;
+  workspaceRoot: string;
+  turns: CodeRunTurn[];
+}
+
+/** The settled outcome of a PERSISTED turn, derived the same way the live
+ *  fold derives it (`codeRunOutcome`) — error → failed, answer → answered,
+ *  else a limit stop. */
+export function codeTurnOutcome(turn: CodeRunTurn): CodeRunOutcome {
+  if (turn.error) return { kind: "failed", message: turn.error };
+  if (turn.answer) return { kind: "answered", text: turn.answer };
+  return { kind: "limit", reason: turn.stopReason === "maxRounds" ? "rounds" : "time", rounds: turn.rounds };
 }

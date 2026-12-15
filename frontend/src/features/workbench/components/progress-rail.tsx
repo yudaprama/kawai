@@ -321,12 +321,15 @@ export function RunHistoryRail({
   runs,
   onBuildOn,
   onOpenDeliverable,
+  onOpenDrawer,
   onOpenStep,
 }: {
   runs: WorkbenchRun[];
   /** "Build on this": arm this run's deliverable as the follow-up quote
    *  target. Only offered for completed runs with a quotable deliverable. */
   onBuildOn?: (run: WorkbenchRun) => void;
+  /** Open the run's journal drawer (omp AgentDrawer model). */
+  onOpenDrawer?: (runId: string) => void;
   onOpenDeliverable: (runId: string) => void;
   onOpenStep: (runId: string, stepId: string) => void;
 }) {
@@ -385,16 +388,18 @@ export function RunHistoryRail({
                       ) : (
                         <div className="text-muted-foreground font-mono text-xs">No steps were recorded.</div>
                       )}
-                      {(r.outputFull != null || r.outputPreview != null) && (
+                      {(r.outputFull != null || r.outputPreview != null || onOpenDrawer != null) && (
                         <div className="mt-1 flex items-center gap-3">
-                          <button
-                            className="hit-44 text-muted-foreground hover:text-primary inline-flex items-center gap-1 px-1 font-mono text-[0.625rem] hover:underline"
-                            onClick={() => onOpenDeliverable(r.id)}
-                            type="button"
-                          >
-                            <Icon name="file-text" className="size-3" />
-                            deliverable
-                          </button>
+                          {(r.outputFull != null || r.outputPreview != null) && (
+                            <button
+                              className="hit-44 text-muted-foreground hover:text-primary inline-flex items-center gap-1 px-1 font-mono text-[0.625rem] hover:underline"
+                              onClick={() => onOpenDeliverable(r.id)}
+                              type="button"
+                            >
+                              <Icon name="file-text" className="size-3" />
+                              deliverable
+                            </button>
+                          )}
                           {onBuildOn != null &&
                             r.status === "completed" &&
                             r.outputFull != null &&
@@ -409,6 +414,17 @@ export function RunHistoryRail({
                                 build on this
                               </button>
                             )}
+                          {onOpenDrawer != null && (
+                            <button
+                              className="hit-44 text-muted-foreground hover:text-primary inline-flex items-center gap-1 px-1 font-mono text-[0.625rem] hover:underline"
+                              onClick={() => onOpenDrawer(r.id)}
+                              title="Open the run journal drawer"
+                              type="button"
+                            >
+                              <Icon name="book-open" className="size-3" />
+                              journal
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

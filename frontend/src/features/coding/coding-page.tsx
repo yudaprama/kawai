@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, memo, useMemo, useRef, useState } from "react";
 // Static like platform/index.ts: the module resolves everywhere, only the
 // native dialog CALL is gated behind runningInTauri.
 import { open } from "@tauri-apps/plugin-dialog";
@@ -12,31 +12,46 @@ import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform, runningInTauri } from "@/platform";
 import type { ChangedFile } from "@/features/chat/hooks/supervisor-types";
 import { renderStepReport } from "@/features/workbench/components/tool-views";
+import { ToolCard } from "@/components/tool-card/tool-card";
+import { Badge } from "@/components/tool-card/primitives";
+import { TranscriptList, type TranscriptRow } from "@/components/transcript/transcript";
+import { ThinkingBlock } from "@/components/transcript/thinking-block";
+import { useTranscriptScroll } from "@/components/transcript/use-transcript-scroll";
 import { cn } from "@/lib/utils";
 import {
   codeRunOutcome,
   codeRunReducer,
+  codeTurnOutcome,
   initialCodeRunState,
   type CodeRunAction,
+  type CodeRunChangedFile,
   type CodeRunEvent,
   type CodeRunOutcome,
+  type CodeRunSnapshot,
   type CodeRunState,
+  type CodeRunTurn,
   type CodeToolEntry,
 } from "./code-run-state";
 
 /**
  * The Coding mode's center pane — pick ONE project folder, then run the
- * `builtin.coder` open agent loop (`code_run`): model round → tool call → tool
- * result fed back → repeat, until the model answers in prose or the round/time
- * limit stops it. Each tool result folds into the transcript as a card through
- * `renderStepReport` — the same view registry the Workbench rail uses, so the
- * code-tools diff/read/grep/glob/write cards render here unchanged.
+ * `builtin.coder` open agent loop (`code_run`): model round → tool call(s) →
+ * results fed back → repeat, until the model answers in prose or a limit
+ * stops it. Streamed prose lands live (`textDelta`, tool-call markup filtered
+ * backend-side); each tool result folds into the transcript as a card through
+ * `renderStepReport` — the same view registry the Workbench rail uses.
+ *
+ * The transcript PERSISTS per workspace (`code_runs` table, keyed by a run id
+ * the page supplies to continue): completed turns reload on open
+ * (`code_get_latest_run`) and every settled turn appends to them, so a
+ * follow-up prompt starts from what the earlier turns did. A user-stopped
+ * run is not persisted — it stays on screen until the next submit.
  *
  * Write tools run autonomously (no confirmation gate: leave a prompt, come
- * back to finished work) — the changed-file rail below the transcript is the
- * review surface, and every row carries an Undo action (`code_revert` restores
- * the run's pre-image or deletes a created file). The transcript is not
- * persisted to session history; one run is in flight per page.
+ * back to finished work) — the changed-file rail below each turn is the
+ * review surface, and every row carries an Undo action (`code_revert`
+ * restores the run's pre-image or deletes a created file). One run is in
+ * flight per page.
  */
 
 interface WorkspaceInfo {
@@ -49,13 +64,12 @@ interface WorkspaceList {
   recent: Array<WorkspaceInfo & { lastUsedAt: number }>;
 }
 
-interface ChatEntry {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-}
-
 /** Running → stopping: one in-flight run per page. */
+
+/** A persisted turn plus its page-local id (React key + undo target). */
+type TurnEntry = CodeRunTurn & { id: string };
+
+const withId = (turn: CodeRunTurn): TurnEntry => ({ ...turn, id: crypto.randomUUID() });
 type RunPhase = "idle" | "running" | "stopping";
 
 export function CodingPage({ active }: { active: boolean }) {
@@ -117,7 +131,14 @@ export function CodingPage({ active }: { active: boolean }) {
   const hasWorkspace = workspace?.active != null;
 
   // ── agent run ────────────────────────────────────────────────────────────
-  const [messages, setMessages] = useState<ChatEntry[]>([]);
+  // Persisted turns of this workspace's coding session + the live run in
+  // flight (one per page). The live run folds through the reducer; once its
+  // snapshot lands persisted it is adopted into `turns` and the live view
+  // clears — a stopped run never persists and stays live instead. Each
+  // adopted entry gets a local id (React key + undo target; the wire type
+  // carries none).
+  const [turns, setTurns] = useState<TurnEntry[]>([]);
+  const [currentGoal, setCurrentGoal] = useState<string | null>(null);
   const [run, setRun] = useState<CodeRunState>(() => initialCodeRunState());
   const runRef = useRef<CodeRunState>(run);
   const [outcome, setOutcome] = useState<CodeRunOutcome | null>(null);
@@ -125,10 +146,21 @@ export function CodingPage({ active }: { active: boolean }) {
   const [input, setInput] = useState("");
   const streamCtrl = useRef<StreamControl | null>(null);
   const stoppingRef = useRef(false);
+  // The run id the next submit continues (null → the backend mints one).
+  const runIdRef = useRef<string | null>(null);
+  // Guard against a stale post-run refresh clobbering a newer submit.
+  const runSeqRef = useRef(0);
+  const turnsBeforeRunRef = useRef(0);
+  const phaseRef = useRef<RunPhase>("idle");
 
   const applyRun = useCallback((action: CodeRunAction) => {
     runRef.current = codeRunReducer(runRef.current, action);
     setRun(runRef.current);
+  }, []);
+
+  const setPhaseSync = useCallback((next: RunPhase) => {
+    phaseRef.current = next;
+    setPhase(next);
   }, []);
 
   // Teardown cancels the in-flight stream so the backend stops working (and
@@ -141,63 +173,275 @@ export function CodingPage({ active }: { active: boolean }) {
     [],
   );
 
+  /** Adopt the newest persisted snapshot. `seq` must still be the latest
+   *  submit; the snapshot is adopted only when it GREW past what this run
+   *  started from (a stopped run persists nothing — it stays live). */
+  const refreshSnapshot = useCallback(async (seq: number) => {
+    try {
+      const snap = await call<CodeRunSnapshot | null>("code_get_latest_run");
+      if (seq !== runSeqRef.current) return;
+      if (!snap) return;
+      runIdRef.current = snap.runId;
+      if (snap.turns.length > turnsBeforeRunRef.current) {
+        setTurns(snap.turns.map(withId));
+        setCurrentGoal(null);
+        setOutcome(null);
+        runRef.current = initialCodeRunState();
+        setRun(runRef.current);
+      }
+    } catch {
+      // Best-effort: a failed refresh leaves the live view as-is.
+    }
+  }, []);
+
   const finishRun = useCallback(() => {
     streamCtrl.current = null;
     applyRun({ type: "streamDone" });
     setOutcome(codeRunOutcome(runRef.current, stoppingRef.current));
-    setPhase("idle");
-  }, [applyRun]);
+    setPhaseSync("idle");
+    const seq = runSeqRef.current;
+    void refreshSnapshot(seq);
+  }, [applyRun, refreshSnapshot, setPhaseSync]);
 
   const stop = useCallback(() => {
     const ctrl = streamCtrl.current;
     if (!ctrl) return;
     stoppingRef.current = true;
     ctrl.cancel();
-    setPhase("stopping");
-  }, []);
+    setPhaseSync("stopping");
+  }, [setPhaseSync]);
+
+  // Reload the persisted transcript when the page opens or the workspace
+  // changes (idle only — an in-flight run's post-run refresh covers it).
+  const workspacePath = workspace?.active?.path ?? null;
+  useEffect(() => {
+    if (!active || !workspacePath || phaseRef.current !== "idle") return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const snap = await call<CodeRunSnapshot | null>("code_get_latest_run");
+        if (cancelled) return;
+        runIdRef.current = snap?.runId ?? null;
+        setTurns(snap?.turns.map(withId) ?? []);
+        setCurrentGoal(null);
+        setOutcome(null);
+        runRef.current = initialCodeRunState();
+        setRun(runRef.current);
+      } catch {
+        if (!cancelled) setTurns([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, workspacePath]);
 
   // Post-hoc review instead of a write gate: undo one rail row. `remove`
   // rides the code_write envelope's `stats.created` — a created file is
   // deleted, an edited one is restored to its pre-image. Gated to the idle
-  // phase so undo never races an in-flight run editing the same file.
+  // phase so undo never races an in-flight run editing the same file. Works
+  // on the live rail AND persisted turns (the pre-images are shared state).
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
   const undoFile = useCallback(
-    async (file: ChangedFile) => {
-      if (phase !== "idle" || undoing) return;
+    async (file: ChangedFile | CodeRunChangedFile, owner: "live" | string) => {
+      if (phaseRef.current !== "idle" || undoing) return;
       setUndoing(file.path);
       setUndoError(null);
       try {
         await call("code_revert", { path: file.path, remove: file.created });
-        runRef.current = {
-          ...runRef.current,
-          changedFiles: runRef.current.changedFiles.filter((f) => f.path !== file.path),
-        };
-        setRun(runRef.current);
+        if (owner === "live") {
+          runRef.current = {
+            ...runRef.current,
+            changedFiles: runRef.current.changedFiles.filter((f) => f.path !== file.path),
+          };
+          setRun(runRef.current);
+        } else {
+          setTurns((prev) =>
+            prev.map((entry) =>
+              entry.id === owner
+                ? { ...entry, changedFiles: entry.changedFiles.filter((f) => f.path !== file.path) }
+                : entry,
+            ),
+          );
+        }
       } catch (err) {
         setUndoError(errText(err));
       } finally {
         setUndoing(null);
       }
     },
-    [phase, undoing],
+    [undoing],
   );
+
+  // ── transcript rows (omp transcript model) ──────────────────────────────
+  // Every surface folds into ordered rows — persisted turns first (oldest
+  // history), then the live run. TranscriptList owns tail-follow + windowing;
+  // row kinds carry the omp layout (user raised card, plain prose, tool
+  // cards, marker chips). Tool ENTRY objects are memoized so the memo'd
+  // CodeToolCard re-renders only the row that actually changed.
+  const busy = phase !== "idle";
+  const tierLabel =
+    run.tier === "device" ? t("coding.tierDevice") : run.tier === "cloud" ? t("coding.tierCloud") : null;
+
+  const persistedTools = useMemo(() => {
+    const map = new Map<string, CodeToolEntry>();
+    for (const turn of turns) {
+      turn.tools.forEach((record, i) => {
+        map.set(`${turn.id}:t${i}`, {
+          args: record.args,
+          elapsedMs: record.elapsedMs,
+          id: `${turn.id}:t${i}`,
+          ok: record.ok,
+          output: record.output,
+          state: record.ok ? "completed" : "failed",
+          tool: record.tool,
+        });
+      });
+    }
+    return map;
+  }, [turns]);
+
+  const rows = useMemo<TranscriptRow[]>(() => {
+    const out: TranscriptRow[] = [];
+    for (const turn of turns) {
+      out.push({ content: turn.goal, id: `${turn.id}:goal`, kind: "user" });
+      for (let i = 0; i < turn.tools.length; i++) {
+        const entry = persistedTools.get(`${turn.id}:t${i}`);
+        if (entry) out.push({ content: <CodeToolCard entry={entry} />, id: entry.id, kind: "tool" });
+      }
+      if (turn.changedFiles.length > 0) {
+        out.push({
+          content: (
+            <ChangedFilesRail
+              files={turn.changedFiles}
+              onUndo={(file) => void undoFile(file, turn.id)}
+              undoing={undoing}
+            />
+          ),
+          id: `${turn.id}:files`,
+          kind: "custom",
+        });
+      }
+      if (turn.answer) out.push({ content: turn.answer, id: `${turn.id}:answer`, kind: "assistant" });
+      if (turn.thinking) {
+        out.push({
+          content: <ThinkingBlock text={turn.thinking} />,
+          id: `${turn.id}:thinking`,
+          kind: "assistant",
+        });
+      }
+      const turnOutcome = codeTurnOutcome(turn);
+      if (turnOutcome.kind === "failed") {
+        out.push(stopRow(`${turn.id}:outcome`, "err", t("coding.failed"), turnOutcome.message));
+      } else if (turnOutcome.kind === "limit") {
+        out.push(
+          stopRow(
+            `${turn.id}:outcome`,
+            "warn",
+            turnOutcome.reason === "rounds"
+              ? t("coding.limitRounds", { rounds: turnOutcome.rounds })
+              : t("coding.limitTime"),
+          ),
+        );
+      }
+    }
+
+    if (currentGoal) out.push({ content: currentGoal, id: "live:goal", kind: "user" });
+    // Reasoning preview ABOVE what it produced (omp interleave); survives the
+    // round's tool calls, cleared when the next round opens.
+    if (run.thinking) {
+      out.push({
+        content: <ThinkingBlock text={run.thinking} />,
+        id: "live:thinking",
+        kind: "assistant",
+      });
+    }
+    for (const entry of run.tools) {
+      out.push({ content: <CodeToolCard entry={entry} />, id: `live:t${entry.id}`, kind: "tool" });
+    }
+    if (run.streamText) out.push({ content: run.streamText, id: "live:prose", kind: "assistant" });
+    if (run.changedFiles.length > 0) {
+      out.push({
+        content: (
+          <ChangedFilesRail files={run.changedFiles} onUndo={(file) => void undoFile(file, "live")} undoing={undoing} />
+        ),
+        id: "live:files",
+        kind: "custom",
+      });
+    }
+    if (run.answer) out.push({ content: run.answer, id: "live:answer", kind: "assistant" });
+    if (run.compactions > 0) {
+      out.push({
+        content: <div className="tr-divider">{t("coding.compacted", { count: run.compactions })}</div>,
+        id: "live:compacted",
+        kind: "marker",
+      });
+    }
+    if (outcome?.kind === "failed") {
+      out.push(stopRow("live:outcome", "err", t("coding.failed"), outcome.message));
+    } else if (outcome?.kind === "limit") {
+      out.push(
+        stopRow(
+          "live:outcome",
+          "warn",
+          outcome.reason === "rounds" ? t("coding.limitRounds", { rounds: outcome.rounds }) : t("coding.limitTime"),
+        ),
+      );
+    } else if (outcome?.kind === "stopped") {
+      out.push(stopRow("live:outcome", "warn", t("coding.stopped")));
+    }
+    return out;
+  }, [
+    currentGoal,
+    outcome,
+    persistedTools,
+    run.answer,
+    run.changedFiles,
+    run.compactions,
+    run.streamText,
+    run.thinking,
+    run.tools,
+    t,
+    turns,
+    undoFile,
+    undoing,
+  ]);
+
+  const scroll = useTranscriptScroll({
+    // Streamed prose grows mid-row — the row count alone would miss it.
+    followKey: busy ? run.streamText.length : 0,
+    totalCount: rows.length,
+  });
+  // omp's activity row: only when nothing else on screen shows life.
+  const showShimmer = busy && !run.streamText && !run.tools.some((entry) => entry.state === "running");
+  const workingLabel = [
+    phase === "stopping" ? t("coding.stopped") : t("coding.running"),
+    run.round > 0 && run.maxRounds != null ? t("coding.round", { index: run.round, max: run.maxRounds }) : null,
+    tierLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const submit = useCallback(() => {
     const goal = input.trim();
-    if (!goal || phase !== "idle" || !hasWorkspace) return;
+    if (!goal || phaseRef.current !== "idle" || !hasWorkspace) return;
     setInput("");
-    setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "user", text: goal }]);
     setOutcome(null);
     setUndoError(null);
     stoppingRef.current = false;
+    turnsBeforeRunRef.current = turns.length;
+    runSeqRef.current += 1;
+    setCurrentGoal(goal);
     runRef.current = initialCodeRunState();
     setRun(runRef.current);
-    setPhase("running");
+    setPhaseSync("running");
+    // A new run opens at its tail (omp re-arms on connect).
+    scroll.jumpToTail();
     const streamId = crypto.randomUUID();
     streamCtrl.current = streamOperation<CodeRunEvent>(
       "code_run",
-      { goal, streamId },
+      { goal, streamId, runId: runIdRef.current ?? undefined },
       {
         onEvent: (event) => applyRun(event),
         onDone: finishRun,
@@ -208,11 +452,7 @@ export function CodingPage({ active }: { active: boolean }) {
       },
       streamId,
     );
-  }, [applyRun, finishRun, hasWorkspace, input, phase]);
-
-  const busy = phase !== "idle";
-  const tierLabel =
-    run.tier === "device" ? t("coding.tierDevice") : run.tier === "cloud" ? t("coding.tierCloud") : null;
+  }, [applyRun, finishRun, hasWorkspace, input, scroll.jumpToTail, setPhaseSync, turns.length]);
 
   // ── render ───────────────────────────────────────────────────────────────
 
@@ -293,112 +533,33 @@ export function CodingPage({ active }: { active: boolean }) {
         )}
       </div>
 
-      {/* transcript */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {!hasWorkspace ? (
+      {/* transcript — the omp transcript model: ordered rows, tail-follow,
+          windowed mounting with a "show earlier" affordance */}
+      {!hasWorkspace ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           <div className="bg-card text-muted-foreground mx-auto mt-16 max-w-md space-y-2 rounded-lg border p-6 text-center text-sm">
             <Icon className="text-muted-foreground mx-auto size-8" name="folder-open" />
             <p>{t("coding.noWorkspaceHint")}</p>
           </div>
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-3">
-            {messages.map((m) =>
-              m.role === "user" ? (
-                <div className="flex justify-end" key={m.id}>
-                  <div className="bg-card text-foreground max-w-[80%] rounded-lg border px-3 py-2 text-sm whitespace-pre-wrap">
-                    {m.text}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-muted-foreground max-w-[80%] text-sm whitespace-pre-wrap" key={m.id}>
-                  {m.text}
-                </div>
-              ),
-            )}
-
-            {/* tool rounds — each result card folds its envelope through the
-                shared report registry (code_read/grep/glob/edit/write). */}
-            {run.tools.map((entry) => (
-              <ToolCard key={entry.id} entry={entry} />
-            ))}
-
-            {/* changed-file rail — what this run touched on disk, with per-file
-                undo (restore pre-image / delete created file) */}
-            {run.changedFiles.length > 0 && (
-              <div className="bg-card rounded-lg border px-3 py-2">
-                <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
-                  {t("coding.changedFiles")}
-                </p>
-                <ul className="mt-1 space-y-0.5">
-                  {run.changedFiles.map((file) => (
-                    <li key={file.path} className="flex items-center justify-between gap-2">
-                      <span className="text-foreground font-mono text-xs break-all">
-                        {file.path}
-                        {file.created && (
-                          <span className="text-muted-foreground ml-1.5 font-sans text-[10px] uppercase">
-                            {t("coding.createdFile")}
-                          </span>
-                        )}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 shrink-0 px-2 text-[11px]"
-                        disabled={phase !== "idle" || undoing !== null}
-                        onClick={() => void undoFile(file)}
-                      >
-                        {undoing === file.path ? (
-                          <Icon name="loader-circle" className="size-3 animate-spin" />
-                        ) : (
-                          t("coding.undo")
-                        )}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-                {undoError && (
-                  <p className="text-destructive mt-1 text-xs" role="alert">
-                    {t("coding.undoFailed")}: {undoError}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {run.answer && (
-              <div className="bg-card text-foreground rounded-lg border px-3 py-2 text-sm whitespace-pre-wrap">
-                {run.answer}
-              </div>
-            )}
-            {outcome?.kind === "failed" && (
-              <p className="text-destructive font-mono text-xs" role="alert">
-                {t("coding.failed")}: {outcome.message}
-              </p>
-            )}
-            {outcome?.kind === "limit" && (
-              <p className="text-muted-foreground font-mono text-xs" role="status">
-                {outcome.reason === "rounds"
-                  ? t("coding.limitRounds", { rounds: outcome.rounds })
-                  : t("coding.limitTime")}
-              </p>
-            )}
-            {outcome?.kind === "stopped" && (
-              <p className="text-muted-foreground font-mono text-xs" role="status">
-                {t("coding.stopped")}
-              </p>
-            )}
-            {busy && (
-              <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-                <Icon className="text-primary size-3.5 animate-spin" name="loader-circle" />
-                {phase === "stopping" ? t("coding.stopped") : t("coding.running")}
-                {run.round > 0 && run.maxRounds != null && (
-                  <span className="font-mono">· {t("coding.round", { index: run.round, max: run.maxRounds })}</span>
-                )}
-                {tierLabel && <span className="font-mono">· {tierLabel}</span>}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <TranscriptList
+          ariaLabel={t("coding.workspace")}
+          className="mx-auto min-h-0 w-full max-w-3xl flex-1"
+          controller={scroll}
+          earlierLabel={(hidden) => t("coding.showEarlier", { count: hidden })}
+          empty={!busy && rows.length === 0}
+          emptyLabel={t("coding.transcriptEmpty")}
+          rows={rows}
+          working={showShimmer}
+          workingLabel={workingLabel}
+        />
+      )}
+      {undoError && (
+        <p className="text-destructive px-4 pb-1 font-mono text-xs" role="alert">
+          {t("coding.undoFailed")}: {undoError}
+        </p>
+      )}
 
       {/* composer */}
       {hasWorkspace && (
@@ -460,29 +621,81 @@ export function CodingPage({ active }: { active: boolean }) {
   );
 }
 
-/** One tool round — status header over the tool's report card. */
-function ToolCard({ entry }: { entry: CodeToolEntry }) {
-  const stateIcon = entry.state === "running" ? "loader-circle" : entry.state === "completed" ? "check" : "x";
-  const args = entry.args.trim();
+/** Stop/marker row: a status chip, optionally with the failure message. */
+function stopRow(id: string, tone: "err" | "warn", label: string, message?: string): TranscriptRow {
+  return {
+    content: (
+      <span className="tr-stop">
+        <span className={`tr-chip tr-chip--${tone}`}>{label}</span>
+        {message && <span className="tr-stop-msg">{message}</span>}
+      </span>
+    ),
+    id,
+    kind: "marker",
+  };
+}
+
+/** One tool round on the omp-borrowed card chrome: derived summary +
+ *  elapsed chip in the header, raw fence args and the registry report
+ *  (`renderStepReport`) in the body. A card that mounted running opens when
+ *  it settles; persisted (already-settled) cards render expanded. Memoized
+ *  on the entry identity: a streaming token re-render skips every settled
+ *  card in the window. */
+const CodeToolCard = memo(function CodeToolCard({ entry }: { entry: CodeToolEntry }) {
   return (
-    <div className="bg-card space-y-2 rounded-lg border p-3">
-      <div className="flex items-center gap-2">
-        <Icon
-          className={cn(
-            "size-3.5 shrink-0",
-            entry.state === "running" && "text-primary animate-spin",
-            entry.state === "completed" && "text-success",
-            entry.state === "failed" && "text-destructive",
-          )}
-          name={stateIcon}
-        />
-        <span className="text-foreground min-w-0 truncate font-mono text-sm">{entry.tool}</span>
-        {entry.elapsedMs != null && (
-          <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">{entry.elapsedMs} ms</span>
-        )}
-      </div>
-      {args && <p className="text-muted-foreground truncate font-mono text-[0.625rem]">{args}</p>}
+    <ToolCard
+      argsText={entry.args}
+      defaultOpen={entry.state !== "running"}
+      error={entry.state === "failed"}
+      hasResult={entry.state !== "running"}
+      meta={entry.elapsedMs != null ? <Badge>{`${entry.elapsedMs} ms`}</Badge> : undefined}
+      name={entry.tool}
+      running={entry.state === "running"}
+    >
       {entry.output ? renderStepReport(entry.tool, entry.output) : null}
+    </ToolCard>
+  );
+});
+
+/** The changed-file review rail, shared by the live run and persisted turns. */
+function ChangedFilesRail({
+  files,
+  onUndo,
+  undoing,
+}: {
+  files: Array<ChangedFile | CodeRunChangedFile>;
+  onUndo: (file: ChangedFile | CodeRunChangedFile) => void;
+  undoing: string | null;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="bg-card rounded-lg border px-3 py-2">
+      <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
+        {t("coding.changedFiles")}
+      </p>
+      <ul className="mt-1 space-y-0.5">
+        {files.map((file) => (
+          <li key={file.path} className="flex items-center justify-between gap-2">
+            <span className="text-foreground font-mono text-xs break-all">
+              {file.path}
+              {file.created && (
+                <span className="text-muted-foreground ml-1.5 font-sans text-[10px] uppercase">
+                  {t("coding.createdFile")}
+                </span>
+              )}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-[11px]"
+              disabled={undoing !== null}
+              onClick={() => onUndo(file)}
+            >
+              {undoing === file.path ? <Icon name="loader-circle" className="size-3 animate-spin" /> : t("coding.undo")}
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

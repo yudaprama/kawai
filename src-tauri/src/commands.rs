@@ -2561,16 +2561,18 @@ pub async fn code_revert(
     logic::code::code_revert(&user_id, &path, remove).await
 }
 
-/// Authenticated streaming: the coder's open loop — model → tool call →
-/// result → repeat, until the model answers or a limit stops it. Tauri only:
+/// Authenticated streaming: the coder's open loop — model → tool call(s) →
+/// results → repeat, until the model answers or a limit stops it. Tauri only:
 /// the shipped web shape carries neither `code` nor `litert`, the same
 /// deliberate two-wrappers break as `code_revert`. `maxRounds` overrides the
-/// tier's default round cap.
+/// tier's default round cap; `runId` continues the persisted turns of that
+/// run (omit it to start a fresh session — see `logic::code_run`).
 #[cfg(all(feature = "code", feature = "litert"))]
 #[tauri::command]
 pub async fn code_run(
     goal: String,
     max_rounds: Option<usize>,
+    run_id: Option<String>,
     stream_id: String,
     on_event: Channel<logic::code_run::CodeRunEvent>,
     registry: State<'_, StreamRegistry>,
@@ -2582,11 +2584,25 @@ pub async fn code_run(
         stream_id,
         on_event,
         &registry,
-        logic::code_run::run_stream(&user_id, goal, max_rounds, token.clone()),
+        logic::code_run::run_stream(&user_id, goal, max_rounds, run_id, token.clone()),
         Some(token),
         "coding",
     )
     .await
+}
+
+/// Authenticated RPC: the newest persisted coding run for a workspace (the
+/// active one when `workspaceRoot` is omitted) — the Coding page reloads its
+/// transcript from this on open. Tauri only (same deliberate two-wrappers
+/// break as `code_run`).
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_get_latest_run(
+    session: State<'_, Session>,
+    workspace_root: Option<String>,
+) -> Result<Option<logic::code_run::CodeRunSnapshot>, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_run::latest_run(&user_id, workspace_root).await
 }
 
 #[tauri::command]

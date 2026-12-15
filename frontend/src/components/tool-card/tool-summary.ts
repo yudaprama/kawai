@@ -1,0 +1,72 @@
+/** One-line tool-argument summaries — the omp `Summary` slot for the cards
+ *  kawai dispatches (the code tier; see PLAN-omp-webui.md §5). Args come from
+ *  the model's fence, so every field is checked defensively: spellings vary.
+ *  Unknown tools fall back to the compact JSON digest in the card shell.
+ */
+
+import { isRecord } from "@/lib/utils";
+import { num, str } from "./util";
+
+export interface ToolSummary {
+  path?: string;
+  /** 1-based first line (code_read `offset`). */
+  from?: number;
+  /** Inclusive last line (offset + limit − 1). */
+  to?: number;
+  pattern?: string;
+  /** Extra qualifier shown after the anchor ("summary", the glob, …). */
+  note?: string;
+}
+
+function anchorPath(args: Record<string, unknown>): string | null {
+  return str(args.path) ?? str(args.file) ?? str(args.filePath);
+}
+
+function anchorPattern(args: Record<string, unknown>): string | null {
+  return str(args.pattern) ?? str(args.query);
+}
+
+export function summarizeToolArgs(name: string, args: unknown): ToolSummary | null {
+  if (!isRecord(args)) return null;
+  switch (name) {
+    case "code_read": {
+      const path = anchorPath(args);
+      if (path == null) return null;
+      const from = num(args.offset);
+      const limit = num(args.limit);
+      const to = from != null && limit != null ? from + limit - 1 : null;
+      return {
+        path,
+        from: from ?? undefined,
+        to: to ?? undefined,
+        note: args.summary === true ? "summary" : undefined,
+      };
+    }
+    case "code_grep":
+    case "code_ast_grep": {
+      const pattern = anchorPattern(args);
+      if (pattern == null) return null;
+      const glob = str(args.glob);
+      return { pattern, path: anchorPath(args) ?? undefined, note: glob ?? undefined };
+    }
+    case "code_glob": {
+      const pattern = anchorPattern(args);
+      return pattern == null ? null : { pattern };
+    }
+    case "code_outline": {
+      const path = anchorPath(args);
+      return path == null ? null : { path, note: str(args.lang) ?? undefined };
+    }
+    case "code_write":
+    case "code_edit": {
+      const path = anchorPath(args);
+      return path == null ? null : { path };
+    }
+    default: {
+      const path = anchorPath(args);
+      const pattern = anchorPattern(args);
+      if (path == null && pattern == null) return null;
+      return { path: path ?? undefined, pattern: pattern ?? undefined };
+    }
+  }
+}

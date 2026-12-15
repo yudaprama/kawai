@@ -30,6 +30,7 @@ import {
 } from "./goal-templates";
 import type { GoalTemplateId } from "./goal-templates";
 import { ProgressRail, RunHistoryRail } from "./progress-rail";
+import { RunDrawer } from "./run-drawer";
 import { YoutubeAnalysisForm } from "./youtube-analysis-form";
 import { BinanceAuditForm, type AuditVenue } from "./binance-audit-form";
 import { CryptoScreenerForm } from "./crypto-screener-form";
@@ -292,6 +293,10 @@ export function WorkbenchPage({
   // Mobile progress drawer (below lg the sidebar IS a drawer — opened from
   // the run view's top bar, auto-opened when the plan needs the user).
   const [mobileRail, setMobileRail] = useState(false);
+  // Run journal drawer (omp AgentDrawer model): a past run's compact
+  // transcript, opened from the run history rail's "journal" action.
+  const [drawerRunId, setDrawerRunId] = useState<string | null>(null);
+  const drawerRun = drawerRunId != null ? (workbench.runs.find((r) => r.id === drawerRunId) ?? null) : null;
   /** Live height of the phone composer overlay (below lg only). The canvas
    *  reserves exactly this much bottom padding (`--composer-h`), because the
    *  composer is an OVERLAY — it must never resize the scroller — and its
@@ -886,6 +891,10 @@ export function WorkbenchPage({
               setMobileRail(false);
               userPick(runId, "final");
             }}
+            onOpenDrawer={(runId) => {
+              setMobileRail(false);
+              setDrawerRunId(runId);
+            }}
             onOpenStep={(runId, stepId) => {
               setMobileRail(false);
               userPick(runId, stepId);
@@ -1045,6 +1054,22 @@ export function WorkbenchPage({
           <div className="border-border/60 safe-b bg-background pointer-events-auto border-t p-3">{composerPanel}</div>
         </div>
       </main>
+      {drawerRun != null && (
+        <RunDrawer
+          key={drawerRun.id}
+          loadFullOutput={workbench.loadFullOutput}
+          onClose={() => setDrawerRunId(null)}
+          onOpenDeliverable={(runId) => {
+            setDrawerRunId(null);
+            userPick(runId, "final");
+          }}
+          onOpenStep={(runId, stepId) => {
+            setDrawerRunId(null);
+            userPick(runId, stepId);
+          }}
+          run={drawerRun}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,149 @@
+/* Transcript drawer — glass slide-in, the visual model of oh-my-pi's
+ * AgentDrawer (`components/agents/agents.css`, `ag-` namespace), re-based
+ * onto kawai's tokens + Radix Dialog primitives (ui/dialog owns the
+ * overlay/backdrop classes; this sheet styles the panel, header, stats
+ * strip and body host). The body hosts a compact TranscriptList (`tr-*`).
+ */
+
+.ag-drawer-backdrop {
+	background: color-mix(in oklab, var(--foreground) 40%, transparent);
+	backdrop-filter: blur(4px);
+}
+
+.ag-drawer {
+	position: fixed;
+	z-index: 50;
+	inset-block: 8px;
+	right: 8px;
+	width: min(520px, calc(100vw - 16px));
+	display: flex;
+	flex-direction: column;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: calc(var(--radius) + 4px);
+	box-shadow: var(--shadow-lg);
+	animation: ag-drawer-in 360ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+	overflow: hidden;
+}
+
+.ag-drawer-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 14px 16px 10px;
+	border-bottom: 1px solid var(--border);
+}
+
+.ag-drawer-title {
+	font-family: var(--font-sans);
+	font-weight: 600;
+	font-size: 14px;
+	line-height: 1.4;
+	color: var(--foreground);
+	overflow-wrap: anywhere;
+}
+
+.ag-drawer-status {
+	margin-top: 6px;
+}
+
+.ag-iconbtn {
+	margin-left: auto;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+
+.ag-iconbtn:hover {
+	background: var(--muted);
+	color: var(--foreground);
+}
+
+.ag-iconbtn:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+
+.ag-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	padding: 10px 16px;
+	border-bottom: 1px solid var(--border);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--muted-foreground);
+}
+
+.ag-stat b {
+	color: var(--foreground);
+	font-weight: 500;
+}
+
+.ag-pulse {
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 6px;
+	border-radius: 50%;
+	background: var(--primary);
+	vertical-align: 1px;
+	animation: ag-pulse 1.4s ease-in-out infinite;
+}
+
+.ag-drawer-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.ag-drawer-body > .tr-root {
+	flex: 1;
+}
+
+.ag-drawer-foot {
+	padding: 10px 16px 14px;
+	border-top: 1px solid var(--border);
+}
+
+@keyframes ag-drawer-in {
+	from {
+		opacity: 0;
+		transform: translateX(24px);
+	}
+}
+
+@keyframes ag-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ag-drawer {
+		animation: none;
+	}
+
+	.ag-pulse {
+		animation: none;
+		opacity: 0.7;
+	}
+}
+
+@media (max-width: 640px) {
+	.ag-drawer {
+		inset-block: 0;
+		right: 0;
+		width: 100vw;
+		border-radius: 0;
+	}
+}

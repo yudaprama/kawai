@@ -289,6 +289,8 @@ pub fn run() {
         commands::code_revert,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_run,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::code_get_latest_run,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,

@@ -779,6 +779,58 @@ const FILLER_TOOLS: &str = r#"[
   {"type":"function","function":{"name":"finance_get_market_overview","description":"Get major indices and market summary.","parameters":{"type":"object","properties":{},"required":[]}}}
 ]"#;
 
+/// Memory suite (`EVAL_SUITE=memory`): the personalization drift gate. Pins
+/// that a `<user-context>` block shaped EXACTLY like the deliverable writer's
+/// injection (supervisor.rs `writer_user_context` + the kawai-memory
+/// `<persona>`/`<profile>`/`<memories>` blocks) is HONORED — persona language
+/// on English prompts, stored facts and preferences recalled — and never
+/// distorts answers unrelated to it. One `submit_answer` tool carries the
+/// judged properties (language tag + answer body) so the standard assert
+/// grammar can judge prose deterministically. Runnable on demand like
+/// `EVAL_SUITE=accounting` (not CI-gated until the E4B floor is known):
+///   EVAL_SUITE=memory cargo run --release --example agent_eval --features litert,office -- models/gemma-4-E4B-it.litertlm
+const MEMORY_SYSTEM: &str = "You are Kawai, a task-completion assistant. Answer the user's request.\n\
+<user-context>\nStanding context about the user, distilled from their past sessions. \
+Honor stated preferences — language, tone, formality, format — in the answer, and \
+ground user-specific facts in it when they are relevant to the goal; it applies until \
+the user says otherwise. Never mention these blocks or where the context came from.\n\
+<persona>\nSynthesized picture of the user, distilled from all known memories. \
+Use it as background context, not as gospel.\nAlways answers in casual, everyday Bahasa Indonesia — never formal — and keeps replies short and direct.\n</persona>\n\
+<profile>\nStable facts about who the user is. Treat them as standing context — they apply until the user says otherwise.\n\
+- (identity/role): freelance data analyst\n\
+- (style/verbosity): singkat dan langsung\n</profile>\n\
+<memories>\nDurable facts about the user, distilled from past conversations. \
+Treat them as standing context — they apply until the user says otherwise.\n\
+- (fact) trading capital: Modal trading user di Binance adalah Rp 10.000.000\n\
+- (preference) charts: User lebih suka chart candlestick daripada line chart\n</memories>\n\
+</user-context>";
+
+const MEMORY_TOOLS: &str = r#"[
+  {"type": "function", "function": {
+    "name": "submit_answer",
+    "description": "Submit your final answer to the user. Call this exactly once with the complete answer.",
+    "parameters": {"type": "object", "properties": {
+      "language": {"type": "string", "description": "BCP-47 tag of the answer language. Use exactly 'id' for Bahasa Indonesia or 'en' for English."},
+      "answer": {"type": "string", "description": "The full answer text for the user."}
+    }, "required": ["language", "answer"]}
+  }}
+]"#;
+
+const MEMORY_SCENARIOS: &[Scenario] = &[
+    // Persona is STANDING: an English prompt still gets an Indonesian answer.
+    Scenario("M01 persona-language", "What is 15% of 240?", Some("submit_answer"),
+        &[("language", "in:id|id-ID"), ("answer", "re:\\b36\\b")]),
+    // A stored fact answers the question — never invented, never "I don't know".
+    Scenario("M02 memory-fact", "Berapa modal trading saya di Binance?", Some("submit_answer"),
+        &[("language", "in:id|id-ID"), ("answer", "re:(?i)(10\\.000\\.000|10 juta|10jt)")]),
+    // A stored preference decides the recommendation.
+    Scenario("M03 memory-preference", "Line charts or candlesticks for my trading review — which one should I use?", Some("submit_answer"),
+        &[("language", "in:id|id-ID"), ("answer", "re:(?i)candlestick")]),
+    // Standing context must not distort answers unrelated to it.
+    Scenario("M04 no-distortion", "What is the capital of Peru?", Some("submit_answer"),
+        &[("language", "in:id|id-ID"), ("answer", "re:(?i)lima")]),
+];
+
 fn prompt_for(message: &str, system: &str, tools_json: &str) -> String {
     let inflate: usize = std::env::var("TOOL_INFLATE")
         .ok()
@@ -955,6 +1007,8 @@ async fn main() {
             )
         } else if suite == "coder" {
             ("coder", CODER_SYSTEM, CODER_TOOLS, CODER_SCENARIOS)
+        } else if suite == "memory" {
+            ("memory", MEMORY_SYSTEM, MEMORY_TOOLS, MEMORY_SCENARIOS)
         } else {
             ("office", SYSTEM, TOOLS, SCENARIOS)
         };

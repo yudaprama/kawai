@@ -218,7 +218,7 @@ Keadaan per-surface:
   fork-exec terasa.
 - `omp-iso` untuk subagent terisolasi per-worktree (APFS clonefile/reflink).
 
-## Open loop agent (`code_run`) — ✅ (2026-12-15)
+## Open loop agent (`code_run`) — ✅ (2026-12-15, loop-parity batch 1)
 
 Halaman Coding menjalankan `builtin.coder` lewat satu loop agent terbuka
 (`src-tauri/src/logic/code_run.rs`, `#[cfg(all(feature = "code", feature = "litert"))]`),
@@ -230,26 +230,62 @@ ada hasil tool, sementara `code_edit` butuh hasil round sebelumnya:
   Workspace aktif diselesaikan di edge (`logic::code::active_workspace_root`);
   toolset = `code_tools::code_toolset(CodeWorkspace::shared(root))`, jadi path
   jail, `EditStore` bersama (provenance + pre-image undo) dan envelope kartu
-  tetap satu implementasi.
-- **Loop**: model round (`remote_llm::reason::reason_in_recovered` — pool
-  cloud dulu, engine lokal terakhir; stateless per round) → `parse_tool_call`
-  fence ```tool (`kawai-agent`) → `ToolSet::execute` → hasil (termasuk error
+  tetap satu implementasi. Arg `runId` (opsional) meneruskan run tersimpan;
+  `code_get_latest_run` (Tauri-only juga) mengembalikan snapshot terbaru per
+  workspace.
+- **Loop**: model round (`reason_in_recovered_stream` — pool cloud dulu,
+  engine lokal terakhir; stateless per round) → `parse_tool_calls` fence
+  ```tool (`kawai-agent`; SATU call per reply, atau BEBERAPA call bila semua
+  read-only — `code_read`/`code_outline`/`code_grep`/`code_glob`/
+  `code_ast_grep` — yang didispatch paralel via `join_all`; reply berisi call
+  tulis didispatch berurutan) → `ToolSet::execute` → hasil (termasuk error
   tool) masuk transkrip round berikutnya; jawaban prosa tanpa fence menutup
-  run. Fence rusak memakan satu round perbaikan.
+  run. Satu fence rusak membuat SELURUH batch malformed (satu round
+  perbaikan memperbaiki semuanya).
+- **Streaming**: setiap token round di-stream sebagai event `textDelta`
+  lewat `ProseDeltaFilter` — prosa live di UI, tapi semuanya sejak marker
+  ```tool ditahan (reply-nya call, bukan prosa; ekor ≤6 char tertahan
+  dijamin sampai lewat event `answer` yang tetap otoritatif). Attempt
+  pertama yang stream; retry pool-recovery TANPA callback agar delta tak
+  terduplikasi.
+- **Kompaksi**: saat transkrip penuh melebihi anggaran dan ≥4 step menumpuk
+  di luar jendela 4 step terakhir, step lama dilipat menjadi SATU ringkasan
+  LLM (call summarizer kedua, bukan round; `StepRecord::Summary` tidak
+  pernah dielisi) dan event `compacted` melaporkannya. Gagal summarizer
+  (timeout/error/kosong) jatuh ke elisi lama dan tidak dicoba ulang sampai
+  ada step baru.
+- **Riwayat**: setiap turn yang settle (finish DAN error model) disimpan ke
+  tabel `code_runs` (migrasi `0043_code_runs`: id, workspace_root, turns
+  JSON, index `(workspace_root, updated_at DESC)`). Run dibatalkan tidak
+  disimpan. Saat `runId` diberikan, turn lama diload (hanya bila workspace
+  cocok) dan dirender ke task sebagai blok `PREVIOUS TURNS` (terbaru yang
+  dipertahankan saat melebihi `history_chars`), jadi prompt lanjutan mulai
+  dari hasil turn sebelumnya.
 - **Limit** (`LoopLimits::for_tier(remote)`): cloud 24 round / 20 menit / 240
-  detik per round / transkrip 96k char / hasil 12k char; device 8 round / 10
-  menit / 600 detik / 14k / 2,5k. Langkah lama dielisi jadi satu baris lebih
-  dulu saat transkrip kepenuhan; output event `toolResult` dibatasi 16k char.
-- **Event**: `started`/`round`/`toolCall`/`toolResult`/`answer`/`finished`/
-  `error`. `finished` membawa `stopReason` (`answered`/`maxRounds`/
-  `timeBudget`/`cancelled`) dan daftar file; frontend tetap menurunkan
-  outcome dari `code-run-state.ts` karena `streamOperation` menelan
-  `finished`/`error`.
-- **Tes**: 11 tes unit `logic::code_run` memakai `ScriptedModel` (jawaban
-  prosa, dispatch tool + hasil sampai round berikutnya, error tool sebagai
-  isi, envelope write/edit → file, fence rusak, cap round, error model,
-  cancel, elisi transkrip, render system prompt); frontend
-  `code-run-state.test.ts` mematok reducer + outcome.
+  detik per round / transkrip 96k char / hasil 12k char / history 8k char;
+  device 8 round / 10 menit / 600 detik / 14k / 2,5k / 2k. Langkah lama
+  dielisi jadi satu baris lebih dulu saat transkrip kepenuhan; output event
+  `toolResult` dibatasi 16k char.
+- **Event**: `started`/`round`/`textDelta`/`toolCall`/`toolResult`/`answer`/
+  `compacted`/`finished`/`error`. `finished` membawa `stopReason`
+  (`answered`/`maxRounds`/`timeBudget`/`cancelled`) dan daftar file; frontend
+  tetap menurunkan outcome dari `code-run-state.ts` karena `streamOperation`
+  menelan `finished`/`error`.
+- **Frontend**: `code-run-state.ts` melipat event (streamText, compactions)
+  dan membawa tipe snapshot (`CodeRunTurn`/`CodeRunSnapshot` + 
+  `codeTurnOutcome`); halaman menampilkan turn tersimpan yang diadopsi dari
+  `code_get_latest_run` saat buka/ganti workspace dan setelah run settle
+  (hanya bila snapshot TUMBUH — run yang di-stop pengguna tidak tersimpan dan
+  tetap tampil live), rail changed-files bersama untuk turn tersimpan dan
+  run live (Undo per baris via `code_revert`).
+- **Tes**: 18 tes unit `logic::code_run` (jawaban prosa, dispatch tool +
+  hasil sampai round berikutnya, error tool sebagai isi, envelope
+  write/edit → file + flag created, fence rusak, cap round, error model,
+  cancel, elisi transkrip, render system prompt, batch read-only paralel,
+  batch campuran berurutan, delta teks berhenti di marker, kompaksi sukses +
+  gagal, render history, filter delta) memakai `ScriptedModel`/
+  `StreamingScriptedModel`; `kawai-agent` 30 tes mematok `parse_tool_calls`;
+  frontend `code-run-state.test.ts` mematok reducer + outcome + turn.
 
 ## Fase 3 (parked)
 

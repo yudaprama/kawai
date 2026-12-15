@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   codeRunReducer,
   codeRunOutcome,
+  codeTurnOutcome,
   initialCodeRunState,
   type CodeRunAction,
   type CodeRunState,
+  type CodeRunTurn,
 } from "./code-run-state";
 
 function fold(actions: CodeRunAction[]): CodeRunState {
@@ -174,5 +176,92 @@ describe("codeRunOutcome", () => {
   it("failed carries the error message", () => {
     const state = fold([started(), { type: "error", message: "boom" }]);
     expect(codeRunOutcome(state, false)).toEqual({ kind: "failed", message: "boom" });
+  });
+});
+
+describe("streaming + compaction (batch 1)", () => {
+  it("textDelta accumulates streamText and answer replaces it", () => {
+    const state = fold([
+      started(),
+      { type: "round", index: 1, maxRounds: 24 },
+      { type: "textDelta", text: "Working" },
+      { type: "textDelta", text: " on it." },
+      { type: "answer", text: "Working on it." },
+    ]);
+    expect(state.streamText).toBe("");
+    expect(state.answer).toBe("Working on it.");
+  });
+
+  it("a new round clears the prior round's stream", () => {
+    const state = fold([
+      started(),
+      { type: "textDelta", text: "round one prose" },
+      { type: "round", index: 2, maxRounds: 24 },
+    ]);
+    expect(state.streamText).toBe("");
+  });
+
+  it("a tool call clears the pre-marker prose", () => {
+    const state = fold([
+      started(),
+      { type: "textDelta", text: "Let me check" },
+      { type: "toolCall", id: "call-1", tool: "code_glob", args: "{}" },
+    ]);
+    expect(state.streamText).toBe("");
+    expect(state.tools).toHaveLength(1);
+  });
+
+  it("compacted counts summarization passes", () => {
+    const state = fold([started(), { type: "compacted", summarized: 5 }, { type: "compacted", summarized: 3 }]);
+    expect(state.compactions).toBe(2);
+  });
+});
+
+describe("persisted turns", () => {
+  const turn = {
+    goal: "add a helper",
+    answer: "Done — helper added.",
+    error: null,
+    stopReason: "answered",
+    rounds: 3,
+    tools: [{ tool: "code_edit", args: "{}", ok: true, elapsedMs: 8, output: "{}" }],
+    changedFiles: [{ path: "src/a.ts", created: false }],
+  } satisfies CodeRunTurn;
+
+  it("codeTurnOutcome derives the same outcomes the live fold does", () => {
+    expect(codeTurnOutcome(turn)).toEqual({ kind: "answered", text: "Done — helper added." });
+    expect(codeTurnOutcome({ ...turn, answer: null, error: "model died" })).toEqual({
+      kind: "failed",
+      message: "model died",
+    });
+    expect(codeTurnOutcome({ ...turn, answer: null, stopReason: "maxRounds", rounds: 8 })).toEqual({
+      kind: "limit",
+      reason: "rounds",
+      rounds: 8,
+    });
+  });
+});
+
+describe("thinking preview (cloud reasoning)", () => {
+  it("replaces the tail and survives toolCall", () => {
+    const s1 = fold([started(), { type: "thinking", text: "reading the task" }]);
+    expect(s1.thinking).toBe("reading the task");
+    // Replace semantics — the backend carries the full retained tail.
+    const s2 = codeRunReducer(s1, { type: "thinking", text: "reading the task carefully" });
+    expect(s2.thinking).toBe("reading the task carefully");
+    // The block stays above the tool cards it produced.
+    const s3 = codeRunReducer(s2, { type: "toolCall", id: "c1", tool: "code_glob", args: "{}" });
+    expect(s3.thinking).toBe("reading the task carefully");
+  });
+
+  it("clears when the next round opens", () => {
+    const s = fold([
+      started(),
+      { type: "thinking", text: "old round tail" },
+      { type: "toolCall", id: "c1", tool: "code_glob", args: "{}" },
+      { type: "toolResult", id: "c1", tool: "code_glob", ok: true, elapsedMs: 1, output: "{}" },
+      { type: "round", index: 2, maxRounds: 6 },
+    ]);
+    expect(s.thinking).toBe("");
   });
 });

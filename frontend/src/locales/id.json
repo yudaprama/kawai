@@ -897,13 +897,16 @@
     "tierDevice": "Lokal",
     "limitRounds": "Berhenti di batas ronde ({{rounds}} ronde). Kirim pesan lanjutan untuk meneruskan.",
     "limitTime": "Berhenti di batas waktu.",
+    "compacted": "Langkah lama diringkas agar muat dalam konteks (×{{count}}).",
     "failed": "Run gagal",
     "stopped": "Dihentikan",
     "loadFailed": "Gagal memuat workspace",
     "changedFiles": "File yang berubah",
     "createdFile": "baru",
     "undo": "Batalkan",
-    "undoFailed": "Gagal membatalkan"
+    "undoFailed": "Gagal membatalkan",
+    "transcriptEmpty": "Jelaskan tugasnya di bawah — langkah, laporan tool, dan jawaban akan muncul di sini.",
+    "showEarlier": "Tampilkan {{count}} sebelumnya"
   },
   "analytics": {
     "deleteSourceAria": "Hapus sumber {{name}}",

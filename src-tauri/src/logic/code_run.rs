@@ -6,33 +6,45 @@
 //! this run has not read (`enforce_seen_lines`), and no round exists where
 //! the model sees a result and decides the next move. This module is the
 //! loop the Coding page runs instead — the same open shape as the upstream
-//! oh-my-pi agent loop (`agent-loop.ts::runLoopBody`): model → tool call →
-//! result → repeat, until the model answers in prose or a limit stops it.
+//! oh-my-pi agent loop (`agent-loop.ts::runLoopBody`): model → tool call(s) →
+//! results → repeat, until the model answers in prose or a limit stops it.
 //!
 //! Every piece is an existing seam:
-//! - the model call is the shared one-shot [`remote_llm::reason`] seam
-//!   (cloud pool first, on-device engine as the last candidate);
-//! - the tool protocol is [`kawai_agent::parse_tool_call`]'s taught ```tool
-//!   fence (one call per round; a malformed call costs one repair round);
+//! - the model call is the shared one-shot reason seam (cloud pool first,
+//!   on-device engine as the last candidate) with live token deltas — prose
+//!   streams to the UI while the round generates ([`ProseDeltaFilter`] holds
+//!   back everything from the ```tool marker on);
+//! - the tool protocol is [`kawai_agent::parse_tool_calls`]'s taught ```tool
+//!   fence — ONE call per round, or SEVERAL when every call is read-only
+//!   (those dispatch concurrently; any write call forces in-order dispatch);
 //! - the tools are `code_tools::code_toolset` — the SAME workspace-bound set
 //!   the supervisor dispatches, so the path jail, the shared `EditStore`
 //!   (read → edit provenance + undo pre-images) and every envelope the view
 //!   registry renders stay one implementation.
 //!
 //! Bounds: rounds, wall clock, a per-round model timeout, and a bounded
-//! transcript (older tool results are elided first — the loop's compaction).
-//! Limits have two presets: a cloud pool gets a large window, an on-device
-//! model a small one instead of overflowing mid-run.
+//! transcript. When the transcript overflows its budget, the steps older
+//! than the kept window are folded into an LLM summary (one summarizer call,
+//! a `Compacted` event reports it) — elision alone remains the fallback when
+//! no summarizer is reachable. Limits have two presets: a cloud pool gets a
+//! large window, an on-device model a small one instead of overflowing
+//! mid-run.
+//!
+//! Continuity: every settled turn (finish AND model error) persists into the
+//! per-user `code_runs` table keyed by a run id the page supplies to
+//! continue; `code_get_latest_run` reloads it, so a follow-up prompt starts
+//! from what the earlier turns did.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::Stream;
 use kawai_tools::{ToolDefinition, ToolSet};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
@@ -49,17 +61,35 @@ pub const EVENT_OUTPUT_CHARS: usize = 16_000;
 /// Cap on one tool's description inside the system prompt.
 const DESCRIPTION_MAX_CHARS: usize = 1_400;
 
+/// Tools a reply may batch concurrently: pure reads with no shared mutable
+/// state. A reply containing ANY other call (code_edit, code_write, or a
+/// foreign name) dispatches strictly in order.
+const READ_ONLY_TOOLS: &[&str] = &["code_read", "code_outline", "code_grep", "code_glob", "code_ast_grep"];
+
+/// Compaction: when the transcript overflows its budget, the steps older
+/// than this many newest ones are folded into one summary.
+const KEEP_FULL_STEPS: usize = 4;
+/// Minimum steps that must sit OLDER than the kept window before a
+/// summarizer call is spent (a fold of one or two steps costs more than the
+/// characters it saves).
+const COMPACT_MIN_STEPS: usize = 4;
+/// Cap on the stored summary text.
+const SUMMARY_MAX_CHARS: usize = 1_600;
+/// Cap on a persisted tool record's args.
+const RECORD_ARGS_MAX_CHARS: usize = 2_000;
+
 /// System-prompt tail: the protocol the model must follow.
 const PROTOCOL: &str = "\
 ## Calling tools
-You have the tools listed below. To call one, reply with ONLY a fenced block:
+You have the tools listed below. To call one, reply with ONLY fenced block(s):
 
 ```tool
 {\"tool\": \"<name>\", \"args\": { ... }}
 ```
 
 Rules:
-- ONE tool call per reply. The result arrives as \"STEPS SO FAR\"; then decide the next move.
+- You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write) must carry exactly that one call.
+- The results arrive as \"STEPS SO FAR\"; then decide the next move.
 - `args` must match the tool's argument schema. A malformed call costs a round — read the error and fix the call.
 - Every file you edit must have been read in this conversation first.
 - This loop has no shell: never claim you ran a build or a test you did not run.
@@ -68,6 +98,15 @@ Rules:
 /// Per-run placeholders for the transcript header.
 const GOAL_HEADER: &str = "GOAL:\n";
 const STEPS_HEADER: &str = "\n\nSTEPS SO FAR (oldest first; results may be elided):\n";
+
+/// System prompt for the compaction summarizer — a SECOND model call, never
+/// part of the loop's rounds.
+const SUMMARIZER_SYSTEM: &str = "\
+You compress the earlier steps of a coding-agent transcript into a digest that \
+replaces them for the next rounds. Keep: every file path touched and what was \
+done to it, key findings (paths, symbols, line numbers, error messages), \
+decisions taken, and anything unresolved. Bullet points, factual, no preamble. \
+Reply with ONLY the digest.";
 
 /// Per-run limits. `for_tier` picks the preset: a cloud pool has a large
 /// context, the on-device engine's window is a few thousand tokens, so a
@@ -82,6 +121,8 @@ pub struct LoopLimits {
     pub transcript_chars: usize,
     /// Characters kept per tool result fed back to the model.
     pub result_chars: usize,
+    /// Characters of the rendered PREVIOUS TURNS block fed each round.
+    pub history_chars: usize,
 }
 
 impl LoopLimits {
@@ -94,6 +135,7 @@ impl LoopLimits {
                 round_timeout: Duration::from_secs(240),
                 transcript_chars: 96_000,
                 result_chars: 12_000,
+                history_chars: 8_000,
             }
         } else {
             Self {
@@ -102,6 +144,7 @@ impl LoopLimits {
                 round_timeout: Duration::from_secs(600),
                 transcript_chars: 14_000,
                 result_chars: 2_500,
+                history_chars: 2_000,
             }
         }
     }
@@ -122,6 +165,15 @@ pub enum CodeRunEvent {
     },
     /// One model round began (1-based).
     Round { index: usize, max_rounds: usize },
+    /// Prose streamed live from the model before the round completes —
+    /// everything from the ```tool marker on is suppressed (the reply is a
+    /// call, not prose). The final `answer` event stays authoritative.
+    TextDelta { text: String },
+    /// Provider reasoning preview (cloud tier) — a trailing slice capped at
+    /// ~2,000 chars with REPLACE semantics: each event carries the full
+    /// retained tail, throttled to at most one per 800 ms plus a final
+    /// flush when content starts. Cleared when the next round opens.
+    Thinking { text: String },
     /// The model called one tool (the run dispatches it next).
     ToolCall {
         id: String,
@@ -139,6 +191,9 @@ pub enum CodeRunEvent {
     },
     /// The model's final answer — the run ends right after this.
     Answer { text: String },
+    /// Older steps were folded into an LLM summary to keep the transcript
+    /// inside its budget (`summarized` = number of steps folded).
+    Compacted { summarized: usize },
     /// Terminal success. `stop_reason`: `answered` | `maxRounds` |
     /// `timeBudget` | `cancelled`.
     Finished {
@@ -152,19 +207,76 @@ pub enum CodeRunEvent {
     Error { message: String },
 }
 
+/// One tool execution persisted with a turn (`code_runs.turns[].tools[]`) —
+/// the shape the Coding page re-renders from `code_get_latest_run`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRunToolRecord {
+    pub tool: String,
+    pub args: String,
+    pub ok: bool,
+    pub elapsed_ms: u64,
+    pub output: String,
+}
+
+/// One workspace path a turn touched, with the created flag that decides
+/// `code_revert`'s mode (a created file is deleted, an edited one restored).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFileInfo {
+    pub path: String,
+    pub created: bool,
+}
+
+/// One completed run inside a coding session. `answer` is the model's closing
+/// prose; `error` is set only when the run failed (a turn never carries both).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRunTurn {
+    pub goal: String,
+    pub answer: Option<String>,
+    pub error: Option<String>,
+    pub stop_reason: String,
+    pub rounds: usize,
+    pub tools: Vec<CodeRunToolRecord>,
+    pub changed_files: Vec<ChangedFileInfo>,
+    /// The last round's provider reasoning preview (cloud tier). Older
+    /// persisted turns deserialize with `None` — the field postdates them.
+    #[serde(default)]
+    pub thinking: Option<String>,
+}
+
+/// `code_get_latest_run` payload: the newest persisted run for a workspace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRunSnapshot {
+    pub run_id: String,
+    pub workspace_root: String,
+    pub turns: Vec<CodeRunTurn>,
+}
+
 /// The loop's only model seam: one stateless completion per round. The
 /// production impl is [`RemoteCodeModel`]; tests script the replies.
+/// `on_delta` receives the reply's text chunks as they stream — the loop
+/// forwards them as `TextDelta` events through [`ProseDeltaFilter`].
+/// `on_thinking` receives the provider's reasoning preview (trailing slice,
+/// replace semantics) — forwarded as `Thinking` events. The compaction
+/// summarizer passes both as `None` (its output is not prose for the UI).
 pub trait CodeModel: Send + Sync {
     fn complete<'a>(
         &'a self,
         system: &'a str,
         task: &'a str,
+        on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+        on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 }
 
 /// The shared one-shot reason seam, bound to this run's user + conversation
 /// for Agent Observability. Cloud pool first, on-device engine as the last
-/// candidate; whole-pool exhaustion waits out the cooldown once.
+/// candidate; whole-pool exhaustion waits out the cooldown once. The first
+/// attempt streams deltas; the recovery retry passes none, so a caller that
+/// already painted first-attempt text never sees overlapping chunks.
 pub struct RemoteCodeModel {
     user_id: String,
     conversation_id: Option<String>,
@@ -184,16 +296,20 @@ impl CodeModel for RemoteCodeModel {
         &'a self,
         system: &'a str,
         task: &'a str,
+        on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+        on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
         let user_id = self.user_id.clone();
         let conversation_id = self.conversation_id.clone();
         Box::pin(async move {
-            remote_llm::reason::reason_in_recovered(
+            remote_llm::reason::reason_in_recovered_stream(
                 system,
                 task,
                 AGENT_ROLE,
                 conversation_id,
                 Some(user_id),
+                on_delta,
+                on_thinking,
             )
             .await
             .map_err(|e| e.to_string())
@@ -201,42 +317,54 @@ impl CodeModel for RemoteCodeModel {
     }
 }
 
-/// One tool round as the model sees it next time.
+/// One step of the transcript as the model sees it next round.
 #[derive(Debug, Clone)]
-struct StepRecord {
-    /// `Some(tool)` for a dispatched call, `None` for a malformed call that
-    /// was answered with the parser's error.
-    tool: Option<String>,
-    args: String,
-    result: String,
+enum StepRecord {
+    /// A dispatched call.
+    Call {
+        tool: String,
+        args: String,
+        result: String,
+    },
+    /// A malformed call that was answered with the parser's error.
+    Malformed { result: String },
+    /// Compaction product: an LLM summary replacing a span of older steps.
+    /// Never elided — it IS the elision.
+    Summary { text: String },
 }
 
 impl StepRecord {
     fn render_full(&self, index: usize, result_chars: usize) -> String {
-        match &self.tool {
-            Some(tool) => {
-                let mut args = self.args.clone();
+        match self {
+            StepRecord::Call { tool, args, result } => {
+                let mut args = args.clone();
                 cap_chars(&mut args, 600);
                 format!(
                     "### step {index} · {tool}\nargs: {args}\nresult:\n{}\n",
-                    cap_text(&self.result, result_chars)
+                    cap_text(result, result_chars)
                 )
             }
-            None => format!("### step {index} · (malformed call)\n{}\n", self.result),
+            StepRecord::Malformed { result } => {
+                format!("### step {index} · (malformed call)\n{result}\n")
+            }
+            StepRecord::Summary { text } => {
+                format!("### earlier steps · summary of the steps above\n{text}\n")
+            }
         }
     }
 
     fn render_brief(&self, index: usize) -> String {
-        match &self.tool {
-            Some(tool) => {
-                let mut args = self.args.clone();
+        match self {
+            StepRecord::Call { tool, args, result } => {
+                let mut args = args.clone();
                 cap_chars(&mut args, 120);
                 format!(
                     "### step {index} · {tool}({args}) → result elided ({} chars)",
-                    self.result.chars().count()
+                    result.chars().count()
                 )
             }
-            None => format!("### step {index} · (malformed call)"),
+            StepRecord::Malformed { .. } => format!("### step {index} · (malformed call)"),
+            StepRecord::Summary { .. } => self.render_full(index, usize::MAX),
         }
     }
 }
@@ -249,24 +377,39 @@ struct LoopOutcome {
     rounds: usize,
     tool_calls: usize,
     files: Vec<String>,
+    changed: Vec<ChangedFileInfo>,
+    tools: Vec<CodeRunToolRecord>,
     answer: Option<String>,
     error: Option<String>,
+    /// The last round's reasoning preview (cloud tier) — persisted on the
+    /// turn so replay shows what the model was thinking. `None` when the
+    /// model produced no reasoning (or the provider has no reasoning
+    /// channel).
+    thinking: Option<String>,
 }
 
 /// Workspace paths a code tool's envelope touched: `code_edit` lists them in
-/// `files[].path`; `code_write` names its target in `path`. Anything else
-/// (reads, searches, foreign envelopes) contributes nothing.
-fn touched_files(envelope: &str) -> Vec<String> {
+/// `files[].path` (never created — the edit engine patches existing files);
+/// `code_write` names its target in `path` with `stats.created` deciding the
+/// revert mode. Anything else (reads, searches, foreign envelopes)
+/// contributes nothing.
+fn changed_files(envelope: &str) -> Vec<ChangedFileInfo> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(envelope) else {
         return Vec::new();
     };
     match value.get("kind").and_then(|k| k.as_str()) {
-        Some("code_write") => value
-            .get("path")
-            .and_then(|p| p.as_str())
-            .filter(|p| !p.is_empty())
-            .map(|p| vec![p.to_string()])
-            .unwrap_or_default(),
+        Some("code_write") => {
+            let created = value
+                .pointer("/stats/created")
+                .and_then(|c| c.as_bool())
+                .unwrap_or(false);
+            value
+                .get("path")
+                .and_then(|p| p.as_str())
+                .filter(|p| !p.is_empty())
+                .map(|p| vec![ChangedFileInfo { path: p.to_string(), created }])
+                .unwrap_or_default()
+        }
         Some("code_edit") => value
             .get("files")
             .and_then(|f| f.as_array())
@@ -275,7 +418,10 @@ fn touched_files(envelope: &str) -> Vec<String> {
                     .iter()
                     .filter_map(|f| f.get("path").and_then(|p| p.as_str()))
                     .filter(|p| !p.is_empty())
-                    .map(str::to_string)
+                    .map(|p| ChangedFileInfo {
+                        path: p.to_string(),
+                        created: false,
+                    })
                     .collect()
             })
             .unwrap_or_default(),
@@ -302,7 +448,8 @@ fn cap_chars(text: &mut String, max: usize) {
 
 /// Render the model-facing task for one round: the goal plus the transcript,
 /// newest steps kept in full and older ones elided to one line first so the
-/// total stays inside `limits.transcript_chars`.
+/// total stays inside `limits.transcript_chars`. A compaction summary is
+/// never elided — it is already the compact form.
 fn render_task(goal: &str, steps: &[StepRecord], limits: &LoopLimits) -> String {
     let overhead = GOAL_HEADER.chars().count() + goal.chars().count() + STEPS_HEADER.chars().count();
     let budget = limits.transcript_chars.saturating_sub(overhead);
@@ -311,7 +458,7 @@ fn render_task(goal: &str, steps: &[StepRecord], limits: &LoopLimits) -> String 
     for i in (0..steps.len()).rev() {
         let full = steps[i].render_full(i + 1, limits.result_chars);
         let len = full.chars().count();
-        if used + len <= budget {
+        if matches!(steps[i], StepRecord::Summary { .. }) || used + len <= budget {
             rendered[i] = full;
             used += len;
             continue;
@@ -321,6 +468,168 @@ fn render_task(goal: &str, steps: &[StepRecord], limits: &LoopLimits) -> String 
         rendered[i] = brief;
     }
     format!("{GOAL_HEADER}{goal}{STEPS_HEADER}{}", rendered.join("\n"))
+}
+
+/// Header of the previous-turns block rendered ahead of the goal.
+const HISTORY_HEADER: &str = "PREVIOUS TURNS (this coding session, oldest first):\n";
+
+/// Render the persisted prior turns of this session so a follow-up prompt
+/// starts from what the earlier runs did. Newest turns survive when the
+/// block would overflow `max_chars`.
+fn render_history(turns: &[CodeRunTurn], max_chars: usize) -> String {
+    if turns.is_empty() {
+        return String::new();
+    }
+    let mut rendered: Vec<String> = Vec::new();
+    let mut used = HISTORY_HEADER.chars().count();
+    for turn in turns.iter().rev() {
+        let mut block = format!("### turn · goal: {}\n", cap_text(&turn.goal, 300));
+        if let Some(answer) = &turn.answer {
+            block.push_str(&format!("result: {}\n", cap_text(answer, 700)));
+        }
+        if let Some(error) = &turn.error {
+            block.push_str(&format!("error: {}\n", cap_text(error, 400)));
+        }
+        if !turn.changed_files.is_empty() {
+            let paths: Vec<&str> = turn.changed_files.iter().map(|f| f.path.as_str()).collect();
+            block.push_str(&format!("files changed: {}\n", paths.join(", ")));
+        }
+        if turn.tools.is_empty() && turn.answer.is_none() && turn.error.is_none() {
+            block.push_str("(no steps completed)\n");
+        }
+        let len = block.chars().count() + 1;
+        if used + len > max_chars {
+            break;
+        }
+        used += len;
+        rendered.push(block);
+    }
+    rendered.reverse();
+    format!("{HISTORY_HEADER}{}\n\n", rendered.join("\n"))
+}
+
+/// Steps to fold when the transcript no longer fits its budget rendered in
+/// full: everything older than the kept window — but only once
+/// [`COMPACT_MIN_STEPS`] of them have piled up, so a summarizer call is
+/// never spent on one or two lines. `None` → nothing to do (elision covers).
+fn compaction_span(steps: &[StepRecord], goal: &str, limits: &LoopLimits) -> Option<usize> {
+    if steps.len() < KEEP_FULL_STEPS + COMPACT_MIN_STEPS + 1 {
+        return None;
+    }
+    let overhead = GOAL_HEADER.chars().count()
+        + goal.chars().count()
+        + STEPS_HEADER.chars().count();
+    let budget = limits.transcript_chars.saturating_sub(overhead);
+    let full: usize = steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| s.render_full(i + 1, limits.result_chars).chars().count())
+        .sum();
+    if full <= budget {
+        return None;
+    }
+    Some(steps.len() - KEEP_FULL_STEPS)
+}
+
+/// Run the compaction summarizer over `fold` steps and return the digest
+/// text. Falls back to the loop's elision on any failure (timeout, model
+/// error, empty reply) — the caller leaves the steps untouched then.
+async fn compact<M: CodeModel>(
+    model: &M,
+    steps: &[StepRecord],
+    limits: &LoopLimits,
+) -> Result<String, String> {
+    let mut body = String::new();
+    for (i, step) in steps.iter().enumerate() {
+        body.push_str(&step.render_full(i + 1, limits.result_chars));
+    }
+    cap_chars(&mut body, limits.transcript_chars.min(24_000));
+    let task = format!("Summarize these earlier coding steps:\n\n{body}");
+    match tokio::time::timeout(limits.round_timeout, model.complete(SUMMARIZER_SYSTEM, &task, None, None))
+        .await
+    {
+        Ok(Ok(text)) => {
+            let text = kawai_agent::strip_markers(&text).trim().to_string();
+            if text.is_empty() {
+                Err("summarizer returned nothing".to_string())
+            } else {
+                Ok(cap_text(&text, SUMMARY_MAX_CHARS))
+            }
+        }
+        Ok(Err(message)) => Err(message),
+        Err(_) => Err("summarizer timed out".to_string()),
+    }
+}
+
+/// Streams prose deltas to the UI while holding back the tool-call protocol:
+/// once the ```tool opener appears in the reply, everything from it on is
+/// suppressed (that reply is a call, not prose — the parsed call and its
+/// result become the cards). Holds a small tail back so a marker split
+/// across deltas is still caught. The final `answer` event always carries
+/// the authoritative text, so an over-eager hold costs nothing; past
+/// [`ProseDeltaFilter::MAX_STREAM_CHARS`] the filter stops forwarding (the
+/// answer event still delivers everything).
+struct ProseDeltaFilter {
+    suppressed: bool,
+    pending: String,
+    emitted_chars: usize,
+}
+
+impl ProseDeltaFilter {
+    const MARKER: &str = "```tool";
+    const MAX_STREAM_CHARS: usize = EVENT_OUTPUT_CHARS;
+
+    fn new() -> Self {
+        Self {
+            suppressed: false,
+            pending: String::new(),
+            emitted_chars: 0,
+        }
+    }
+
+    /// Fold one delta in; returns the prose span to emit, or `None` when
+    /// nothing should reach the UI.
+    fn push(&mut self, delta: &str) -> Option<String> {
+        if self.suppressed {
+            return None;
+        }
+        self.pending.push_str(delta);
+        if let Some(pos) = self.pending.find(Self::MARKER) {
+            self.suppressed = true;
+            let out = byte_of_char(&self.pending, pos);
+            let prefix = self.pending[..out].to_string();
+            self.pending.clear();
+            return self.emit(prefix);
+        }
+        // Keep the last (MARKER.len - 1) chars pending — they may be the
+        // start of a marker completed by the NEXT delta.
+        let chars = self.pending.chars().count();
+        let keep = Self::MARKER.len() - 1;
+        if chars > keep {
+            let boundary = byte_of_char(&self.pending, chars - keep);
+            let prefix = self.pending[..boundary].to_string();
+            self.pending.drain(..boundary);
+            return self.emit(prefix);
+        }
+        None
+    }
+
+    fn emit(&mut self, text: String) -> Option<String> {
+        if text.is_empty() {
+            return None;
+        }
+        self.emitted_chars += text.chars().count();
+        if self.emitted_chars > Self::MAX_STREAM_CHARS {
+            self.suppressed = true;
+            return None;
+        }
+        Some(text)
+    }
+}
+
+/// Byte offset of the `n`th char (or `s.len()` when shorter).
+fn byte_of_char(s: &str, n: usize) -> usize {
+    s.char_indices().nth(n).map(|(i, _)| i).unwrap_or(s.len())
 }
 
 /// The stable system prompt for one run: the coder persona, the workspace
@@ -349,13 +658,27 @@ fn render_system(root: &Path, definitions: &[ToolDefinition]) -> String {
     out
 }
 
+/// One tool execution with its wall-clock time, shared by the sequential and
+/// the parallel dispatch path.
+async fn timed_execute(
+    toolset: &ToolSet,
+    tool: &str,
+    args: String,
+) -> (u64, kawai_tools::ToolResult) {
+    let before = Instant::now();
+    let result = toolset.execute(tool, args).await;
+    (before.elapsed().as_millis() as u64, result)
+}
+
 /// Run the open loop, reporting through `tx`. Returns the terminal outcome;
-/// the caller emits `Finished`/`Error` from it.
+/// the caller emits `Finished`/`Error` from it. `history` (possibly empty)
+/// is rendered ahead of the goal each round.
 #[allow(clippy::too_many_arguments)]
 async fn run_loop<M: CodeModel>(
     model: &M,
     toolset: &ToolSet,
     system: &str,
+    history: &str,
     goal: &str,
     limits: LoopLimits,
     token: &CancellationToken,
@@ -363,9 +686,13 @@ async fn run_loop<M: CodeModel>(
 ) -> LoopOutcome {
     let started = Instant::now();
     let mut steps: VecDeque<StepRecord> = VecDeque::new();
-    let mut files: BTreeSet<String> = BTreeSet::new();
+    let mut changed: BTreeMap<String, bool> = BTreeMap::new();
+    let mut tool_records: Vec<CodeRunToolRecord> = Vec::new();
     let mut rounds = 0usize;
     let mut tool_calls = 0usize;
+    // steps.len() at the last FAILED compaction attempt — no retry until a
+    // new step arrives, so a dead summarizer costs one call, not one per round.
+    let mut compact_block_at: Option<usize> = None;
 
     let stop_reason: &'static str = loop {
         if token.is_cancelled() {
@@ -377,26 +704,90 @@ async fn run_loop<M: CodeModel>(
         if started.elapsed() >= limits.budget {
             break "timeBudget";
         }
+        // Compaction runs BEFORE the round's model call: an overflowing
+        // transcript is folded into one summary (the summarizer is a second
+        // model call, not a round); on failure elision covers this round.
+        let contiguous = steps.make_contiguous();
+        let fold = compaction_span(contiguous, goal, &limits).filter(|_| {
+            compact_block_at.map(|at| contiguous.len() > at).unwrap_or(true)
+        });
+        if let Some(fold) = fold {
+            match compact(model, &contiguous[..fold], &limits).await {
+                Ok(summary) => {
+                    steps.drain(0..fold);
+                    steps.push_front(StepRecord::Summary { text: summary });
+                    compact_block_at = None;
+                    let _ = tx.send(CodeRunEvent::Compacted {
+                        summarized: fold,
+                    });
+                    tracing::info!(
+                        component = "code_run",
+                        summarized = fold,
+                        "transcript compacted"
+                    );
+                }
+                Err(message) => {
+                    tracing::warn!(
+                        component = "code_run",
+                        error = %message,
+                        "compaction failed; elision covers"
+                    );
+                    compact_block_at = Some(steps.len());
+                }
+            }
+        }
         rounds += 1;
         let _ = tx.send(CodeRunEvent::Round {
             index: rounds,
             max_rounds: limits.max_rounds,
         });
-        let task = render_task(goal, steps.make_contiguous(), &limits);
-        let reply = match tokio::time::timeout(limits.round_timeout, model.complete(system, &task))
-            .await
+        let task = format!("{history}{}", render_task(goal, steps.make_contiguous(), &limits));
+        // The round's streamed prose lands in the UI live; the filter holds
+        // back everything from the ```tool marker on (a Mutex so the closure
+        // stays Sync across the await).
+        let filter = Mutex::new(ProseDeltaFilter::new());
+        let on_delta = |delta: &str| {
+            if let Some(text) = filter.lock().unwrap().push(delta) {
+                let _ = tx.send(CodeRunEvent::TextDelta { text });
+            }
+        };
+        let on_delta = &on_delta as &(dyn Fn(&str) + Send + Sync);
+        // The round's reasoning preview: the shared tail doubles as the
+        // persisted record (last writer wins; a fresh one each round).
+        let thinking_tail = std::sync::Arc::new(Mutex::new(String::new()));
+        let thinking_writer = std::sync::Arc::clone(&thinking_tail);
+        let thinking_tx = tx.clone();
+        let on_thinking = move |text: &str| {
+            *thinking_writer.lock().unwrap() = text.to_string();
+            let _ = thinking_tx.send(CodeRunEvent::Thinking { text: text.to_string() });
+        };
+        let on_thinking = &on_thinking as &(dyn Fn(&str) + Send + Sync);
+        // The turn's persisted thinking: the tail's final state (None when
+        // this round's model produced no reasoning preview).
+        let last_thinking = || {
+            let tail = thinking_tail.lock().unwrap().clone();
+            (!tail.is_empty()).then_some(tail)
+        };
+        let reply = match tokio::time::timeout(
+            limits.round_timeout,
+            model.complete(system, &task, Some(on_delta), Some(on_thinking)),
+        )
+        .await
         {
             Err(_) => {
                 return LoopOutcome {
                     stop_reason: "timeBudget",
                     rounds,
                     tool_calls,
-                    files: files.into_iter().collect(),
+                    files: changed.keys().cloned().collect(),
+                    changed: changed.into_iter().map(|(path, created)| ChangedFileInfo { path, created }).collect(),
+                    tools: tool_records,
                     answer: None,
                     error: Some(format!(
                         "the model call timed out after {}s",
                         limits.round_timeout.as_secs()
                     )),
+                    thinking: last_thinking(),
                 };
             }
             Ok(Err(message)) => {
@@ -404,15 +795,18 @@ async fn run_loop<M: CodeModel>(
                     stop_reason: "modelError",
                     rounds,
                     tool_calls,
-                    files: files.into_iter().collect(),
+                    files: changed.keys().cloned().collect(),
+                    changed: changed.into_iter().map(|(path, created)| ChangedFileInfo { path, created }).collect(),
+                    tools: tool_records,
                     answer: None,
                     error: Some(message),
+                    thinking: last_thinking(),
                 };
             }
             Ok(Ok(text)) => text,
         };
 
-        match kawai_agent::parse_tool_call(&reply) {
+        match kawai_agent::parse_tool_calls(&reply) {
             None => {
                 let text = kawai_agent::strip_markers(&reply).trim().to_string();
                 let _ = tx.send(CodeRunEvent::Answer { text: text.clone() });
@@ -420,60 +814,101 @@ async fn run_loop<M: CodeModel>(
                     stop_reason: "answered",
                     rounds,
                     tool_calls,
-                    files: files.into_iter().collect(),
+                    files: changed.keys().cloned().collect(),
+                    changed: changed.into_iter().map(|(path, created)| ChangedFileInfo { path, created }).collect(),
+                    tools: tool_records,
                     answer: Some(text),
                     error: None,
+                    thinking: last_thinking(),
                 };
             }
             Some(Err(detail)) => {
                 // One repair round: the parser's message is fed back as
                 // content so the model can fix the call.
-                steps.push_back(StepRecord {
-                    tool: None,
-                    args: String::new(),
+                steps.push_back(StepRecord::Malformed {
                     result: format!(
                         "your tool block could not be parsed: {detail}. Reply again with one \
                          valid ```tool block, or a final answer in prose."
                     ),
                 });
             }
-            Some(Ok((tool, args))) => {
-                tool_calls += 1;
-                let id = format!("call-{tool_calls}");
-                let args_text = args.to_string();
-                let _ = tx.send(CodeRunEvent::ToolCall {
-                    id: id.clone(),
-                    tool: tool.clone(),
-                    args: args_text.clone(),
-                });
-                let before = Instant::now();
-                let result = toolset.execute(&tool, args_text.clone()).await;
-                let elapsed_ms = before.elapsed().as_millis() as u64;
-                let ok = result.is_success();
-                let body = kawai_agent::tool_result_body(&result);
-                for path in touched_files(&body) {
-                    files.insert(path);
+            Some(Ok(calls)) => {
+                // Assign ids first so the UI can pair events; reads-only
+                // batches dispatch concurrently, everything else in order.
+                let mut ids = Vec::with_capacity(calls.len());
+                for _ in 0..calls.len() {
+                    tool_calls += 1;
+                    ids.push(format!("call-{tool_calls}"));
                 }
-                tracing::info!(
-                    component = "code_run",
-                    round = rounds,
-                    tool = %tool,
-                    ok,
-                    elapsed_ms,
-                    "tool call"
-                );
-                let _ = tx.send(CodeRunEvent::ToolResult {
-                    id,
-                    tool: tool.clone(),
-                    ok,
-                    elapsed_ms,
-                    output: cap_text(&body, EVENT_OUTPUT_CHARS),
-                });
-                steps.push_back(StepRecord {
-                    tool: Some(tool),
-                    args: args_text,
-                    result: body,
-                });
+                let all_read_only = calls
+                    .iter()
+                    .all(|(tool, _)| READ_ONLY_TOOLS.contains(&tool.as_str()));
+                let parallel = all_read_only && calls.len() > 1;
+                if parallel {
+                    for ((tool, args), id) in calls.iter().zip(&ids) {
+                        let _ = tx.send(CodeRunEvent::ToolCall {
+                            id: id.clone(),
+                            tool: tool.clone(),
+                            args: args.to_string(),
+                        });
+                    }
+                }
+                let results: Vec<(u64, kawai_tools::ToolResult)> = if parallel {
+                    futures_util::future::join_all(calls.iter().map(|(tool, args)| {
+                        timed_execute(toolset, tool, args.to_string())
+                    }))
+                    .await
+                } else {
+                    let mut out = Vec::with_capacity(calls.len());
+                    for ((tool, args), id) in calls.iter().zip(&ids) {
+                        let _ = tx.send(CodeRunEvent::ToolCall {
+                            id: id.clone(),
+                            tool: tool.clone(),
+                            args: args.to_string(),
+                        });
+                        out.push(timed_execute(toolset, tool, args.to_string()).await);
+                    }
+                    out
+                };
+                for (((tool, args), id), (elapsed_ms, result)) in
+                    calls.iter().zip(&ids).zip(results)
+                {
+                    let ok = result.is_success();
+                    let body = kawai_agent::tool_result_body(&result);
+                    for info in changed_files(&body) {
+                        let entry = changed.entry(info.path).or_insert(false);
+                        *entry = *entry || info.created;
+                    }
+                    tracing::info!(
+                        component = "code_run",
+                        round = rounds,
+                        tool = %tool,
+                        ok,
+                        elapsed_ms,
+                        "tool call"
+                    );
+                    let _ = tx.send(CodeRunEvent::ToolResult {
+                        id: id.clone(),
+                        tool: tool.clone(),
+                        ok,
+                        elapsed_ms,
+                        output: cap_text(&body, EVENT_OUTPUT_CHARS),
+                    });
+                    let mut record_args = args.to_string();
+                    cap_chars(&mut record_args, RECORD_ARGS_MAX_CHARS);
+                    tool_records.push(CodeRunToolRecord {
+                        tool: tool.clone(),
+                        args: record_args,
+                        ok,
+                        elapsed_ms,
+                        output: cap_text(&body, EVENT_OUTPUT_CHARS),
+                    });
+                    steps.push_back(StepRecord::Call {
+                        tool: tool.clone(),
+                        args: args.to_string(),
+                        result: body,
+                    });
+                }
             }
         }
     };
@@ -482,20 +917,137 @@ async fn run_loop<M: CodeModel>(
         stop_reason,
         rounds,
         tool_calls,
-        files: files.into_iter().collect(),
+        files: changed.keys().cloned().collect(),
+        changed: changed
+            .into_iter()
+            .map(|(path, created)| ChangedFileInfo { path, created })
+            .collect(),
+        tools: tool_records,
         answer: None,
         error: None,
+        // The cancelled/maxRounds exit: `thinking_tail` lives inside the
+        // round body, so no reasoning preview survives here.
+        thinking: None,
     }
+}
+
+/// Fresh run id without a uuid dep: nanosecond clock plus an atomic counter —
+/// unique enough for one user's local DB.
+fn new_run_id() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{now:x}-{n:02x}")
+}
+
+/// Load the persisted turns of one run — ONLY when the row belongs to the
+/// same workspace (a run id from another workspace starts fresh, never
+/// bleeds its history across roots). Missing row → empty history.
+async fn load_run_turns(
+    user_id: &str,
+    run_id: &str,
+    workspace_root: &str,
+) -> Result<Vec<CodeRunTurn>, String> {
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    let mut rows = conn
+        .query(
+            "SELECT turns FROM code_runs WHERE id = ? AND workspace_root = ?",
+            libsql::params![run_id, workspace_root],
+        )
+        .await
+        .map_err(|e| format!("read run: {e}"))?;
+    let Some(row) = rows.next().await.map_err(|e| format!("read run: {e}"))? else {
+        return Ok(Vec::new());
+    };
+    let turns_json: String = row
+        .get(0)
+        .map_err(|e| format!("read run: {e}"))?;
+    serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))
+}
+
+/// Upsert one run's turns (finish AND model-error turns persist; a cancelled
+/// run saves nothing). An existing id from another workspace is overwritten —
+/// the page only sends run ids it loaded for the active root.
+async fn save_run_turns(
+    user_id: &str,
+    run_id: &str,
+    workspace_root: &str,
+    turns: &[CodeRunTurn],
+) -> Result<(), String> {
+    let json = serde_json::to_string(turns).map_err(|e| format!("encode run: {e}"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    conn.execute(
+        "INSERT INTO code_runs (id, workspace_root, turns, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET workspace_root = excluded.workspace_root, \
+         turns = excluded.turns, updated_at = excluded.updated_at",
+        libsql::params![run_id, workspace_root, json, now, now],
+    )
+    .await
+    .map_err(|e| format!("save run: {e}"))?;
+    Ok(())
+}
+
+/// `code_get_latest_run`: the newest persisted run for `workspace_root` (the
+/// active workspace when None) — the Coding page reloads its transcript from
+/// this on open and after each settled run.
+pub async fn latest_run(
+    user_id: &str,
+    workspace_root: Option<String>,
+) -> Result<Option<CodeRunSnapshot>, String> {
+    let root = match workspace_root {
+        Some(root) if !root.trim().is_empty() => root,
+        _ => code::active_workspace_root(user_id)
+            .await
+            .ok_or_else(|| "no workspace picked — pick a project folder in the Coding tab first"
+                .to_string())?,
+    };
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, workspace_root, turns FROM code_runs \
+             WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT 1",
+            libsql::params![root.as_str()],
+        )
+        .await
+        .map_err(|e| format!("read run: {e}"))?;
+    let Some(row) = rows.next().await.map_err(|e| format!("read run: {e}"))? else {
+        return Ok(None);
+    };
+    let run_id: String = row.get(0).map_err(|e| format!("read run: {e}"))?;
+    let workspace_root: String = row.get(1).map_err(|e| format!("read run: {e}"))?;
+    let turns_json: String = row.get(2).map_err(|e| format!("read run: {e}"))?;
+    let turns = serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
+    Ok(Some(CodeRunSnapshot {
+        run_id,
+        workspace_root,
+        turns,
+    }))
 }
 
 /// Stream one coding run: resolve the active workspace at this edge, build
 /// the coder toolset, and drive the loop. `max_rounds` overrides the tier's
-/// default cap. `token` is `cancel_stream`'s knob — the stream is dropped on
-/// cancel and the loop task aborts with it.
+/// default cap; `run_id` continues the persisted turns of that run (fresh id
+/// when omitted). `token` is `cancel_stream`'s knob — the stream is dropped
+/// on cancel and the loop task aborts with it.
 pub fn run_stream(
     user_id: &str,
     goal: String,
     max_rounds: Option<usize>,
+    run_id: Option<String>,
     token: CancellationToken,
 ) -> impl Stream<Item = CodeRunEvent> {
     let user_id = user_id.to_string();
@@ -510,7 +1062,7 @@ pub fn run_stream(
         let worker = {
             let tx = tx.clone();
             tokio::spawn(async move {
-                run_stream_inner(&user_id, &goal, max_rounds, &token, &tx).await;
+                run_stream_inner(&user_id, &goal, max_rounds, run_id, &token, &tx).await;
             })
         };
         drop(tx);
@@ -525,6 +1077,7 @@ async fn run_stream_inner(
     user_id: &str,
     goal: &str,
     max_rounds: Option<usize>,
+    run_id: Option<String>,
     token: &CancellationToken,
     tx: &UnboundedSender<CodeRunEvent>,
 ) {
@@ -555,6 +1108,23 @@ async fn run_stream_inner(
     if let Some(cap) = max_rounds {
         limits.max_rounds = cap.clamp(1, 64);
     }
+    // Session continuity: an explicit run id continues THIS workspace's
+    // persisted turns; anything else starts a fresh chain.
+    let run_id = run_id.filter(|id| !id.trim().is_empty());
+    let active_run_id = match &run_id {
+        Some(id) => id.clone(),
+        None => new_run_id(),
+    };
+    let mut history: Vec<CodeRunTurn> = Vec::new();
+    if let Some(id) = &run_id {
+        match load_run_turns(user_id, id, &root).await {
+            Ok(turns) => history = turns,
+            Err(message) => {
+                tracing::warn!(component = "code_run", error = %message, "run history unavailable")
+            }
+        }
+    }
+    let history_text = render_history(&history, limits.history_chars);
     let system = render_system(Path::new(&root), toolset.get_tool_definitions());
     let _ = tx.send(CodeRunEvent::Started {
         goal: goal.clone(),
@@ -563,8 +1133,36 @@ async fn run_stream_inner(
     });
     let model = RemoteCodeModel::new(user_id, None);
     let started = Instant::now();
-    let outcome = run_loop(&model, &toolset, &system, &goal, limits, token, tx).await;
+    let outcome = run_loop(
+        &model,
+        &toolset,
+        &system,
+        &history_text,
+        &goal,
+        limits,
+        token,
+        tx,
+    )
+    .await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    // Persist the turn — finish AND model-error runs are part of the
+    // session's history. A cancelled run saves nothing: the stream was
+    // dropped, the turn is half of what the user saw.
+    if outcome.stop_reason != "cancelled" && !token.is_cancelled() {
+        history.push(CodeRunTurn {
+            goal: goal.clone(),
+            answer: outcome.answer.clone(),
+            error: outcome.error.clone(),
+            stop_reason: outcome.stop_reason.to_string(),
+            rounds: outcome.rounds,
+            tools: outcome.tools,
+            changed_files: outcome.changed,
+            thinking: outcome.thinking,
+        });
+        if let Err(message) = save_run_turns(user_id, &active_run_id, &root, &history).await {
+            tracing::warn!(component = "code_run", error = %message, "run history not saved");
+        }
+    }
     match outcome.error {
         Some(message) => {
             tracing::warn!(
@@ -579,6 +1177,7 @@ async fn run_stream_inner(
         None => {
             tracing::info!(
                 component = "code_run",
+                run_id = %active_run_id,
                 stop_reason = outcome.stop_reason,
                 rounds = outcome.rounds,
                 tool_calls = outcome.tool_calls,
@@ -627,12 +1226,100 @@ mod tests {
             &'a self,
             _system: &'a str,
             task: &'a str,
+            _on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+            _on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
         ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
             self.tasks.lock().unwrap().push(task.to_string());
             let reply = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| {
                 Err("script exhausted: the loop asked for more rounds than scripted".to_string())
             });
             Box::pin(async move { reply })
+        }
+    }
+
+    /// Streaming scripted model: pushes each scripted delta through the
+    /// round's callback before returning the final reply — mirrors what the
+    /// production seam does with real provider tokens.
+    struct StreamingScriptedModel {
+        turns: Mutex<VecDeque<(Vec<String>, Result<String, String>)>>,
+    }
+
+    impl StreamingScriptedModel {
+        fn new(turns: Vec<(Vec<String>, Result<String, String>)>) -> Self {
+            Self {
+                turns: Mutex::new(turns.into()),
+            }
+        }
+    }
+
+    impl CodeModel for StreamingScriptedModel {
+        fn complete<'a>(
+            &'a self,
+            _system: &'a str,
+            _task: &'a str,
+            on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+            _on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+            let (deltas, reply) = self
+                .turns
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| (Vec::new(), Err("script exhausted".to_string())));
+            Box::pin(async move {
+                if let Some(cb) = on_delta {
+                    for delta in &deltas {
+                        cb(delta);
+                    }
+                }
+                reply
+            })
+        }
+    }
+
+    /// Thinking scripted model: pushes each scripted reasoning tail through
+    /// the round's thinking callback, then streams the prose deltas and
+    /// returns the reply. Each reasoning entry is the FULL retained tail —
+    /// replace semantics, mirroring `reason_in_impl`'s throttled preview.
+    struct ThinkingScriptedModel {
+        turns: Mutex<VecDeque<(Vec<String>, Vec<String>, Result<String, String>)>>,
+    }
+
+    impl ThinkingScriptedModel {
+        fn new(turns: Vec<(Vec<String>, Vec<String>, Result<String, String>)>) -> Self {
+            Self {
+                turns: Mutex::new(turns.into()),
+            }
+        }
+    }
+
+    impl CodeModel for ThinkingScriptedModel {
+        fn complete<'a>(
+            &'a self,
+            _system: &'a str,
+            _task: &'a str,
+            on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+            on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+            let (thinking, deltas, reply) = self
+                .turns
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| (Vec::new(), Vec::new(), Err("script exhausted".to_string())));
+            Box::pin(async move {
+                if let Some(cb) = on_thinking {
+                    for chunk in &thinking {
+                        cb(chunk);
+                    }
+                }
+                if let Some(cb) = on_delta {
+                    for delta in &deltas {
+                        cb(delta);
+                    }
+                }
+                reply
+            })
         }
     }
 
@@ -675,6 +1362,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "say hi",
             limits(),
             &CancellationToken::new(),
@@ -701,6 +1389,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "find text files",
             limits(),
             &CancellationToken::new(),
@@ -746,6 +1435,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "edit a file outside",
             limits(),
             &CancellationToken::new(),
@@ -779,6 +1469,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "create new.txt",
             limits(),
             &CancellationToken::new(),
@@ -800,6 +1491,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "answer",
             limits(),
             &CancellationToken::new(),
@@ -825,6 +1517,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "loop forever",
             limits(),
             &CancellationToken::new(),
@@ -845,6 +1538,7 @@ mod tests {
             &model,
             &toolset,
             "system",
+            "",
             "answer",
             limits(),
             &CancellationToken::new(),
@@ -862,7 +1556,7 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let outcome = run_loop(&model, &toolset, "system", "goal", limits(), &token, &tx).await;
+        let outcome = run_loop(&model, &toolset, "system", "", "goal", limits(), &token, &tx).await;
         assert_eq!(outcome.stop_reason, "cancelled");
         assert_eq!(outcome.rounds, 0);
         assert!(model.tasks().is_empty());
@@ -870,8 +1564,8 @@ mod tests {
 
     #[test]
     fn render_task_elides_old_results_before_new_ones() {
-        let step = |i: usize| StepRecord {
-            tool: Some("code_read".into()),
+        let step = |i: usize| StepRecord::Call {
+            tool: "code_read".into(),
             args: format!("{{\"path\":\"f{i}.rs\"}}"),
             result: "x".repeat(500),
         };
@@ -890,19 +1584,36 @@ mod tests {
     }
 
     #[test]
-    fn touched_files_reads_both_write_envelopes() {
+    fn changed_files_read_both_write_envelopes() {
         let edit = serde_json::json!({
             "kind": "code_edit",
             "files": [{ "path": "a.rs" }, { "path": "b/c.rs" }]
         });
         assert_eq!(
-            touched_files(&edit.to_string()),
-            vec!["a.rs".to_string(), "b/c.rs".to_string()]
+            changed_files(&edit.to_string()),
+            vec![
+                ChangedFileInfo { path: "a.rs".into(), created: false },
+                ChangedFileInfo { path: "b/c.rs".into(), created: false },
+            ]
         );
-        let write = serde_json::json!({ "kind": "code_write", "path": "new.ts", "stats": {} });
-        assert_eq!(touched_files(&write.to_string()), vec!["new.ts".to_string()]);
-        assert!(touched_files("{\"kind\":\"code_read\"}").is_empty());
-        assert!(touched_files("not json").is_empty());
+        let write = serde_json::json!({
+            "kind": "code_write", "path": "new.ts",
+            "stats": { "bytes": 4, "created": true }
+        });
+        assert_eq!(
+            changed_files(&write.to_string()),
+            vec![ChangedFileInfo { path: "new.ts".into(), created: true }]
+        );
+        let overwrite = serde_json::json!({
+            "kind": "code_write", "path": "new.ts",
+            "stats": { "bytes": 4, "created": false }
+        });
+        assert_eq!(
+            changed_files(&overwrite.to_string()),
+            vec![ChangedFileInfo { path: "new.ts".into(), created: false }]
+        );
+        assert!(changed_files("{\"kind\":\"code_read\"}").is_empty());
+        assert!(changed_files("not json").is_empty());
     }
 
     #[test]
@@ -922,5 +1633,351 @@ mod tests {
         ] {
             assert!(system.contains(&format!("### {name}")), "missing {name}");
         }
+    }
+
+    #[tokio::test]
+    async fn read_only_batch_dispatches_all_calls_in_one_round() {
+        let (_dir, toolset) = workspace();
+        let model = ScriptedModel::new(vec![
+            Ok(format!(
+                "Two independent reads.\n{}\n{}\n",
+                fence("code_glob", serde_json::json!({ "pattern": "*.txt" })),
+                fence("code_read", serde_json::json!({ "path": "hello.txt" }))
+            )),
+            Ok("Both files are hello.txt.".into()),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "inspect the project",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        assert_eq!(outcome.rounds, 2);
+        assert_eq!(outcome.tool_calls, 2);
+        // Both calls dispatched from ONE round; the next round's task carries
+        // BOTH results.
+        let tasks = model.tasks();
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks[1].contains("hello.txt"), "task: {}", tasks[1]);
+        let events = drain(&mut rx).await;
+        let tool_calls: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                CodeRunEvent::ToolCall { tool, .. } => Some(tool.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tool_calls, vec!["code_glob", "code_read"]);
+        let results: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                CodeRunEvent::ToolResult { tool, ok, .. } if *ok => Some(tool.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results, vec!["code_glob", "code_read"]);
+    }
+
+    #[tokio::test]
+    async fn thinking_streams_and_persists_on_the_turn() {
+        let (_dir, toolset) = workspace();
+        let model = ThinkingScriptedModel::new(vec![
+            (
+                // Round 1 reasons, then calls a tool.
+                vec!["reading the task".into(), "reading the task carefully".into()],
+                vec![],
+                Ok(fence("code_glob", serde_json::json!({ "pattern": "*.txt" }))),
+            ),
+            (
+                // Round 2 reasons again — its tail REPLACES round 1's.
+                vec!["all clear now".into()],
+                vec!["All done — found the files.".into()],
+                Ok("All done — found the files.".into()),
+            ),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "find text files",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        let events = drain(&mut rx).await;
+        let thinking: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                CodeRunEvent::Thinking { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outcome.stop_reason, "answered");
+        // Both rounds' previews streamed to the UI.
+        assert!(thinking.contains(&"reading the task carefully".to_string()), "thinking: {thinking:?}");
+        assert!(thinking.contains(&"all clear now".to_string()), "thinking: {thinking:?}");
+        // The turn persists the LAST tail (replace semantics).
+        assert_eq!(outcome.thinking.as_deref(), Some("all clear now"));
+    }
+
+    #[tokio::test]
+    async fn a_batch_with_a_write_call_is_dispatched_in_order() {
+        let (_dir, toolset) = workspace();
+        let model = ScriptedModel::new(vec![
+            Ok(format!(
+                "{}\n{}\n",
+                fence(
+                    "code_write",
+                    serde_json::json!({ "path": "new.txt", "content": "written\n" })
+                ),
+                fence("code_read", serde_json::json!({ "path": "new.txt" }))
+            )),
+            Ok("Wrote then read it back.".into()),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "write and verify",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        assert_eq!(outcome.tool_calls, 2);
+        assert_eq!(outcome.changed.len(), 1);
+        // The write is dispatched BEFORE the read: the read's result carries
+        // the written content (order preserved, not concurrent).
+        let tasks = model.tasks();
+        assert!(tasks[1].contains("written"), "task: {}", tasks[1]);
+        let events = drain(&mut rx).await;
+        let writes = events.iter().filter_map(|e| match e {
+            CodeRunEvent::ToolCall { tool, .. } if tool == "code_write" => Some(()),
+            _ => None,
+        });
+        let write_seen = writes.count() == 1;
+        assert!(write_seen);
+    }
+
+    #[tokio::test]
+    async fn text_deltas_stream_until_the_tool_marker() {
+        let (_dir, toolset) = workspace();
+        let model = StreamingScriptedModel::new(vec![
+            (
+                vec![
+                    "Let me look".into(),
+                    " at the files.\n```".into(),
+                    "tool\n{\"tool\": \"code_glob\", \"args\": {\"pattern\": \"*.txt\"}}\n```".into(),
+                ],
+                Ok(format!(
+                    "```tool\n{}\n```",
+                    serde_json::json!({ "tool": "code_glob", "args": { "pattern": "*.txt" } })
+                )),
+            ),
+            (
+                vec!["All done — found hello.txt in the project root.".into()],
+                Ok("All done — found hello.txt.".into()),
+            ),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "find text files",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        let events = drain(&mut rx).await;
+        let streamed: String = events
+            .iter()
+            .filter_map(|e| match e {
+                CodeRunEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        // Prose before the marker reached the UI; the call's JSON never did.
+        assert!(streamed.contains("Let me look"), "streamed: {streamed:?}");
+        assert!(streamed.contains("at the files"), "streamed: {streamed:?}");
+        assert!(!streamed.contains("code_glob"), "streamed: {streamed:?}");
+        assert!(!streamed.contains("\"tool\""), "streamed: {streamed:?}");
+        // The second round's prose streams too — the filter resets per round
+        // (its held-back tail is covered by the final `answer` event).
+        assert!(streamed.contains("All done"), "streamed: {streamed:?}");
+    }
+
+    #[tokio::test]
+    async fn compaction_folds_old_steps_into_a_summary() {
+        let (_dir, toolset) = workspace();
+        let model = ScriptedModel::new(vec![
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.txt" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.rs" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.md" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.toml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.json" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.lock" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.yml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.yaml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.sh" }))),
+            Ok("### files matched: hello.txt; decisions: none pending".into()),
+            Ok("All inspected.".into()),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut l = limits();
+        l.max_rounds = 12;
+        l.result_chars = 60;
+        l.transcript_chars = 400;
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "inspect everything",
+            l,
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        assert_eq!(outcome.rounds, 10);
+        let tasks = model.tasks();
+        // The summarizer call's task carried the folded steps; the NEXT
+        // round's task carries the summary instead of them.
+        assert!(tasks[9].contains("Summarize these earlier coding steps"), "task: {}", tasks[9]);
+        assert!(tasks[10].contains("summary of the steps above"), "task: {}", tasks[10]);
+        assert!(tasks[10].contains("decisions: none pending"), "task: {}", tasks[10]);
+        assert!(!tasks[10].contains("*.toml"), "folded step must be gone: {}", tasks[10]);
+        assert!(tasks[10].contains("*.yaml"), "kept window survives: {}", tasks[10]);
+        let events = drain(&mut rx).await;
+        let compacted = events.iter().filter_map(|e| match e {
+            CodeRunEvent::Compacted { summarized } => Some(*summarized),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(compacted, vec![5], "9 steps - 4 kept = 5 folded");
+    }
+
+    #[tokio::test]
+    async fn compaction_failure_falls_back_to_elision() {
+        let (_dir, toolset) = workspace();
+        let model = ScriptedModel::new(vec![
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.txt" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.rs" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.md" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.toml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.json" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.lock" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.yml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.yaml" }))),
+            Ok(fence("code_glob", serde_json::json!({ "pattern": "*.sh" }))),
+            Err("no LLM available".into()),
+            Ok("Answering anyway.".into()),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut l = limits();
+        l.max_rounds = 12;
+        l.result_chars = 60;
+        l.transcript_chars = 400;
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "inspect everything",
+            l,
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        // The failed summarizer consumed the Err reply; the loop went on
+        // with elision (old results elided, no Compacted event).
+        let tasks = model.tasks();
+        assert!(tasks[10].contains("result elided"), "task: {}", tasks[10]);
+        let events = drain(&mut rx).await;
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, CodeRunEvent::Compacted { .. })));
+    }
+
+    #[test]
+    fn render_history_keeps_newest_turns_and_carries_the_essentials() {
+        let turn = |goal: &str, answer: &str| CodeRunTurn {
+            goal: goal.to_string(),
+            answer: Some(answer.to_string()),
+            error: None,
+            stop_reason: "answered".to_string(),
+            rounds: 3,
+            tools: vec![CodeRunToolRecord {
+                tool: "code_write".to_string(),
+                args: "{}".to_string(),
+                ok: true,
+                elapsed_ms: 5,
+                output: "{}".to_string(),
+            }],
+            changed_files: vec![ChangedFileInfo { path: "src/a.ts".into(), created: true }],
+            thinking: None,
+        };
+        let turns: Vec<CodeRunTurn> = (0..40).map(|i| turn(&format!("goal {i}"), &format!("answer {i}"))).collect();
+        let text = render_history(&turns, 1_000);
+        assert!(text.starts_with("PREVIOUS TURNS"));
+        // Newest kept, oldest dropped.
+        assert!(text.contains("goal 39"));
+        assert!(!text.contains("goal 0\n"));
+        let files = render_history(
+            &[turn("one goal", "one answer")],
+            4_000,
+        );
+        assert!(files.contains("files changed: src/a.ts"));
+        assert!(files.contains("result: one answer"));
+        assert_eq!(render_history(&[], 4_000), "");
+    }
+
+    #[test]
+    fn prose_filter_holds_back_split_markers_and_caps_the_stream() {
+        // A marker split across deltas is still caught; the call JSON never
+        // reaches the stream (a small tail stays held — the final `answer`
+        // event carries the authoritative text).
+        let mut f = ProseDeltaFilter::new();
+        let mut streamed = String::new();
+        for delta in ["Let me look at the files.\n```", "tool\n{\"tool\": \"code_glob\"", "\n```"] {
+            if let Some(out) = f.push(delta) {
+                streamed.push_str(&out);
+            }
+        }
+        assert!(streamed.contains("Let me look at the files."), "streamed: {streamed:?}");
+        assert!(!streamed.contains("code_glob"), "streamed: {streamed:?}");
+        assert!(f.suppressed);
+        assert_eq!(f.push("after the marker"), None);
+
+        // A bare code fence in prose is NOT the marker and streams on.
+        let mut f = ProseDeltaFilter::new();
+        let mut streamed = String::new();
+        if let Some(out) = f.push("see:\n```rust\nfn x() {}\n```\ndone") {
+            streamed.push_str(&out);
+        }
+        assert!(streamed.contains("fn x() {}"), "streamed: {streamed:?}");
+        assert!(!f.suppressed);
+
+        // The stream cap stops forwarding without erroring.
+        let mut f = ProseDeltaFilter::new();
+        assert!(f.push(&"x".repeat(EVENT_OUTPUT_CHARS / 2)).is_some());
+        assert!(f.push(&"x".repeat(EVENT_OUTPUT_CHARS)).is_none(), "over the cap");
+        assert_eq!(f.push("more"), None);
     }
 }

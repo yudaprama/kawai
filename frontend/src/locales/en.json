@@ -897,13 +897,16 @@
     "tierDevice": "On-device",
     "limitRounds": "Stopped at the round limit ({{rounds}} rounds). Send a follow-up to keep going.",
     "limitTime": "Stopped at the time limit.",
+    "compacted": "Older steps summarized to fit the context budget (×{{count}}).",
     "failed": "Run failed",
     "stopped": "Stopped",
     "loadFailed": "Couldn't load the workspace",
     "changedFiles": "Changed files",
     "createdFile": "new",
     "undo": "Undo",
-    "undoFailed": "Undo failed"
+    "undoFailed": "Undo failed",
+    "transcriptEmpty": "Describe a task below — the run's steps, tool reports and answer land here.",
+    "showEarlier": "Show {{count}} earlier"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

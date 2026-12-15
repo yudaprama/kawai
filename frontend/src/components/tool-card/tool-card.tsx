@@ -1,0 +1,147 @@
+/** Tool-card shell — port of oh-my-pi's `tool-render/ToolView.tsx` chrome
+ *  (collapse, status, summary slot, partial-output tail), re-based onto
+ *  kawai's tokens and wire shapes. Dispatch stays in kawai's existing
+ *  registries (`renderStepReport` / `renderToolOutput`) — this module is
+ *  chrome only, per PLAN-omp-webui.md.
+ */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PathText } from "./primitives";
+import { summarizeToolArgs } from "./tool-summary";
+import { argsDigest, parseArgsText, partialTail } from "./util";
+import "./tool-card.css";
+
+export type ToolCardStatus = "run" | "ok" | "err" | "pending";
+
+export interface ToolCardProps {
+  name: string;
+  /** Parsed args object (summary derivation). */
+  args?: unknown;
+  /** Raw args text (the wire carries the model's fence args as JSON);
+   *  parsed for the summary when `args` is absent, and echoed in the body. */
+  argsText?: string;
+  /** Explicit summary slot; derived from args when absent. */
+  summary?: ReactNode;
+  /** Suffix chips in the summary slot (elapsed, counts). */
+  meta?: ReactNode;
+  /** Tool is still executing. */
+  running?: boolean;
+  /** Result arrived and failed. */
+  error?: boolean;
+  /** Result arrived (success). Drives ok vs pending. */
+  hasResult?: boolean;
+  /** Human one-liner shown atop the body (`argsSummary` analog). */
+  intent?: string;
+  /** Streaming partial output tail while running (tail-capped 2048). */
+  partial?: string;
+  defaultOpen?: boolean;
+  className?: string;
+  /** Body content — the registry view (`renderStepReport` output). */
+  children?: ReactNode;
+}
+
+function statusOf(running?: boolean, error?: boolean, hasResult?: boolean): ToolCardStatus {
+  if (running) return "run";
+  if (error) return "err";
+  if (hasResult) return "ok";
+  return "pending";
+}
+
+/** Summary slot: explicit prop, else the code-tier arg summary, else the
+ *  compact JSON digest. */
+function SummaryView({
+  args,
+  argsText,
+  name,
+  summary,
+}: {
+  args?: unknown;
+  argsText?: string;
+  name: string;
+  summary?: ReactNode;
+}): ReactNode {
+  if (summary != null) return <>{summary}</>;
+  const parsed = args ?? parseArgsText(argsText);
+  const derived = summarizeToolArgs(name, parsed);
+  if (derived != null) {
+    return (
+      <span className="tv-trunc">
+        {derived.pattern != null && <span className="tv-pattern">{derived.pattern}</span>}
+        {derived.pattern != null && derived.path != null && <span className="tv-faint"> in </span>}
+        {derived.path != null && <PathText from={derived.from} path={derived.path} to={derived.to} />}
+        {derived.note != null && <span className="tv-faint"> · {derived.note}</span>}
+      </span>
+    );
+  }
+  const digest = argsDigest(argsText ?? parsed);
+  return digest ? <span className="tv-muted">{digest}</span> : null;
+}
+
+export function ToolCard({
+  name,
+  args,
+  argsText,
+  summary,
+  meta,
+  running,
+  error,
+  hasResult,
+  intent,
+  partial,
+  defaultOpen,
+  className,
+  children,
+}: ToolCardProps): ReactNode {
+  const [open, setOpen] = useState(defaultOpen ?? false);
+  // A card that mounted running reveals its report the moment the result
+  // lands — the user watched the tool run; hiding the outcome behind a
+  // collapsed header reads as a broken stream. Already-settled cards honor
+  // defaultOpen instead (persisted history renders expanded).
+  const wasRunning = useRef(running === true);
+  useEffect(() => {
+    if (wasRunning.current && running === false) {
+      wasRunning.current = false;
+      setOpen(true);
+    }
+  }, [running]);
+
+  const status = statusOf(running, error, hasResult);
+  const intentLabel = intent?.trim() || undefined;
+  const argsLine = argsText?.trim();
+  const tail = running && !hasResult && partial ? partialTail(partial) : "";
+
+  return (
+    <div className={`tv-card${error ? " tv-card--error" : ""}${className ? ` ${className}` : ""}`}>
+      <button
+        aria-expanded={open}
+        className="tv-head"
+        onClick={() => setOpen((v) => !v)}
+        title={intentLabel}
+        type="button"
+      >
+        {status === "run" ? (
+          <span aria-label="running" className="tv-spin" role="img" />
+        ) : (
+          <span aria-hidden="true" className={`tv-status tv-status--${status}`} />
+        )}
+        <span className="tv-name">{name}</span>
+        <span className="tv-sum">
+          <SummaryView args={args} argsText={argsText} name={name} summary={summary} />
+          {meta}
+        </span>
+        <span aria-hidden="true" className="tv-chev" />
+      </button>
+      {open && (
+        <div className="tv-body">
+          {intentLabel && <div className="tv-intent">{intentLabel}</div>}
+          {argsLine && (
+            <div className="tv-faint tv-trunc" title={argsLine}>
+              {argsLine}
+            </div>
+          )}
+          {children}
+        </div>
+      )}
+      {tail && <pre className="tv-partial">{tail}</pre>}
+    </div>
+  );
+}

@@ -5,15 +5,15 @@ import { useOp } from "@/hooks/use-op";
 
 /**
  * The Memory page's L1 state: the global memory list plus CRUD and the
- * cloud-tier extraction (`memory_extract` — errors with guidance when no
- * vault provider is configured).
+ * extraction (`memory_extract` — cloud tier when configured, the on-device
+ * engine otherwise; errors only when neither can serve).
  *
  * Every mutation patches the cached list optimistically, so the pane never
  * waits on a re-read to show a row the user just created, pinned or deleted.
  */
 
 /** What the Memory page's L1 pane needs from the store: the global list plus
- *  its CRUD and the two cloud-tier transforms (extract / consolidate), each
+ *  its CRUD and the two model-backed transforms (extract / consolidate), each
  *  with the in-flight flag its button binds to. */
 export interface MemoriesStore {
   memories: MemoryItem[];
