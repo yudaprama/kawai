@@ -493,7 +493,7 @@ pub fn generator_tools_for_supervisor(
     Some(add_runtime_tools(set, context, remote_configured, false))
 }
 
-/// Coder: the five code tools bound to the user's active project workspace
+/// Coder: the seven code tools bound to the user's active project workspace
 /// (root resolved at the supervisor edge, carried on `AgentContext`) plus the
 /// runtime cross-cutting set.
 ///
@@ -525,7 +525,7 @@ pub fn coder_tools_for_supervisor(
     }
 }
 
-/// Catalog-seed/drift variant: the SAME five tools with a STUB workspace
+/// Catalog-seed/drift variant: the SAME seven tools with a STUB workspace
 /// (tool descriptions and schemas do not depend on the root; dispatch binds
 /// the real one per turn). Keeps the shared Turso catalog in coverage on a
 /// dev machine that has not picked a workspace — the PER_DEVICE_TOOLS
@@ -1272,7 +1272,7 @@ mod tests {
         assert_eq!(CODER_AGENT_ID, code_tools::agent::ID);
     }
 
-    /// With a workspace bound, the coder carries the five code tools + the
+    /// With a workspace bound, the coder carries the seven code tools + the
     /// runtime cross-cutting set; edit/write are confirmation-gated. With no
     /// workspace, the code tools are absent (the persona redirects to the
     /// Coding tab) but the agent still serves.
@@ -1296,7 +1296,9 @@ mod tests {
             .collect();
         for tool in [
             "code_read",
+            "code_outline",
             "code_grep",
+            "code_ast_grep",
             "code_glob",
             "code_edit",
             "code_write",

@@ -2,7 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { renderStepReport } from "@/features/workbench/components/tool-views";
-import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderCodeWrite } from "./code-views";
+import {
+  renderCodeAstGrep,
+  renderCodeEdit,
+  renderCodeGlob,
+  renderCodeGrep,
+  renderCodeOutline,
+  renderCodeRead,
+  renderCodeWrite,
+} from "./code-views";
 import { MemoryForgottenView, MemorySavedView } from "./memory-views";
 import { renderToolOutput } from "@/components/ai-elements/tool-renderers";
 
@@ -1982,7 +1990,7 @@ describe("dispatch gate: speech synthesis claims its output", () => {
 });
 
 /** code-tools envelopes, verbatim field names from
- * `crates/toolsets/code-tools/{read,grep,glob,edit,write}.rs` — the vibe-coding
+ * `crates/toolsets/code-tools/{read,outline,grep,ast_grep,glob,edit,write}.rs` — the vibe-coding
  * wedge (`builtin.coder`). `op` is the Rust Debug of the engine's `FileOp`
  * ("Create" / "Update" / "Delete" / "Noop"), and the edit `diff` is the
  * engine's unified-diff text. */
@@ -2000,6 +2008,27 @@ const CODE_READ_FILE = {
     { n: 3, text: "}" },
   ],
   truncated: false,
+};
+
+/** `summary: true` reads: bodies are elided, `elided[]` names each gap. */
+const CODE_READ_SUMMARY = {
+  kind: "code_read",
+  path: "src/long.rs",
+  dir: false,
+  binary: false,
+  bytes: 512,
+  totalLines: 25,
+  offset: 1,
+  lines: [
+    { n: 1, text: "pub fn long_body() -> i32 {" },
+    { n: 23, text: "}" },
+    { n: 24, text: "" },
+    { n: 25, text: "pub fn short() -> i32 { 1 }" },
+  ],
+  elided: [{ startLine: 2, endLine: 22, lines: 21 }],
+  summary: { applied: true, language: "rust", parsed: true, targetLines: 6 },
+  truncated: false,
+  tag: "ED24",
 };
 
 const CODE_READ_DIR = {
@@ -2026,6 +2055,75 @@ const CODE_GREP = {
   filesWithMatches: 1,
   filesSearched: 12,
   truncated: false,
+};
+
+const CODE_AST_GREP = {
+  kind: "code_ast_grep",
+  pattern: "$RECV.$METHOD($$$ARGS)",
+  path: "src",
+  language: null,
+  matches: [
+    {
+      file: "src/calls.rs",
+      line: 3,
+      column: 5,
+      endLine: 3,
+      text: "value.max(3)",
+      textTruncated: false,
+      before: [{ line: 2, text: "    let value = compute(1, 2);" }],
+      after: [{ line: 4, text: '    let parsed = serde_json::from_str(text).expect("json");' }],
+      captures: { single: { RECV: "value", METHOD: "max" }, multi: { ARGS: ["3"] } },
+    },
+  ],
+  filesWithMatches: 1,
+  filesSearched: 12,
+  truncated: false,
+  warnings: [],
+  missingGrammars: [],
+};
+
+const CODE_OUTLINE = {
+  kind: "code_outline",
+  path: "src/shapes.rs",
+  language: "rust",
+  totalLines: 8,
+  items: [
+    {
+      name: "Point",
+      symbolType: "struct",
+      signature: "pub struct Point",
+      startLine: 3,
+      endLine: 3,
+      exported: true,
+      members: [
+        { name: "x", symbolType: "field", signature: "pub x: i32", startLine: 3, endLine: 3, public: true },
+        { name: "y", symbolType: "field", signature: "y: i32", startLine: 3, endLine: 3, public: false },
+      ],
+      membersOmitted: 0,
+    },
+    {
+      name: "Point",
+      symbolType: "class",
+      signature: "impl Point",
+      startLine: 5,
+      endLine: 8,
+      exported: false,
+      members: [
+        {
+          name: "new",
+          symbolType: "constructor",
+          signature: "pub fn new() -> Self",
+          startLine: 6,
+          endLine: 6,
+          public: true,
+        },
+      ],
+      membersOmitted: 0,
+    },
+  ],
+  importsOmitted: 1,
+  truncated: false,
+  note: null,
 };
 
 const CODE_GLOB = {
@@ -2069,7 +2167,10 @@ describe("dispatch gate: code tools claim their output", () => {
   it.each([
     ["code_read", CODE_READ_FILE],
     ["code_read", CODE_READ_DIR],
+    ["code_read", CODE_READ_SUMMARY],
     ["code_grep", CODE_GREP],
+    ["code_ast_grep", CODE_AST_GREP],
+    ["code_outline", CODE_OUTLINE],
     ["code_glob", CODE_GLOB],
     ["code_edit", CODE_EDIT],
     ["code_write", CODE_WRITE],
@@ -2084,6 +2185,39 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(file).toContain("hello kawai");
     const dir = JSON.stringify(renderStepReport("code_read", JSON.stringify(CODE_READ_DIR)));
     expect(dir).toContain("entries");
+  });
+
+  it("a summary read shows the elision gap instead of pretending the file is short", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_read", JSON.stringify(CODE_READ_SUMMARY)) as React.ReactElement,
+    );
+    expect(html).toContain("21 lines elided");
+    expect(html).toContain("L2–22");
+    // The kept signature and the next function still render.
+    expect(html).toContain("long_body");
+    expect(html).toContain("pub fn short() -&gt; i32 { 1 }");
+  });
+
+  it("the ast-grep card shows the shape hit and its captures", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_ast_grep", JSON.stringify(CODE_AST_GREP)) as React.ReactElement,
+    );
+    expect(html).toContain("src/calls.rs:3");
+    expect(html).toContain("value.max(3)");
+    // Capture pills are what tell the model WHICH method matched.
+    expect(html).toContain("$METHOD = max");
+    expect(html).toContain("$$$ARGS");
+  });
+
+  it("the outline card lists declarations, their ranges and their members", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_outline", JSON.stringify(CODE_OUTLINE)) as React.ReactElement,
+    );
+    expect(html).toContain("2 declarations of 8 lines");
+    expect(html).toContain("pub struct Point");
+    expect(html).toContain("1 imports omitted");
+    expect(html).toContain("new");
+    expect(html).toContain("L6");
   });
 
   it("the diff card colors added and removed lines", () => {
@@ -2103,7 +2237,10 @@ describe("dispatch gate: code tools claim their output", () => {
   it("renders through the chat registry too", () => {
     expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
+    expect(renderToolOutput("code_read", CODE_READ_SUMMARY)).not.toBeNull();
     expect(renderToolOutput("code_grep", CODE_GREP)).not.toBeNull();
+    expect(renderToolOutput("code_ast_grep", CODE_AST_GREP)).not.toBeNull();
+    expect(renderToolOutput("code_outline", CODE_OUTLINE)).not.toBeNull();
     expect(renderToolOutput("code_glob", CODE_GLOB)).not.toBeNull();
     expect(renderToolOutput("code_edit", CODE_EDIT)).not.toBeNull();
     expect(renderToolOutput("code_write", CODE_WRITE)).not.toBeNull();
@@ -2112,6 +2249,8 @@ describe("dispatch gate: code tools claim their output", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderCodeRead({ kind: "code_grep", matches: [] })).toBeNull();
     expect(renderCodeGrep({ kind: "code_glob", files: [] })).toBeNull();
+    expect(renderCodeAstGrep({ kind: "code_grep", matches: [] })).toBeNull();
+    expect(renderCodeOutline({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeGlob({ kind: "code_grep", matches: [] })).toBeNull();
     expect(renderCodeEdit({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();

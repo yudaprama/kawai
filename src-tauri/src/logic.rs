@@ -627,6 +627,11 @@ pub mod mexc_credentials;
 // op answers a masked preview only.
 pub mod git_provider;
 pub mod code;
+// The coding loop (feature `code` + `litert`): the Coding page's open agent
+// loop — model → tool call → result → repeat over the coder's workspace-bound
+// toolset. Needs the shared fence parser (`kawai-agent/litert`).
+#[cfg(all(feature = "code", feature = "litert"))]
+pub mod code_run;
 pub mod binance_trade;
 pub mod mexc_trade;
 // In-process futures risk guard (feature `binance`): 15-minute timer over

@@ -7,40 +7,37 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/shared/icon";
 import { useI18n } from "@/hooks/use-i18n";
-import { getLocale } from "@/lib/i18n";
-import { call, callWithEvents, errText, type ChatSession } from "@/lib/api";
+import { call, errText } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform, runningInTauri } from "@/platform";
-import { initialSupervisorState, supervisorReducer } from "@/features/chat/hooks/plan-reducer";
-import type {
-  ChangedFile,
-  SupervisorEvent,
-  SupervisorPlanState,
-  SupervisorStep,
-} from "@/features/chat/hooks/supervisor-types";
+import type { ChangedFile } from "@/features/chat/hooks/supervisor-types";
 import { renderStepReport } from "@/features/workbench/components/tool-views";
 import { cn } from "@/lib/utils";
+import {
+  codeRunOutcome,
+  codeRunReducer,
+  initialCodeRunState,
+  type CodeRunAction,
+  type CodeRunEvent,
+  type CodeRunOutcome,
+  type CodeRunState,
+  type CodeToolEntry,
+} from "./code-run-state";
 
 /**
- * The Coding mode's center pane — fase 1 of vibe coding: pick ONE project
- * folder, then drive the `builtin.coder` agent with a goal composer. The run
- * machinery reuses the workbench's plan reducer (plan-reducer.ts folds the
- * same SupervisorEvent stream) with a minimal transcript UI: user messages,
- * step cards, and each step's tool output through `renderStepReport` — the
- * same view registry the Workbench rail uses, so the code-tools diff/read/
- * grep/glob/write cards render here unchanged.
+ * The Coding mode's center pane — pick ONE project folder, then run the
+ * `builtin.coder` open agent loop (`code_run`): model round → tool call → tool
+ * result fed back → repeat, until the model answers in prose or the round/time
+ * limit stops it. Each tool result folds into the transcript as a card through
+ * `renderStepReport` — the same view registry the Workbench rail uses, so the
+ * code-tools diff/read/grep/glob/write cards render here unchanged.
  *
- * Fase-1 limitations (deliberate): the session label stays the office default
- * (`create_chat_session` takes no title here), the transcript is not persisted
- * to session history, and there is no plan-review gate — a submitted goal
- * plans and runs straight through. Write tools are auto-approved (autonomy by
- * design: leave a prompt, come back to finished work) — the changed-file rail
- * below the transcript is the review surface, and every row carries an Undo
- * action (`code_revert` restores the run's pre-image or deletes a created
- * file).
+ * Write tools run autonomously (no confirmation gate: leave a prompt, come
+ * back to finished work) — the changed-file rail below the transcript is the
+ * review surface, and every row carries an Undo action (`code_revert` restores
+ * the run's pre-image or deletes a created file). The transcript is not
+ * persisted to session history; one run is in flight per page.
  */
-
-const CODER_AGENT_ID = "builtin.coder";
 
 interface WorkspaceInfo {
   path: string;
@@ -58,8 +55,8 @@ interface ChatEntry {
   text: string;
 }
 
-/** Planning → running → stopping: one in-flight run per page. */
-type RunPhase = "idle" | "planning" | "running" | "stopping";
+/** Running → stopping: one in-flight run per page. */
+type RunPhase = "idle" | "running" | "stopping";
 
 export function CodingPage({ active }: { active: boolean }) {
   const { t } = useI18n();
@@ -121,21 +118,21 @@ export function CodingPage({ active }: { active: boolean }) {
 
   // ── agent run ────────────────────────────────────────────────────────────
   const [messages, setMessages] = useState<ChatEntry[]>([]);
-  const [runState, setRunState] = useState<SupervisorPlanState>(() => initialSupervisorState());
+  const [run, setRun] = useState<CodeRunState>(() => initialCodeRunState());
+  const runRef = useRef<CodeRunState>(run);
+  const [outcome, setOutcome] = useState<CodeRunOutcome | null>(null);
   const [phase, setPhase] = useState<RunPhase>("idle");
-  const [runError, setRunError] = useState<string | null>(null);
   const [input, setInput] = useState("");
-  const sessionIdRef = useRef<number | null>(null);
-  const streamIdRef = useRef<string | null>(null);
   const streamCtrl = useRef<StreamControl | null>(null);
+  const stoppingRef = useRef(false);
 
-  const fold = useCallback((event: SupervisorEvent) => {
-    setRunState((prev) => supervisorReducer(prev, event));
+  const applyRun = useCallback((action: CodeRunAction) => {
+    runRef.current = codeRunReducer(runRef.current, action);
+    setRun(runRef.current);
   }, []);
 
-  // Teardown cancels the in-flight stream so the backend stops executing (and
-  // billing) steps whose events have nowhere to land — same contract as the
-  // workbench hook.
+  // Teardown cancels the in-flight stream so the backend stops working (and
+  // spending) rounds whose events have nowhere to land.
   useEffect(
     () => () => {
       streamCtrl.current?.cancel();
@@ -146,13 +143,15 @@ export function CodingPage({ active }: { active: boolean }) {
 
   const finishRun = useCallback(() => {
     streamCtrl.current = null;
-    streamIdRef.current = null;
+    applyRun({ type: "streamDone" });
+    setOutcome(codeRunOutcome(runRef.current, stoppingRef.current));
     setPhase("idle");
-  }, []);
+  }, [applyRun]);
 
   const stop = useCallback(() => {
     const ctrl = streamCtrl.current;
     if (!ctrl) return;
+    stoppingRef.current = true;
     ctrl.cancel();
     setPhase("stopping");
   }, []);
@@ -170,10 +169,11 @@ export function CodingPage({ active }: { active: boolean }) {
       setUndoError(null);
       try {
         await call("code_revert", { path: file.path, remove: file.created });
-        setRunState((prev) => ({
-          ...prev,
-          changedFiles: prev.changedFiles.filter((f) => f.path !== file.path),
-        }));
+        runRef.current = {
+          ...runRef.current,
+          changedFiles: runRef.current.changedFiles.filter((f) => f.path !== file.path),
+        };
+        setRun(runRef.current);
       } catch (err) {
         setUndoError(errText(err));
       } finally {
@@ -183,59 +183,36 @@ export function CodingPage({ active }: { active: boolean }) {
     [phase, undoing],
   );
 
-  const submit = useCallback(async () => {
+  const submit = useCallback(() => {
     const goal = input.trim();
     if (!goal || phase !== "idle" || !hasWorkspace) return;
     setInput("");
     setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "user", text: goal }]);
-    setRunError(null);
-    setPhase("planning");
-    try {
-      let sid = sessionIdRef.current;
-      if (sid == null) {
-        const session = await call<ChatSession>("create_chat_session");
-        sid = session.id;
-        sessionIdRef.current = sid;
-      }
-      // Planning progress rides callWithEvents' Channel on desktop; fase 1
-      // ignores the rounds and only needs the resolved plan (web answers the
-      // same plan with no events).
-      const plan = await callWithEvents<unknown, SupervisorEvent>(
-        "plan_task",
-        { goal, sessionId: sid, agentId: CODER_AGENT_ID, language: getLocale() },
-        () => {},
-      );
-      const streamId = crypto.randomUUID();
-      streamIdRef.current = streamId;
-      setRunState(initialSupervisorState());
-      setPhase("running");
-      streamCtrl.current = streamOperation<SupervisorEvent>(
-        "execute_supervisor_plan",
-        { plan, sessionId: sid, agentId: CODER_AGENT_ID, userGoal: goal, language: getLocale(), streamId },
-        {
-          onEvent: (event) => {
-            fold(event);
-            // Domain-terminal events settle the stream without onDone —
-            // the phase resets here.
-            if (event.type === "planCompleted" || event.type === "planFailed") finishRun();
-          },
-          onDone: finishRun,
-          onError: (err) => {
-            setRunError(err.message);
-            finishRun();
-          },
-          isTerminal: (event) => event.type === "planCompleted" || event.type === "planFailed",
+    setOutcome(null);
+    setUndoError(null);
+    stoppingRef.current = false;
+    runRef.current = initialCodeRunState();
+    setRun(runRef.current);
+    setPhase("running");
+    const streamId = crypto.randomUUID();
+    streamCtrl.current = streamOperation<CodeRunEvent>(
+      "code_run",
+      { goal, streamId },
+      {
+        onEvent: (event) => applyRun(event),
+        onDone: finishRun,
+        onError: (err) => {
+          applyRun({ type: "error", message: err.message });
+          finishRun();
         },
-        streamId,
-      );
-    } catch (err) {
-      // plan_task / session creation failed — nothing streamed yet.
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text: errText(err) }]);
-      setPhase("idle");
-    }
-  }, [finishRun, fold, hasWorkspace, input, phase]);
+      },
+      streamId,
+    );
+  }, [applyRun, finishRun, hasWorkspace, input, phase]);
 
   const busy = phase !== "idle";
+  const tierLabel =
+    run.tier === "device" ? t("coding.tierDevice") : run.tier === "cloud" ? t("coding.tierCloud") : null;
 
   // ── render ───────────────────────────────────────────────────────────────
 
@@ -339,23 +316,21 @@ export function CodingPage({ active }: { active: boolean }) {
               ),
             )}
 
-            {/* live plan steps — the same reducer output the workbench rail folds */}
-            {runState.summary && phase !== "idle" && (
-              <p className="text-muted-foreground text-sm">{runState.summary.overview}</p>
-            )}
-            {runState.steps.map((step) => (
-              <StepCard key={step.stepId} step={step} />
+            {/* tool rounds — each result card folds its envelope through the
+                shared report registry (code_read/grep/glob/edit/write). */}
+            {run.tools.map((entry) => (
+              <ToolCard key={entry.id} entry={entry} />
             ))}
 
             {/* changed-file rail — what this run touched on disk, with per-file
                 undo (restore pre-image / delete created file) */}
-            {runState.changedFiles.length > 0 && (
+            {run.changedFiles.length > 0 && (
               <div className="bg-card rounded-lg border px-3 py-2">
                 <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
                   {t("coding.changedFiles")}
                 </p>
                 <ul className="mt-1 space-y-0.5">
-                  {runState.changedFiles.map((file) => (
+                  {run.changedFiles.map((file) => (
                     <li key={file.path} className="flex items-center justify-between gap-2">
                       <span className="text-foreground font-mono text-xs break-all">
                         {file.path}
@@ -389,29 +364,36 @@ export function CodingPage({ active }: { active: boolean }) {
               </div>
             )}
 
-            {runState.finalOutput && (
+            {run.answer && (
               <div className="bg-card text-foreground rounded-lg border px-3 py-2 text-sm whitespace-pre-wrap">
-                {runState.finalOutput}
+                {run.answer}
               </div>
             )}
-            {phase === "idle" && runState.status === "failed" && runState.error && (
+            {outcome?.kind === "failed" && (
               <p className="text-destructive font-mono text-xs" role="alert">
-                {t("coding.failed")}: {runState.error}
+                {t("coding.failed")}: {outcome.message}
               </p>
             )}
-            {runError && (
-              <p className="text-destructive font-mono text-xs" role="alert">
-                {runError}
+            {outcome?.kind === "limit" && (
+              <p className="text-muted-foreground font-mono text-xs" role="status">
+                {outcome.reason === "rounds"
+                  ? t("coding.limitRounds", { rounds: outcome.rounds })
+                  : t("coding.limitTime")}
+              </p>
+            )}
+            {outcome?.kind === "stopped" && (
+              <p className="text-muted-foreground font-mono text-xs" role="status">
+                {t("coding.stopped")}
               </p>
             )}
             {busy && (
-              <div className="text-muted-foreground flex items-center gap-2 text-xs">
+              <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
                 <Icon className="text-primary size-3.5 animate-spin" name="loader-circle" />
-                {phase === "planning"
-                  ? t("coding.planning")
-                  : phase === "stopping"
-                    ? t("coding.stopped")
-                    : t("coding.running")}
+                {phase === "stopping" ? t("coding.stopped") : t("coding.running")}
+                {run.round > 0 && run.maxRounds != null && (
+                  <span className="font-mono">· {t("coding.round", { index: run.round, max: run.maxRounds })}</span>
+                )}
+                {tierLabel && <span className="font-mono">· {tierLabel}</span>}
               </div>
             )}
           </div>
@@ -478,42 +460,29 @@ export function CodingPage({ active }: { active: boolean }) {
   );
 }
 
-/** One plan step — status header over the step's tool report card. */
-function StepCard({ step }: { step: SupervisorStep }) {
-  const stateIcon =
-    step.state === "running"
-      ? "loader-circle"
-      : step.state === "completed"
-        ? "check"
-        : step.state === "failed"
-          ? "x"
-          : step.state === "skipped"
-            ? "skip-forward"
-            : "circle-dashed";
+/** One tool round — status header over the tool's report card. */
+function ToolCard({ entry }: { entry: CodeToolEntry }) {
+  const stateIcon = entry.state === "running" ? "loader-circle" : entry.state === "completed" ? "check" : "x";
+  const args = entry.args.trim();
   return (
     <div className="bg-card space-y-2 rounded-lg border p-3">
       <div className="flex items-center gap-2">
         <Icon
           className={cn(
             "size-3.5 shrink-0",
-            step.state === "running" && "text-primary animate-spin",
-            step.state === "completed" && "text-success",
-            step.state === "failed" && "text-destructive",
-            (step.state === "pending" || step.state === "skipped") && "text-muted-foreground",
+            entry.state === "running" && "text-primary animate-spin",
+            entry.state === "completed" && "text-success",
+            entry.state === "failed" && "text-destructive",
           )}
           name={stateIcon}
         />
-        <span className="text-foreground min-w-0 truncate text-sm">{step.task || step.tool}</span>
-        <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">{step.tool}</span>
+        <span className="text-foreground min-w-0 truncate font-mono text-sm">{entry.tool}</span>
+        {entry.elapsedMs != null && (
+          <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">{entry.elapsedMs} ms</span>
+        )}
       </div>
-      {step.argsSummary && (
-        <p className="text-muted-foreground truncate font-mono text-[0.625rem]">{step.argsSummary}</p>
-      )}
-      {step.state === "failed" && step.error && <p className="text-destructive text-xs">{step.error}</p>}
-      {/* Completed steps fold their tool envelope into the shared report
-          registry — code_read/grep/glob/edit/write cards render here exactly
-          as on the workbench rail. */}
-      {step.state === "completed" && step.output ? renderStepReport(step.tool, step.output) : null}
+      {args && <p className="text-muted-foreground truncate font-mono text-[0.625rem]">{args}</p>}
+      {entry.output ? renderStepReport(entry.tool, entry.output) : null}
     </div>
   );
 }

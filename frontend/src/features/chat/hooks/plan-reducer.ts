@@ -214,7 +214,7 @@ const MAX_CHANGED_FILES = 64;
  *  `stats.created` (undo deletes created files instead of restoring).
  *  Anything else (truncated or foreign output — the wire caps step output at
  *  2000 chars) contributes nothing. */
-function changedFiles(output: string): ChangedFile[] {
+export function changedFiles(output: string): ChangedFile[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
@@ -253,7 +253,7 @@ function changedFiles(output: string): ChangedFile[] {
 }
 
 /** Fold one step output into the rail list: dedup, first-appearance order. */
-function appendChangedFiles(existing: ChangedFile[], output: string): ChangedFile[] {
+export function appendChangedFiles(existing: ChangedFile[], output: string): ChangedFile[] {
   const fresh = changedFiles(output).filter((file) => !existing.some((e) => e.path === file.path));
   if (fresh.length === 0 || existing.length >= MAX_CHANGED_FILES) return existing;
   return [...existing, ...fresh].slice(0, MAX_CHANGED_FILES);

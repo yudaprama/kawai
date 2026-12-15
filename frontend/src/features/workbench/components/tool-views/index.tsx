@@ -104,7 +104,15 @@ import {
 
 // ── family views — one file per tool family ─────────────────────────────────
 import { KeyValueView } from "./atoms";
-import { renderCodeEdit, renderCodeGlob, renderCodeGrep, renderCodeRead, renderCodeWrite } from "./code-views";
+import {
+  renderCodeAstGrep,
+  renderCodeEdit,
+  renderCodeGlob,
+  renderCodeGrep,
+  renderCodeOutline,
+  renderCodeRead,
+  renderCodeWrite,
+} from "./code-views";
 import { FileCreatedView, FileListView } from "./file-views";
 import { BrowserView, CalculationView, CodeGraphView, GenericHumanView, ImageExtractView } from "./generic-views";
 import { MarkdownView, PdfPagesView } from "./markdown-views";
@@ -303,7 +311,9 @@ const registry: Record<string, StepView> = {
   // vibe coding — code-tools envelopes (shared code-views.tsx, also
   // registered in the chat inspector registry)
   code_read: renderCodeRead,
+  code_outline: renderCodeOutline,
   code_grep: renderCodeGrep,
+  code_ast_grep: renderCodeAstGrep,
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,

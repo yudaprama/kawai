@@ -48,9 +48,11 @@ import { renderMediaStoryboard } from "./media-storyboard";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
+  renderCodeAstGrep,
   renderCodeEdit,
   renderCodeGlob,
   renderCodeGrep,
+  renderCodeOutline,
   renderCodeRead,
   renderCodeWrite,
 } from "@/features/workbench/components/tool-views/code-views";
@@ -182,7 +184,9 @@ const registry: Record<string, ToolRenderer> = {
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)
   code_read: renderCodeRead,
+  code_outline: renderCodeOutline,
   code_grep: renderCodeGrep,
+  code_ast_grep: renderCodeAstGrep,
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,

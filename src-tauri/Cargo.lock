@@ -2810,9 +2810,12 @@ name = "code-tools"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "kawai-agent-contract",
  "kawai-tools",
+ "omp-ast",
  "omp-edit",
+ "omp-vfs",
  "omp-xfs",
  "serde",
  "serde_json",

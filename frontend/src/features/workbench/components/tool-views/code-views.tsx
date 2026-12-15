@@ -108,23 +108,55 @@ export function CodeReadView({ data }: { data: Record<string, unknown> }) {
     );
   }
 
-  // File window: 1-based numbered lines.
+  // File window: 1-based numbered lines. Gaps are real: a windowed read
+  // starts at `offset`, and a `summary` read elides bodies, so the rows are
+  // rendered with their line numbers intact and an explicit marker where the
+  // sequence breaks.
   const lines = (Array.isArray(data.lines) ? data.lines : [])
     .filter(isRecord)
     .map((l) => ({ n: toNum(l.n) ?? 0, text: typeof l.text === "string" ? l.text : "" }));
   const totalLines = toNum(data.totalLines);
+  const summary = isRecord(data.summary) ? data.summary : null;
+  const summaryApplied = summary?.applied === true;
+  const language = summaryApplied && typeof summary.language === "string" ? summary.language : "";
+  const elidedByStart = new Map<number, number>();
+  for (const entry of Array.isArray(data.elided) ? data.elided.filter(isRecord) : []) {
+    const start = toNum(entry.startLine);
+    const count = toNum(entry.lines);
+    if (start != null && count != null) elidedByStart.set(start, count);
+  }
   const shown = 500;
+  const rows: ReactNode[] = [];
+  let previous = 0;
+  for (const l of lines.slice(0, shown)) {
+    if (l.n > previous + 1) {
+      const gap = elidedByStart.get(previous + 1) ?? l.n - previous - 1;
+      rows.push(
+        <div className="text-muted-foreground flex gap-3 px-3 py-0.5 text-[0.6875rem]" key={`gap:${previous}:${l.n}`}>
+          <span className="w-10 shrink-0 text-right">⋯</span>
+          <span>
+            {gap} {gap === 1 ? "line" : "lines"} {summaryApplied ? "elided" : "not shown"} (L
+            {previous + 1}–{l.n - 1})
+          </span>
+        </div>,
+      );
+    }
+    rows.push(<CodeLine key={l.n} n={l.n} text={l.text} />);
+    previous = l.n;
+  }
   return (
     <div className="space-y-2">
-      <SectionLabel>
-        {path}
-        {totalLines != null ? ` — ${totalLines} lines` : ""}
-        {truncated ? " — truncated" : ""}
-      </SectionLabel>
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionLabel>
+          {path}
+          {totalLines != null ? ` — ${totalLines} lines` : ""}
+          {truncated ? " — truncated" : ""}
+        </SectionLabel>
+        {summaryApplied && <Pill>summary</Pill>}
+        {language && <Pill>{language}</Pill>}
+      </div>
       <div className={CODE_BLOCK} style={{ maxHeight: "24rem" }}>
-        {lines.slice(0, shown).map((l) => (
-          <CodeLine key={l.n} n={l.n} text={l.text} />
-        ))}
+        {rows}
       </div>
       <MoreNote shown={shown} total={lines.length} noun="lines" />
     </div>
@@ -222,6 +254,255 @@ function ctxLines(raw: unknown): { line: number; text: string }[] {
   return (Array.isArray(raw) ? raw : [])
     .filter(isRecord)
     .map((l) => ({ line: toNum(l.line) ?? 0, text: typeof l.text === "string" ? l.text : "" }));
+}
+
+// ── code_ast_grep ───────────────────────────────────────────────────────────
+
+interface AstHit {
+  file: string;
+  line: number;
+  endLine: number | null;
+  text: string;
+  textTruncated: boolean;
+  before: { line: number; text: string }[];
+  after: { line: number; text: string }[];
+  single: [string, string][];
+  multi: [string, number][];
+}
+
+/** code_ast_grep → structural hits (shape match text + context + the
+ *  `$NAME` / `$$$NAME` bindings when the call asked for them). */
+export function CodeAstGrepView({ data }: { data: Record<string, unknown> }) {
+  const hits: AstHit[] = (Array.isArray(data.matches) ? data.matches : [])
+    .filter(isRecord)
+    .map((m) => {
+      const captures = isRecord(m.captures) ? m.captures : null;
+      const singleMap = captures && isRecord(captures.single) ? captures.single : {};
+      const multiMap = captures && isRecord(captures.multi) ? captures.multi : {};
+      return {
+        file: typeof m.file === "string" ? m.file : "",
+        line: toNum(m.line) ?? 0,
+        endLine: toNum(m.endLine),
+        text: typeof m.text === "string" ? m.text : "",
+        textTruncated: m.textTruncated === true,
+        before: ctxLines(m.before),
+        after: ctxLines(m.after),
+        single: Object.entries(singleMap).map(([k, v]): [string, string] => [k, String(v)]),
+        multi: Object.entries(multiMap).map(([k, v]): [string, number] => [k, Array.isArray(v) ? v.length : 0]),
+      };
+    })
+    .filter((m) => m.file !== "" || m.text !== "");
+  const pattern = typeof data.pattern === "string" ? data.pattern : "";
+  const filesWithMatches = toNum(data.filesWithMatches);
+  const filesSearched = toNum(data.filesSearched);
+  const truncated = data.truncated === true;
+  const warnings = (Array.isArray(data.warnings) ? data.warnings : []).filter(
+    (w): w is string => typeof w === "string",
+  );
+  const missing = (Array.isArray(data.missingGrammars) ? data.missingGrammars : []).filter(
+    (g): g is string => typeof g === "string",
+  );
+  const shown = 60;
+  const warningList = (warnings.length > 0 || missing.length > 0) && (
+    <ul className="space-y-0.5">
+      {warnings.slice(0, 5).map((w, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: warnings may repeat
+        <li className="text-muted-foreground text-xs" key={`w${i}`}>
+          ⚠ {w}
+        </li>
+      ))}
+      {missing.length > 0 && (
+        <li className="text-muted-foreground text-xs">skipped (no grammar linked): {missing.join(", ")}</li>
+      )}
+    </ul>
+  );
+  if (hits.length === 0) {
+    return (
+      <div className="space-y-2">
+        <SectionLabel>
+          {pattern ? `No structural matches for ${pattern}` : "No structural matches"}
+          {filesSearched != null ? ` — searched ${filesSearched} files` : ""}
+        </SectionLabel>
+        {pattern && <Pill>{pattern}</Pill>}
+        {warningList}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionLabel>
+          {hits.length} matches in {filesWithMatches ?? hits.length} files
+          {filesSearched != null ? ` (searched ${filesSearched})` : ""}
+        </SectionLabel>
+        {pattern && <Pill>{pattern}</Pill>}
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+      {warningList}
+      <ul className="space-y-1.5">
+        {hits.slice(0, shown).map((hit, i) => {
+          const textLines = hit.text.split("\n");
+          const hasBody = hit.before.length + hit.after.length > 0 || hit.single.length + hit.multi.length > 0;
+          const head = `${hit.file}${hit.line ? `:${hit.line}` : ""}`;
+          const row = (
+            <>
+              <span className="text-muted-foreground truncate font-mono text-[0.6875rem]">{head}</span>
+              <span className="text-foreground truncate font-mono text-xs">{textLines[0]}</span>
+            </>
+          );
+          if (!hasBody && textLines.length === 1) {
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: hits may legitimately repeat
+              <li className="flex items-center gap-2 rounded-lg border px-3 py-1.5" key={`${head}:${i}`}>
+                {row}
+              </li>
+            );
+          }
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: hits may legitimately repeat
+            <li className="bg-card rounded-lg border" key={`${head}:${i}`}>
+              <details>
+                <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5">{row}</summary>
+                <div className={`${CODE_BLOCK} border-t px-3 py-1.5`}>
+                  {hit.before.map((l) => (
+                    <div className="opacity-60" key={`b${l.line}`}>
+                      <CodeLine n={l.line} text={l.text} />
+                    </div>
+                  ))}
+                  {textLines.map((text, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: match text repeats verbatim
+                    <CodeLine key={`m${index}`} n={hit.line + index} text={text} />
+                  ))}
+                  {hit.after.map((l) => (
+                    <div className="opacity-60" key={`a${l.line}`}>
+                      <CodeLine n={l.line} text={l.text} />
+                    </div>
+                  ))}
+                </div>
+                {(hit.single.length > 0 || hit.multi.length > 0 || hit.textTruncated) && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5">
+                    {hit.single.map(([name, value]) => (
+                      <Pill key={`s:${name}`}>
+                        ${name} = {value}
+                      </Pill>
+                    ))}
+                    {hit.multi.map(([name, count]) => (
+                      <Pill key={`m:${name}`}>
+                        $$${name} · {count} {count === 1 ? "node" : "nodes"}
+                      </Pill>
+                    ))}
+                    {hit.textTruncated && <Pill>text cut</Pill>}
+                  </div>
+                )}
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+      <MoreNote shown={shown} total={hits.length} noun="matches" />
+    </div>
+  );
+}
+
+// ── code_outline ────────────────────────────────────────────────────────────
+
+interface OutlineEntry {
+  name: string;
+  symbolType: string;
+  signature: string;
+  startLine: number | null;
+  endLine: number | null;
+  exported: boolean;
+  public: boolean;
+  members: OutlineEntry[];
+}
+
+function outlineEntries(raw: unknown): OutlineEntry[] {
+  return (Array.isArray(raw) ? raw : []).filter(isRecord).map((entry) => ({
+    name: typeof entry.name === "string" ? entry.name : "",
+    symbolType: typeof entry.symbolType === "string" ? entry.symbolType : "",
+    signature: typeof entry.signature === "string" ? entry.signature : "",
+    startLine: toNum(entry.startLine),
+    endLine: toNum(entry.endLine),
+    exported: entry.exported === true,
+    public: entry.public === true,
+    members: outlineEntries(entry.members),
+  }));
+}
+
+/** code_outline → the file's declaration skeleton (items + their members). */
+export function CodeOutlineView({ data }: { data: Record<string, unknown> }) {
+  const items = outlineEntries(data.items);
+  const path = typeof data.path === "string" ? data.path : "";
+  const language = typeof data.language === "string" ? data.language : "";
+  const totalLines = toNum(data.totalLines);
+  const importsOmitted = toNum(data.importsOmitted);
+  const truncated = data.truncated === true;
+  const note = typeof data.note === "string" ? data.note : "";
+  const shown = 200;
+  const lineRange = (start: number | null, end: number | null) =>
+    start == null ? "" : end != null && end !== start ? `L${start}–${end}` : `L${start}`;
+  if (items.length === 0) {
+    return (
+      <div className="space-y-2">
+        <SectionLabel>{path ? `${path} — no declarations` : "No declarations"}</SectionLabel>
+        {note && <p className="text-muted-foreground text-xs">{note}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SectionLabel>
+          {path} — {items.length} {items.length === 1 ? "declaration" : "declarations"}
+          {totalLines != null ? ` of ${totalLines} lines` : ""}
+        </SectionLabel>
+        {language && <Pill>{language}</Pill>}
+        {importsOmitted != null && importsOmitted > 0 && <Pill>{importsOmitted} imports omitted</Pill>}
+        {truncated && <Pill>truncated</Pill>}
+      </div>
+      <ul className="bg-card overflow-hidden rounded-lg border">
+        {items.slice(0, shown).map((item, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: outlines may repeat a name across impls
+          <li className="border-b last:border-b-0" key={`${item.name}:${i}`}>
+            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+              {item.symbolType && <Pill>{item.symbolType}</Pill>}
+              <span className="text-foreground truncate font-mono text-xs font-medium">{item.name}</span>
+              {item.signature && (
+                <span className="text-muted-foreground truncate font-mono text-[0.6875rem]">{item.signature}</span>
+              )}
+              <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">
+                {lineRange(item.startLine, item.endLine)}
+              </span>
+            </div>
+            {item.members.length > 0 && (
+              <div className="space-y-0.5 px-3 pb-1.5 pl-8">
+                {item.members.slice(0, 12).map((member, j) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: member names may repeat
+                  <div className="flex flex-wrap items-center gap-2" key={`${member.name}:${j}`}>
+                    <span
+                      className={
+                        member.public
+                          ? "text-foreground truncate font-mono text-[0.6875rem]"
+                          : "text-muted-foreground truncate font-mono text-[0.6875rem]"
+                      }
+                    >
+                      {member.name}
+                    </span>
+                    <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">
+                      {lineRange(member.startLine, member.endLine)}
+                    </span>
+                  </div>
+                ))}
+                <MoreNote shown={12} total={item.members.length} noun="members" />
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <MoreNote shown={shown} total={items.length} noun="declarations" />
+    </div>
+  );
 }
 
 // ── code_glob ───────────────────────────────────────────────────────────────
@@ -404,6 +685,14 @@ export function renderCodeRead(parsed: unknown): ReactNode {
 
 export function renderCodeGrep(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_grep" ? <CodeGrepView data={parsed} /> : null;
+}
+
+export function renderCodeAstGrep(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_ast_grep" ? <CodeAstGrepView data={parsed} /> : null;
+}
+
+export function renderCodeOutline(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_outline" ? <CodeOutlineView data={parsed} /> : null;
 }
 
 export function renderCodeGlob(parsed: unknown): ReactNode {

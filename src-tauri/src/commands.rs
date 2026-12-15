@@ -2561,6 +2561,34 @@ pub async fn code_revert(
     logic::code::code_revert(&user_id, &path, remove).await
 }
 
+/// Authenticated streaming: the coder's open loop — model → tool call →
+/// result → repeat, until the model answers or a limit stops it. Tauri only:
+/// the shipped web shape carries neither `code` nor `litert`, the same
+/// deliberate two-wrappers break as `code_revert`. `maxRounds` overrides the
+/// tier's default round cap.
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_run(
+    goal: String,
+    max_rounds: Option<usize>,
+    stream_id: String,
+    on_event: Channel<logic::code_run::CodeRunEvent>,
+    registry: State<'_, StreamRegistry>,
+    session: State<'_, Session>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let token = CancellationToken::new();
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::code_run::run_stream(&user_id, goal, max_rounds, token.clone()),
+        Some(token),
+        "coding",
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn codegraph_is_available() -> bool {
     logic::codegraph::codegraph_is_available().await

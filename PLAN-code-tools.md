@@ -157,14 +157,16 @@ dengan `--features code` (test manifest coder jalan di CI).
    lingkungan sqld + `--features code` (jalankan saat perlu).
 4. **UI: tab Coding** — ✅ (`features/coding/coding-page.tsx`): mode ke-6 di
    ModeBar (bukan lane media), workspace picker (folder dialog desktop /
-   input path web + chip recent), chat `builtin.coder` lewat
-   plan_task + execute_supervisor_plan dengan reducer supervisor existing,
-   konfirmasi terhubung; renderer kartu kode (read/grep/glob/edit diff/write)
+   input path web + chip recent), goal composer yang menjalankan open loop
+   `code_run` (`features/coding/code-run-state.ts` melipat event
+   `started`/`round`/`toolCall`/`toolResult`/`answer` dan menurunkan outcome
+   sendiri karena `streamOperation` menelan terminal `finished`);
+   renderer kartu kode (read termasuk summary/outline/ast-grep/grep/glob/edit diff/write)
    satu implementasi di `tool-views/code-views.tsx`, didaftarkan di DUA
    registry, digate `registry-coverage.test.ts` (fixture shape asli backend).
-   Limitasi fase 1: sesi chat dibuat via `create_chat_session` tanpa param
-   agent (label sesi tetap default office — penyimpanan agent per-sesi belum
-   ada; jalannya run tetap pakai `agentId` eksplisit).
+   Rail changed-file + Undo (`code_revert`) di bawah transkrip; Stop lewat
+   `cancel_stream`. Transkrip tidak dipersistensikan ke riwayat sesi; satu
+   run per halaman.
 5. Mobile: `agent-contract` (shared dep) berubah → `cargo ndk -t arm64-v8a
    -P 24 check` wajib sekali setelah ini.
 
@@ -196,11 +198,58 @@ Keadaan per-surface:
 
 ## Fase 2 (setelah fase 1 utuh)
 
-- `ast_edit`/`ast_grep` dari `omp-ast` (preview→resolve, pola accept omp).
+- **Tool struktural** — ✅ (2026-12-15). Tiga kemampuan dari `omp-ast` (sudah
+  tertaut lewat `omp-edit`, jadi nol biaya kompilasi baru; `omp-vfs` untuk
+  `discover`/`find`): `code_ast_grep` (ast-grep — `$NAME` satu node, `$$$NAME`
+  nol atau lebih, `captures` memisahkan binding per arity, strictness/
+  selector/lang, cap 200 hit dan 600 char teks per hit), `code_outline`
+  (item + member satu file, signature dipotong di badan, impor dihitung di
+  `importsOmitted`) dan `summary: true` pada `code_read`
+  (`omp_ast::summary::summarize_code`; badan dielisi, tiap celah dilaporkan
+  di `elided[]`, file tanpa grammar jatuh ke baca biasa dengan catatan).
+  Tujuh tool; dua kartu baru (`code_ast_grep`, `code_outline`) di
+  `tool-views/code-views.tsx`, didaftarkan di dua registry dan digate
+  `registry-coverage.test.ts`. Fakta yang dipatok tes: modifier (`pub`,
+  `async`, atribut) adalah bagian node — pola tanpa modifier tidak cocok —
+  dan path hasil selalu relatif workspace.
+- `ast_edit` (rewrite struktural preview→resolve, pola accept omp) — belum.
 - Git checkpoint via CLI (`git` lewat toolset cli yang ada): status/diff/
   commit + rollback edit agent per-turn; `omp-vcs` (gix) hanya bila
   fork-exec terasa.
 - `omp-iso` untuk subagent terisolasi per-worktree (APFS clonefile/reflink).
+
+## Open loop agent (`code_run`) — ✅ (2026-12-15)
+
+Halaman Coding menjalankan `builtin.coder` lewat satu loop agent terbuka
+(`src-tauri/src/logic/code_run.rs`, `#[cfg(all(feature = "code", feature = "litert"))]`),
+bukan plan-then-execute supervisor — supervisor menetapkan arg step sebelum
+ada hasil tool, sementara `code_edit` butuh hasil round sebelumnya:
+
+- **Op**: `code_run` (streaming, Tauri-only — build `web` tidak mengompilasi
+  `code`/`litert`, pola dua-wrapper sengaja sama seperti `code_revert`).
+  Workspace aktif diselesaikan di edge (`logic::code::active_workspace_root`);
+  toolset = `code_tools::code_toolset(CodeWorkspace::shared(root))`, jadi path
+  jail, `EditStore` bersama (provenance + pre-image undo) dan envelope kartu
+  tetap satu implementasi.
+- **Loop**: model round (`remote_llm::reason::reason_in_recovered` — pool
+  cloud dulu, engine lokal terakhir; stateless per round) → `parse_tool_call`
+  fence ```tool (`kawai-agent`) → `ToolSet::execute` → hasil (termasuk error
+  tool) masuk transkrip round berikutnya; jawaban prosa tanpa fence menutup
+  run. Fence rusak memakan satu round perbaikan.
+- **Limit** (`LoopLimits::for_tier(remote)`): cloud 24 round / 20 menit / 240
+  detik per round / transkrip 96k char / hasil 12k char; device 8 round / 10
+  menit / 600 detik / 14k / 2,5k. Langkah lama dielisi jadi satu baris lebih
+  dulu saat transkrip kepenuhan; output event `toolResult` dibatasi 16k char.
+- **Event**: `started`/`round`/`toolCall`/`toolResult`/`answer`/`finished`/
+  `error`. `finished` membawa `stopReason` (`answered`/`maxRounds`/
+  `timeBudget`/`cancelled`) dan daftar file; frontend tetap menurunkan
+  outcome dari `code-run-state.ts` karena `streamOperation` menelan
+  `finished`/`error`.
+- **Tes**: 11 tes unit `logic::code_run` memakai `ScriptedModel` (jawaban
+  prosa, dispatch tool + hasil sampai round berikutnya, error tool sebagai
+  isi, envelope write/edit → file, fence rusak, cap round, error model,
+  cancel, elisi transkrip, render system prompt); frontend
+  `code-run-state.test.ts` mematok reducer + outcome.
 
 ## Fase 3 (parked)
 

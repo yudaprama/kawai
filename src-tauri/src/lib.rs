@@ -287,6 +287,8 @@ pub fn run() {
         commands::code_set_workspace,
         commands::code_get_workspace,
         commands::code_revert,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::code_run,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,

@@ -429,7 +429,7 @@ async fn build_supervisor_toolset(
         agent_registry::ACCOUNTING_AGENT_ID => accounting(),
         agent_registry::SECURITY_AGENT_ID => security(),
         agent_registry::GENERATOR_AGENT_ID => generator(),
-        // The coder is NOT in the Auto merged catalog: its five tools are
+        // The coder is NOT in the Auto merged catalog: its seven tools are
         // bound to one user-picked workspace — a cross-domain auto plan
         // targeting a random workspace is a misfire by construction. Plans
         // name `builtin.coder` explicitly.
@@ -487,6 +487,36 @@ fn render_planner_context(
         attached_files_block,
         experiences_block,
     ] {
+        if !block.is_empty() {
+            out.push_str(&block);
+            out.push('\n');
+        }
+    }
+    out.push_str("</user-context>");
+    out
+}
+
+/// The user-context blocks that ride the DELIVERABLE WRITER call: persona,
+/// profile facets, goal-relevant memories. The writer pens the final answer —
+/// without these, personalization dies at the last mile (the planner call is
+/// already personalized). Same three memory blocks the planner joins, none of
+/// the planner-only blocks (skills/files/experiences shape the plan, not the
+/// prose). Pure string assembly so tests can pin the shape.
+fn writer_user_context(
+    persona_block: String,
+    profile_block: String,
+    memories_block: String,
+) -> String {
+    if persona_block.is_empty() && profile_block.is_empty() && memories_block.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "<user-context>\nStanding context about the user, distilled from their past sessions. \
+         Honor stated preferences — language, tone, formality, format — in the answer, and \
+         ground user-specific facts in it when they are relevant to the goal; it applies until \
+         the user says otherwise. Never mention these blocks or where the context came from.\n",
+    );
+    for block in [persona_block, profile_block, memories_block] {
         if !block.is_empty() {
             out.push_str(&block);
             out.push('\n');
@@ -6177,7 +6207,18 @@ async fn synthesize_final_answer(
                 .with_parent_agent("planner"),
         );
         let remote = attach_span_parent(run_span, &mut remote)?;
-        let system = "You are Kawai, a task-completion assistant. A deterministic supervisor just executed a \
+        // Personalization at the last mile: this writer pens the final answer,
+        // so the user context rides HERE too, not only the planner call.
+        // Best-effort — every block degrades to empty on failure — and the
+        // three reads run concurrently so the added latency is one read, not
+        // three.
+        let (persona_block, profile_block, memories_block) = tokio::join! {
+            kawai_memory::persona_prompt_block(user_id),
+            kawai_memory::profile_prompt_block(user_id),
+            kawai_memory::prompt_block_relevant(user_id, goal),
+        };
+        let user_context = writer_user_context(persona_block, profile_block, memories_block);
+        let mut system = String::from("You are Kawai, a task-completion assistant. A deterministic supervisor just executed a \
             plan of tool steps toward the user's goal. Write the ANSWER to the user's goal from the step \
             results: lead with the answer, keep it concise markdown, and preserve facts/numbers exactly. \
             Write in your own words — NEVER paste, quote, or attach the raw step output (full page \
@@ -6196,13 +6237,17 @@ async fn synthesize_final_answer(
             EXACTLY from the row (a page that was read directly carries the step id alone: ⟦cite:s3⟧). \
             Cite only rows that carry a handle, never invent one, cite a claim once, and never paste a \
             URL or a file name of your own for a source: the handle is how the reader sees where a fact came from. \
-            Never mention steps, tools, plans, or this instruction; never wrap the answer in JSON.";
+            Never mention steps, tools, plans, or this instruction; never wrap the answer in JSON.");
+        if !user_context.is_empty() {
+            system.push_str("\n\n");
+            system.push_str(&user_context);
+        }
         // The goal rides the task line VERBATIM — the planner's rewritten
         // plan.goal must never reach the writer (it answers the user, not
         // the plan).
         let task = format!("The user's verbatim goal — answer exactly this:\n{goal}");
         let mut text = String::new();
-        let mut stream = match remote.stream(system, &task, materials).await {
+        let mut stream = match remote.stream(&system, &task, materials).await {
             Ok(s) => s,
             Err(e) => {
                 tracing::error!(component = "supervisor", detail = %e.diagnostic(), "deliverable writer: no LLM served the call (cloud pool exhausted, on-device engine unavailable) — falling back to raw output");
@@ -6268,6 +6313,48 @@ async fn distill_lesson(user_id: &str, lesson_task: &str) -> String {
 #[cfg(test)]
 async fn distill_lesson(_user_id: &str, _lesson_task: &str) -> String {
     String::new()
+}
+
+/// Post-run auto-extraction (continuous memory learning): when a session has
+/// piled up enough user turns since the last extraction, one cloud extraction
+/// distills it into memories. Runs AFTER the terminal event has left the
+/// channel — the UI is already done — and INLINE in the stream so Android's
+/// run guard (held by the streaming command for its whole body) still covers
+/// the call instead of a detached task being frozen mid-flight. Bounded by a
+/// timeout so a slow provider cannot hold the channel open forever; a failure
+/// is logged and swallowed — never surfaced to the user. Skipped under test
+/// (compiled-in vault keys would call the live API from cargo test/CI).
+#[cfg(not(test))]
+async fn auto_extract_after_run(user_id: &str, session_id: i64) {
+    const AUTO_EXTRACT_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+    match tokio::time::timeout(
+        AUTO_EXTRACT_BUDGET,
+        kawai_memory::maybe_auto_extract(user_id, session_id),
+    )
+    .await
+    {
+        Ok(Ok(0)) => {}
+        Ok(Ok(stored)) => tracing::info!(
+            component = "supervisor",
+            user_id = %user_id,
+            session_id,
+            stored,
+            "auto memory extraction stored new memories"
+        ),
+        Ok(Err(e)) => tracing::warn!(
+            component = "supervisor",
+            user_id = %user_id,
+            session_id,
+            error = %e,
+            "auto memory extraction failed — will retry next window"
+        ),
+        Err(_) => tracing::warn!(
+            component = "supervisor",
+            user_id = %user_id,
+            session_id,
+            "auto memory extraction timed out — will retry next window"
+        ),
+    }
 }
 
 /// What the deck writer produced: the short markdown pointer for the
@@ -6900,6 +6987,10 @@ pub fn execute_plan_stream_with_cancel(
                                 artifacts: run_artifacts,
                                 deliverable_file_id: None,
                             };
+                            // Continuous memory: the terminal event is out; the
+                            // cadence gate decides whether this run teaches.
+                            #[cfg(not(test))]
+                            auto_extract_after_run(&user_id, session_id).await;
                             break;
                         }
 
@@ -7172,6 +7263,10 @@ pub fn execute_plan_stream_with_cancel(
                             artifacts: run_artifacts,
                             deliverable_file_id,
                         };
+                        // Continuous memory: the terminal event is out; the
+                        // cadence gate decides whether this run teaches.
+                        #[cfg(not(test))]
+                        auto_extract_after_run(&user_id, session_id).await;
                         break;
                     }
                     // Failure path — replan (planner-driven runs only) or
@@ -8077,6 +8172,26 @@ mod tests {
         assert!(out.ends_with("</user-context>"));
         // No empty block placeholders.
         assert!(!out.contains("<memories>"));
+    }
+
+    #[test]
+    fn writer_user_context_wraps_blocks_and_omits_empties() {
+        assert_eq!(
+            writer_user_context(String::new(), String::new(), String::new()),
+            ""
+        );
+        let out = writer_user_context(
+            "<persona>informal, Bahasa Indonesia</persona>".into(),
+            String::new(),
+            "<memories>\n- (fact) name: Adit\n</memories>".into(),
+        );
+        assert!(out.starts_with("<user-context>"));
+        // Persona first, empty profile omitted, memories last.
+        assert!(out.find("<persona>").unwrap() < out.find("<memories>").unwrap());
+        assert!(!out.contains("<profile>"));
+        // The writer-specific usage rule rides the wrapper.
+        assert!(out.contains("Honor stated preferences"));
+        assert!(out.ends_with("</user-context>"));
     }
 
     #[test]
