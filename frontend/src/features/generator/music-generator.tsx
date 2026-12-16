@@ -154,6 +154,7 @@ function MusicResultCard({
         fileName={entry.name}
         onRemove={onRemove}
         onReuse={onReuse}
+        reportExcerpt={entry.prompt || entry.name}
         token={mediaToken(entry.prompt, entry.fileId, entry.name)}
       />
     </ResultTile>

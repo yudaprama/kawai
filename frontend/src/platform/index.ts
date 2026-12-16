@@ -8,6 +8,7 @@
 
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   capturePhotoViaUserMedia,
   captureScreenshotViaDisplayMedia,
@@ -96,6 +97,13 @@ export const platform: Platform = {
   capturePhoto: () => capturePhotoViaUserMedia("user"),
   captureScreenshot: captureScreenshotViaDisplayMedia,
   writeClipboardText: writeClipboardTextViaBrowser,
+  openUrl: async (url) => {
+    if (isTauri) {
+      await openUrl(url);
+      return;
+    }
+    window.location.href = url;
+  },
   readClipboardImage: readClipboardImageViaBrowser,
   share: shareViaBrowser,
   saveBlob: saveBlobToDevice,

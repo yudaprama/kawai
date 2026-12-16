@@ -11,7 +11,7 @@
   },
   "reportAI": {
     "title": "Report AI output",
-    "description": "Tell us what was wrong with this AI-generated content. The report stays on your device; kawai only receives a content-free event — the text itself never leaves your device.",
+    "description": "Tell us what was wrong with this AI-generated content. Sending opens your email app addressed to hello@kawai.pro with your report filled in — you review and send it yourself.",
     "reasonOffensive": "Hateful or offensive",
     "reasonDangerous": "Dangerous or harmful advice",
     "reasonIllegal": "Illegal content",
@@ -19,8 +19,8 @@
     "reasonOther": "Something else",
     "noteLabel": "Details (optional)",
     "notePlaceholder": "Anything that helps us understand the problem…",
-    "submit": "Send report",
-    "successToast": "Report sent — thank you.",
+    "submit": "Open email app",
+    "successToast": "Opening your email app — review and send the report there.",
     "buttonTitle": "Report AI output",
     "menuItem": "Report AI output"
   },

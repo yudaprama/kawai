@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 
 import { Icon } from "@/components/shared/icon";
+import { ReportAiDialog } from "@/components/shared/report-ai-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -124,16 +125,20 @@ export function ResultActions({
   fileName,
   onRemove,
   onReuse,
+  reportExcerpt,
   token,
 }: {
   fileId: string;
   fileName: string;
   onRemove: () => void;
   onReuse: () => void;
+  /** What the user saw when reporting this output (prompt or file name). */
+  reportExcerpt: string;
   token: string;
 }) {
   const { t } = useI18n();
   const [downloading, setDownloading] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const actionClass = "size-6 shrink-0 text-white hover:bg-white/20";
 
   const copyToken = () => {
@@ -187,6 +192,10 @@ export function ResultActions({
               <Icon className="size-4" name="rotate-ccw" />
               {t("generator.reuseSettings")}
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setReportOpen(true)}>
+              <Icon className="size-4" name="alert-circle" />
+              {t("reportAI.menuItem")}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive" onSelect={onRemove}>
               <Icon className="size-4" name="trash-2" />
@@ -233,6 +242,16 @@ export function ResultActions({
           <Icon className="size-3.5" name="rotate-ccw" />
         </Button>
         <Button
+          aria-label={t("reportAI.menuItem")}
+          className={actionClass}
+          onClick={() => setReportOpen(true)}
+          size="icon"
+          title={t("reportAI.menuItem")}
+          variant="ghost"
+        >
+          <Icon className="size-3.5" name="alert-circle" />
+        </Button>
+        <Button
           aria-label={t("generator.removeResult")}
           className={actionClass}
           onClick={onRemove}
@@ -243,6 +262,7 @@ export function ResultActions({
           <Icon className="size-3.5" name="trash-2" />
         </Button>
       </div>
+      <ReportAiDialog excerpt={reportExcerpt} onOpenChange={setReportOpen} open={reportOpen} />
     </>
   );
 }

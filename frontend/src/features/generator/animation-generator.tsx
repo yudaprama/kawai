@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Icon } from "@/components/shared/icon";
+import { ReportAiDialog } from "@/components/shared/report-ai-dialog";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
@@ -267,6 +268,7 @@ function ResultCard({ result }: { result: RenderedResult }) {
   );
   const [downloading, setDownloading] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
 
   const download = async () => {
     if (downloading) return;
@@ -326,6 +328,10 @@ function ResultCard({ result }: { result: RenderedResult }) {
             {downloading ? <Spinner className="size-3.5" /> : <Icon className="size-3.5" name="download" />}
             {t("common.download")}
           </Button>
+          <Button onClick={() => setReportDialogOpen(true)} size="sm" variant="outline">
+            <Icon className="size-3.5" name="alert-circle" />
+            {t("reportAI.menuItem")}
+          </Button>
         </div>
         {result.report && (
           <Collapsible onOpenChange={setReportOpen} open={reportOpen}>
@@ -351,6 +357,7 @@ function ResultCard({ result }: { result: RenderedResult }) {
           </div>
         )}
       </div>
+      <ReportAiDialog excerpt={result.fileName} onOpenChange={setReportDialogOpen} open={reportDialogOpen} />
     </div>
   );
 }

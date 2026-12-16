@@ -13,8 +13,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/shared/icon";
 import { useI18n } from "@/hooks/use-i18n";
-import { call, errText } from "@/lib/api";
+import { errText } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+import { platform } from "@/platform";
 
 /** Reason ids MUST match the backend's fixed set (`logic::ai_report`) —
  *  the server rejects unknown ones, so adding a reason means updating both
@@ -34,25 +35,25 @@ const REASON_LABEL_KEYS: Record<ReasonId, TranslationKey> = {
  *  whole. */
 const EXCERPT_MAX_CHARS = 400;
 
+/** Where reports go — the user's email app is opened with the report prefilled. */
+const REPORT_EMAIL = "hello@kawai.pro";
+
 /**
  * The report affordance for AI-generated content (Play's Generative AI
- * policy). The report lands in the user's own local DB and goes out only as
- * a content-free telemetry event — the dialog says so, because asking users
- * to report AI content while secretly shipping the text would break the
- * app's own privacy promise. Mounted on the deliverable canvas: the answer
- * surface, not every transient step card.
+ * policy). Submitting opens the user's email app addressed to
+ * hello@kawai.pro with the reason, details and content excerpt prefilled —
+ * the user reviews and sends it themselves, so nothing leaves the device
+ * without their action. Mounted wherever AI-generated content is shown:
+ * the deliverable canvas, generator result cards, and the file preview.
  */
 export function ReportAiDialog({
   open,
   onOpenChange,
-  sessionId,
   excerpt,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Observability conversation key — may be null (past runs can lose it). */
-  sessionId?: number | null;
-  /** What the user sees on screen; the server re-bounds to 400 chars. */
+  /** What the user saw on screen (bounded to 400 chars in the email body). */
   excerpt: string;
 }) {
   const { t } = useI18n();
@@ -76,12 +77,15 @@ export function ReportAiDialog({
     setBusy(true);
     setError(null);
     try {
-      await call("report_ai_output", {
-        sessionId: sessionId ?? null,
-        reason,
-        note,
-        excerpt: excerpt.slice(0, EXCERPT_MAX_CHARS),
-      });
+      const body = [
+        `Reason: ${t(REASON_LABEL_KEYS[reason])}`,
+        note.trim() ? `Details: ${note.trim()}` : "",
+        excerpt ? `Content: ${excerpt.slice(0, EXCERPT_MAX_CHARS)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const url = `mailto:${REPORT_EMAIL}?subject=${encodeURIComponent("Report AI output — kawai")}&body=${encodeURIComponent(body)}`;
+      await platform.openUrl(url);
       toast.success(t("reportAI.successToast"));
       closed(false);
     } catch (e) {

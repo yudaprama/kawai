@@ -126,10 +126,49 @@ function Duration({ className, from, to }: { className?: string; from: number; t
   );
 }
 
+/** One-line finding under a step row: the first meaningful line of the step's
+ *  wire preview, markdown markers stripped and bounded. A JSON envelope shows
+ *  its human message field when it carries one; otherwise the title alone is
+ *  the row. Internal ids, metrics and dataflow bindings never surface here. */
+function stepFinding(step: SupervisorStep, max = 160): string | null {
+  const raw = step.output;
+  if (raw == null) return null;
+  let text = raw.trim();
+  if (text === "") return null;
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+      const rec = parsed as Record<string, unknown>;
+      const human = ["summary", "message", "note", "text", "title"].find(
+        (k) => typeof rec[k] === "string" && (rec[k] as string).trim() !== "",
+      );
+      if (human == null) return null;
+      text = rec[human] as string;
+    } catch {
+      return null;
+    }
+  }
+  const line = text
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^\s*(#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)/, "")
+        .replace(/[*_`~]/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .find((l) => l !== "");
+  if (line == null) return null;
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
 /** The ONE step-tree renderer — used by BOTH the active Progress rail and
- *  every run-history entry, guaranteeing identical format (phases, step rows,
- *  state icons, tools, report buttons). `live` enables running spinners and
- *  per-step durations; settled rows show the tool label instead. */
+ *  every run-history entry, guaranteeing identical format (step rows, state
+ *  icons, one-line findings, report buttons). Owner-facing: the phase/wave
+ *  structure and per-step internals (tool ids, token usage, dataflow
+ *  bindings) are never rendered; the full body is one click away behind
+ *  "see report". `live` enables running spinners and per-step durations. */
 export function StepTree({
   live,
   onOpenReport,
@@ -143,144 +182,85 @@ export function StepTree({
    *  by persisted history rows. */
   toolProgress?: Record<string, string>;
 }) {
-  const phases = computePhases(steps);
+  // Waves only ORDER the rows (dependencies first) — the phase structure is
+  // internal and never rendered.
+  const ordered = computePhases(steps).flat();
   const deliverableStep = steps.find(isDeliverableStep);
-  const [collapsedPhases, setCollapsedPhases] = useState<Set<number>>(new Set());
-  const togglePhase = (i: number) =>
-    setCollapsedPhases((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
   return (
-    <div className="space-y-4">
-      {phases.map((phase, i) => {
-        const allSettled = phase.every((s) => s.state === "completed" || s.state === "skipped");
+    <div className="space-y-2.5">
+      {ordered.map((step) => {
+        const finding = stepFinding(step);
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: phases are derived wave buckets with no stable identity
-          <div key={i}>
-            <button
-              aria-expanded={!collapsedPhases.has(i)}
-              className="text-foreground/80 hover:text-foreground hit-44 mb-2 flex min-h-8 w-full items-center gap-1 font-mono text-[0.6875rem] font-bold tracking-wider uppercase"
-              onClick={() => togglePhase(i)}
-              type="button"
-            >
-              <Icon
-                name="chevron-down"
-                className={`size-3 transition-transform ${collapsedPhases.has(i) ? "-rotate-90" : ""}`}
-              />
-              {phases.length > 1 ? `Phase ${i + 1}` : "Steps"}
-              {allSettled && <span className="text-muted-foreground ml-1 normal-case">· settled</span>}
-            </button>
-            {!collapsedPhases.has(i) && (
-              <div className="ml-2 space-y-1.5">
-                {phase.map((step) => (
-                  <div key={step.stepId} className="space-y-0.5">
-                    <div className="flex items-center justify-between gap-2 font-mono text-xs">
-                      <span
-                        className="text-foreground/90 min-w-0 flex-1 whitespace-normal break-words leading-snug"
-                        title={agentName(step)}
-                      >
-                        {agentName(step)}
-                      </span>
-                      <StateIcon state={step.state} />
-                    </div>
-                    <div className="flex items-center justify-between">
-                      {live && step.state === "running" && step.startedAt != null ? (
-                        <Duration from={step.startedAt} />
-                      ) : (
-                        <span
-                          className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[0.625rem]"
-                          title={step.tool}
-                        >
-                          {step.tool}
-                        </span>
-                      )}
-                      {reportable(step, live) && (
-                        <button
-                          className="hit-44 text-muted-foreground hover:text-primary inline-flex items-center gap-1 font-mono text-[0.625rem] hover:underline"
-                          onClick={() => onOpenReport(step.stepId)}
-                          type="button"
-                        >
-                          <Icon name="file-text" className="size-3" />
-                          see report
-                        </button>
-                      )}
-                    </div>
-                    {/* S2 transparency: what the step ran with (bounded
-                        resolved-args summary) and what its tool cost in
-                        tokens (provider-reported LLM usage). */}
-                    {step.argsSummary && (
-                      <p
-                        className="text-muted-foreground line-clamp-1 overflow-hidden pl-3 font-mono text-[0.625rem]"
-                        title={step.argsSummary}
-                      >
-                        ⌘ {step.argsSummary}
-                      </p>
-                    )}
-                    {step.usage && (
-                      <p
-                        className="text-muted-foreground pl-3 font-mono text-[0.625rem]"
-                        title={`LLM tokens: ${step.usage.inputTokens} in / ${step.usage.outputTokens} out`}
-                      >
-                        ↑ {step.usage.inputTokens.toLocaleString()} ↓ {step.usage.outputTokens.toLocaleString()} tok
-                      </p>
-                    )}
-                    {/* Live harness text for long-running tools (deep audit).
-                        One line at a time from toolProgress; the full tail
-                        is rendered in the terminal result card. */}
-                    {toolProgress?.[step.stepId] && (
-                      <p
-                        className="text-muted-foreground line-clamp-2 max-h-8 overflow-hidden pl-3 font-mono text-[0.625rem] italic"
-                        title={toolProgress[step.stepId]}
-                      >
-                        ⌁ {toolProgress[step.stepId]}
-                      </p>
-                    )}
-                    {/* Failure visibility: a failed/skipped step shows its WHY
-                        right in the rail (live rows and history rows share
-                        this tree). Full body still lives behind "see report". */}
-                    {step.error != null && (step.state === "failed" || step.state === "skipped") && (
-                      <p
-                        className={`font-mono text-[0.625rem] leading-snug break-words ${
-                          step.state === "failed" ? "text-destructive" : "text-muted-foreground"
-                        }`}
-                        title={step.error}
-                      >
-                        {step.error}
-                      </p>
-                    )}
-                    {(step.inputs?.length ?? 0) > 0 && (
-                      <div
-                        className="text-muted-foreground flex flex-wrap gap-x-2 font-mono text-[0.625rem]"
-                        title="Dataflow bindings from earlier steps"
-                      >
-                        {step.inputs?.map((b) => (
-                          <span key={b.arg}>
-                            {b.arg} ← {b.fromStep}.{b.output}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+          <div key={step.stepId} className="space-y-0.5">
+            <div className="flex items-start justify-between gap-2 text-xs">
+              <span
+                className="text-foreground/90 min-w-0 flex-1 font-medium whitespace-normal break-words leading-snug"
+                title={agentName(step)}
+              >
+                {agentName(step)}
+              </span>
+              <StateIcon state={step.state} />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              {live && step.state === "running" && step.startedAt != null ? (
+                <Duration from={step.startedAt} />
+              ) : (
+                <span
+                  className="text-muted-foreground min-w-0 flex-1 truncate text-[0.6875rem] leading-snug"
+                  title={finding ?? undefined}
+                >
+                  {finding}
+                </span>
+              )}
+              {reportable(step, live) && (
+                <button
+                  className="hit-44 text-muted-foreground hover:text-primary inline-flex items-center gap-1 font-mono text-[0.625rem] hover:underline"
+                  onClick={() => onOpenReport(step.stepId)}
+                  type="button"
+                >
+                  <Icon name="file-text" className="size-3" />
+                  see report
+                </button>
+              )}
+            </div>
+            {/* Live harness text for long-running tools (deep audit).
+                One line at a time from toolProgress; the full tail
+                is rendered in the terminal result card. */}
+            {toolProgress?.[step.stepId] && (
+              <p
+                className="text-muted-foreground line-clamp-2 max-h-8 overflow-hidden pl-3 font-mono text-[0.625rem] italic"
+                title={toolProgress[step.stepId]}
+              >
+                ⌁ {toolProgress[step.stepId]}
+              </p>
+            )}
+            {/* Failure visibility: a failed/skipped step shows its WHY
+                right in the rail (live rows and history rows share
+                this tree). Full body still lives behind "see report". */}
+            {step.error != null && (step.state === "failed" || step.state === "skipped") && (
+              <p
+                className={`font-mono text-[0.625rem] leading-snug break-words ${
+                  step.state === "failed" ? "text-destructive" : "text-muted-foreground"
+                }`}
+                title={step.error}
+              >
+                {step.error}
+              </p>
             )}
           </div>
         );
       })}
       {deliverableStep && (
         <div className="space-y-0.5">
-          <div className="flex items-center justify-between gap-2 font-mono text-xs">
-            <span className="text-foreground/90 min-w-0 truncate">Writing your deliverable</span>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-foreground/90 min-w-0 truncate font-medium">Writing your deliverable</span>
             <StateIcon state={deliverableStep.state} />
           </div>
           <div className="flex items-center justify-between">
             {live && deliverableStep.state === "running" ? (
               <Duration from={deliverableStep.startedAt ?? Date.now()} />
             ) : (
-              <span className="text-muted-foreground font-mono text-[0.625rem]">{deliverableStep.tool}</span>
+              <span />
             )}
             {reportable(deliverableStep, live) && (
               <button
@@ -541,9 +521,28 @@ export function ProgressRail({
           Progress
         </h2>
         <div className="text-foreground/80 mt-1 truncate font-mono text-xs font-bold" title={headerGoal ?? undefined}>
-          {headerGoal
-            ? `${unseeded && supervisor.planning != null ? "Planning" : statusLabel(supervisor.status)} · ${headerGoal}`
-            : "Idle"}
+          {headerGoal ?? "Idle"}
+        </div>
+        {/* Owner-facing status line: state · steps · duration. The phase/wave
+            structure and per-step internals stay out of the rail. */}
+        <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1 font-mono text-[0.625rem]">
+          <span>{unseeded && supervisor.planning != null ? "Planning" : statusLabel(supervisor.status)}</span>
+          {!unseeded && supervisor.steps.length > 0 && (
+            <span>
+              · {settledCount(supervisor.steps)}/{supervisor.steps.length} steps
+            </span>
+          )}
+          {startedAt != null && (
+            <>
+              <span>·</span>
+              <Duration
+                from={startedAt}
+                /* Unseeded: planCompletedAt still belongs to the previous run —
+                   tick live from this run's submit instead of freezing on it. */
+                to={unseeded ? undefined : (supervisor.planCompletedAt ?? undefined)}
+              />
+            </>
+          )}
         </div>
         {/* Failure visibility: the plan-level WHY rides the header — the
             status label alone ("Failed · goal") never said what broke. */}
@@ -552,18 +551,7 @@ export function ProgressRail({
             {supervisor.error}
           </p>
         )}
-        {startedAt != null && (
-          <div className="text-muted-foreground font-mono text-xs">
-            Duration:{" "}
-            <Duration
-              className="text-xs"
-              from={startedAt}
-              /* Unseeded: planCompletedAt still belongs to the previous run —
-                 tick live from this run's submit instead of freezing on it. */
-              to={unseeded ? undefined : (supervisor.planCompletedAt ?? undefined)}
-            />
-          </div>
-        )}
+
         {/* Determinate run progress: settled steps over the planned total —
             glanceable completion without reading the step tree. While
             planning the slot holds an indeterminate pulse (the steps still

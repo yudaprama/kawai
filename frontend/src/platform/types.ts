@@ -35,6 +35,8 @@ export interface Platform {
   capturePhoto(): Promise<File | null>;
   captureScreenshot(): Promise<File | null>;
   writeClipboardText(text: string): Promise<boolean>;
+  /** Opens an external URL (e.g. `mailto:`) in the OS handler or browser. */
+  openUrl(url: string): Promise<void>;
   readClipboardImage(): Promise<File | null>;
   share(text: string): Promise<void>;
   /**

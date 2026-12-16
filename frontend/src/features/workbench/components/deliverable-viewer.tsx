@@ -18,7 +18,7 @@ import { EdgeFades, useXOverflow } from "@/components/shared/edge-fades";
 import { MarkdownWithCharts } from "@/features/workbench/components/markdown-with-charts";
 import { YoutubeEmbed, type YoutubeEmbedHandle } from "@/features/workbench/components/youtube-embed";
 import { DeckPreview } from "@/features/workbench/components/deck-preview";
-import { ReportAiDialog } from "@/features/workbench/components/report-ai-dialog";
+import { ReportAiDialog } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
 import { slugify } from "@/lib/utils";
 import {
@@ -589,7 +589,7 @@ function DeliverableBody({
        *  collapsed until asked for. Outside the markdown body on purpose:
        *  export/copy carry the deliverable text, not this chrome. */}
       <DeliverableSources markdown={shown} sources={sources ?? []} />
-      <ReportAiDialog excerpt={shown} onOpenChange={setReportOpen} open={reportOpen} sessionId={sessionId} />
+      <ReportAiDialog excerpt={shown} onOpenChange={setReportOpen} open={reportOpen} />
     </>
   );
 }

@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { FilePreview } from "@/components/shared/file-preview";
+import { Icon } from "@/components/shared/icon";
+import { ReportAiDialog } from "@/components/shared/report-ai-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,11 +14,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { useI18n } from "@/hooks/use-i18n";
 import { tauriOpenFile, type KnowledgeFileInfo } from "@/lib/api";
 import { knowledgeFileToPreview } from "@/lib/preview-file";
 import { platform, runningInTauri } from "@/platform";
 
 export function PreviewDialog({ file, onClose }: { file: KnowledgeFileInfo | null; onClose: () => void }) {
+  const { t } = useI18n();
+  const [reportOpen, setReportOpen] = useState(false);
   const ext = file?.ext?.toLowerCase();
   // On desktop, PDFs open directly in the OS viewer — skip the modal
   // entirely. Mobile keeps the modal: its PDF card auto-attempts the OS open
@@ -36,11 +41,24 @@ export function PreviewDialog({ file, onClose }: { file: KnowledgeFileInfo | nul
       <DialogContent className="flex h-[80dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="flex shrink-0 flex-row items-center justify-between gap-2 border-b px-4 py-3">
           <DialogTitle className="truncate text-sm font-medium">{file?.originalName}</DialogTitle>
+          {file && (
+            <Button
+              aria-label={t("reportAI.buttonTitle")}
+              className="hit-44 text-muted-foreground hover:text-foreground size-8 shrink-0 [&_svg]:size-3.5"
+              onClick={() => setReportOpen(true)}
+              size="icon"
+              title={t("reportAI.buttonTitle")}
+              variant="ghost"
+            >
+              <Icon name="alert-circle" />
+            </Button>
+          )}
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col bg-background">
           {file && <FilePreview file={knowledgeFileToPreview(file)} />}
         </div>
       </DialogContent>
+      {file && <ReportAiDialog excerpt={file.originalName} onOpenChange={setReportOpen} open={reportOpen} />}
     </Dialog>
   );
 }

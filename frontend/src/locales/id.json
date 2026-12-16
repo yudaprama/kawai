@@ -11,7 +11,7 @@
   },
   "reportAI": {
     "title": "Laporkan output AI",
-    "description": "Beri tahu kami apa yang salah dengan konten yang dihasilkan AI ini. Laporan tetap di perangkat Anda; kawai hanya menerima event tanpa isi — teksnya sendiri tidak pernah keluar dari perangkat Anda.",
+    "description": "Beri tahu kami apa yang salah dengan konten yang dihasilkan AI ini. Mengirim akan membuka aplikasi email Anda dan mengirim ke hello@kawai.pro dengan laporan sudah terisi — Anda yang meninjau dan mengirimnya sendiri.",
     "reasonOffensive": "Muatan kebencian atau ofensif",
     "reasonDangerous": "Saran berbahaya atau merugikan",
     "reasonIllegal": "Konten ilegal",
@@ -19,8 +19,8 @@
     "reasonOther": "Hal lain",
     "noteLabel": "Detail (opsional)",
     "notePlaceholder": "Apa pun yang membantu kami memahami masalahnya…",
-    "submit": "Kirim laporan",
-    "successToast": "Laporan terkirim — terima kasih.",
+    "submit": "Buka aplikasi email",
+    "successToast": "Membuka aplikasi email — tinjau lalu kirim laporannya di sana.",
     "buttonTitle": "Laporkan output AI",
     "menuItem": "Laporkan output AI"
   },
