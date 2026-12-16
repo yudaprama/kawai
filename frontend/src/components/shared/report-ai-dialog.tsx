@@ -153,3 +153,38 @@ export function ReportAiDialog({
     </Dialog>
   );
 }
+
+/**
+ * Compact trigger + dialog pair for surfaces that don't already own a report
+ * state (step reports, explanations, previews). Same dialog and email shape
+ * everywhere, so every generated-content surface reports identically.
+ */
+export function ReportAiButton({
+  excerpt,
+  className,
+}: {
+  /** What the user saw on screen (bounded to 400 chars in the email body). */
+  excerpt: string;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const label = t("reportAI.menuItem");
+  return (
+    <>
+      <Button
+        aria-label={label}
+        className={className ?? "text-muted-foreground hover:text-foreground"}
+        onClick={() => setOpen(true)}
+        size="xs"
+        title={t("reportAI.buttonTitle")}
+        type="button"
+        variant="ghost"
+      >
+        <Icon name="alert-circle" />
+        {label}
+      </Button>
+      <ReportAiDialog excerpt={excerpt} onOpenChange={setOpen} open={open} />
+    </>
+  );
+}

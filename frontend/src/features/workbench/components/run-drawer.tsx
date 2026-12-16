@@ -11,6 +11,7 @@ import { TranscriptDrawer, DrawerStat } from "@/components/transcript/drawer";
 import { TranscriptList, type TranscriptRow } from "@/components/transcript/transcript";
 import { useTranscriptScroll } from "@/components/transcript/use-transcript-scroll";
 import { Icon } from "@/components/shared/icon";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { renderStepReport } from "@/features/workbench/components/tool-views";
 import type { WorkbenchRun } from "@/features/workbench/hooks/use-workbench";
 
@@ -71,9 +72,12 @@ function stepRow(step: NonNullable<WorkbenchRun["steps"]>[number], ctx: RunRowCo
             {step.error != null && <div className="tv-note tv-note--err">{step.error}</div>}
           </>
         )}
-        <button className="tv-expand" onClick={() => ctx.onOpenStep(step.stepId)} type="button">
-          see on canvas ↗
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="tv-expand" onClick={() => ctx.onOpenStep(step.stepId)} type="button">
+            see on canvas ↗
+          </button>
+          <ReportAiButton excerpt={body ?? step.task ?? step.tool} />
+        </div>
       </div>
     ),
     id: `step:${step.stepId}`,

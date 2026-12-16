@@ -16,6 +16,7 @@ import { FileIcon } from "@/components/shared/file-icon";
 import { KnowledgeStatusBadge } from "@/features/knowledge/components/knowledge-file-row";
 import { KnowledgeFileSummary } from "@/features/knowledge/components/knowledge-file-summary";
 import { ConfirmButton } from "@/components/shared/confirm-action";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -235,6 +236,7 @@ function SourceDetail({
                 label={t("common.delete")}
                 onClick={() => onDelete(file)}
               />
+              <ReportAiButton excerpt={file.originalName} />
             </>
           }
           file={file}

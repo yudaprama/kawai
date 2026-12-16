@@ -15,6 +15,7 @@ import { Icon } from "@/components/shared/icon";
 import { KnowledgeStatusBadge } from "@/features/knowledge/components/knowledge-file-row";
 import { KnowledgeFileSummary } from "@/features/knowledge/components/knowledge-file-summary";
 import { ConfirmButton } from "@/components/shared/confirm-action";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { Button } from "@/components/ui/button";
 import { fmtDateUS } from "@/features/workbench/components/tool-views/format";
 import type { KnowledgeFileInfo } from "@/lib/api";
@@ -196,6 +197,7 @@ function LibraryDetail({
             label={t("common.delete")}
             onClick={() => onDelete(file)}
           />
+          <ReportAiButton excerpt={file.originalName} />
         </div>
       </div>
       <div className="bg-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">

@@ -7,6 +7,7 @@
  */
 import { Icon } from "@/components/shared/icon";
 import { EdgeFades, useXOverflow } from "@/components/shared/edge-fades";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -151,6 +152,9 @@ export function StepReportBody({
           Loading full report…
         </p>
       )}
+      <div className="mb-1 flex justify-end">
+        <ReportAiButton excerpt={body || tool} />
+      </div>
       {renderStepReport(tool, body)}
       {onAsk != null && <AskAboutResult onAsk={onAsk} stepId={stepId} />}
     </div>

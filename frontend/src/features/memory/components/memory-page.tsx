@@ -14,6 +14,7 @@ import { FilterBar } from "@/features/assets/components/filter-bar";
 import { Icon } from "@/components/shared/icon";
 import { ConfirmIconButton, useArmedConfirm } from "@/components/shared/confirm-action";
 import { EdgeFades, useXOverflow } from "@/components/shared/edge-fades";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useAssetPage } from "@/features/assets/hooks/use-asset-page";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
@@ -695,6 +696,9 @@ function PersonaPane() {
       ) : (
         <div className="streamdown rounded-lg border bg-[var(--tea-color-bg-primary-default)] p-3 text-sm">
           <MessageResponse mode="static">{tiers.persona}</MessageResponse>
+          <div className="mt-2 flex justify-end">
+            <ReportAiButton excerpt={tiers.persona} />
+          </div>
         </div>
       )}
     </Pane>
@@ -903,6 +907,9 @@ export function MemoryRow({
           <div className="streamdown mt-1 text-xs">
             <MessageResponse mode="static">{item.content}</MessageResponse>
           </div>
+          <div className="mt-1 flex">
+            <ReportAiButton excerpt={`${item.title}\n${item.content}`} />
+          </div>
           <p className="text-muted-foreground mt-1.5 text-[0.6875rem]">
             {originLabel(t, item.origin)} · {fmtRelative(item.updatedAt * 1000)}
             {item.sourceSessionId != null && ` · ${t("memory.blockLabel", { id: item.sourceSessionId })}`}
@@ -1062,9 +1069,14 @@ function Transcript({
                 {m.createdAt != null && <span>{fmtDate(m.createdAt * 1000, { timeStyle: "short" })}</span>}
               </div>
               {m.role === "assistant" ? (
-                <div className="streamdown text-sm">
-                  <MessageResponse mode="static">{m.content}</MessageResponse>
-                </div>
+                <>
+                  <div className="streamdown text-sm">
+                    <MessageResponse mode="static">{m.content}</MessageResponse>
+                  </div>
+                  <div className="mt-1 flex">
+                    <ReportAiButton excerpt={m.content} />
+                  </div>
+                </>
               ) : (
                 <p className="text-sm whitespace-pre-wrap break-words">{m.content}</p>
               )}

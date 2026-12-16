@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/shared/icon";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
 import { call, errText } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
@@ -323,7 +324,8 @@ export function CodingPage({ active }: { active: boolean }) {
           kind: "custom",
         });
       }
-      if (turn.answer) out.push({ content: turn.answer, id: `${turn.id}:answer`, kind: "assistant" });
+      if (turn.answer)
+        out.push({ content: <AnswerWithReport text={turn.answer} />, id: `${turn.id}:answer`, kind: "assistant" });
       if (turn.thinking) {
         out.push({
           content: <ThinkingBlock text={turn.thinking} />,
@@ -360,7 +362,8 @@ export function CodingPage({ active }: { active: boolean }) {
     for (const entry of run.tools) {
       out.push({ content: <CodeToolCard entry={entry} />, id: `live:t${entry.id}`, kind: "tool" });
     }
-    if (run.streamText) out.push({ content: run.streamText, id: "live:prose", kind: "assistant" });
+    if (run.streamText)
+      out.push({ content: <AnswerWithReport text={run.streamText} />, id: "live:prose", kind: "assistant" });
     if (run.changedFiles.length > 0) {
       out.push({
         content: (
@@ -370,7 +373,7 @@ export function CodingPage({ active }: { active: boolean }) {
         kind: "custom",
       });
     }
-    if (run.answer) out.push({ content: run.answer, id: "live:answer", kind: "assistant" });
+    if (run.answer) out.push({ content: <AnswerWithReport text={run.answer} />, id: "live:answer", kind: "assistant" });
     if (run.compactions > 0) {
       out.push({
         content: <div className="tr-divider">{t("coding.compacted", { count: run.compactions })}</div>,
@@ -635,6 +638,16 @@ function stopRow(id: string, tone: "err" | "warn", label: string, message?: stri
   };
 }
 
+/** Assistant prose with the report affordance every generated answer carries. */
+function AnswerWithReport({ text }: { text: string }) {
+  return (
+    <>
+      {text}
+      <ReportAiButton excerpt={text} />
+    </>
+  );
+}
+
 /** One tool round on the omp-borrowed card chrome: derived summary +
  *  elapsed chip in the header, raw fence args and the registry report
  *  (`renderStepReport`) in the body. A card that mounted running opens when
@@ -653,6 +666,7 @@ const CodeToolCard = memo(function CodeToolCard({ entry }: { entry: CodeToolEntr
       running={entry.state === "running"}
     >
       {entry.output ? renderStepReport(entry.tool, entry.output) : null}
+      {entry.output ? <ReportAiButton excerpt={entry.output} /> : null}
     </ToolCard>
   );
 });

@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Icon } from "@/components/shared/icon";
+import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { MarkdownView } from "@/features/workbench/components/tool-views/markdown-views";
 
 type AskState =
@@ -54,13 +55,16 @@ export function AskAboutResult({
         <div className="mb-2 flex items-center gap-2">
           <Icon name="message-circle-question" className="text-primary size-4" />
           <span className="text-foreground text-xs font-bold">Explanation</span>
-          <button
-            className="text-muted-foreground hover:text-foreground ml-auto text-xs"
-            onClick={() => setState({ phase: "idle" })}
-            type="button"
-          >
-            Close
-          </button>
+          <div className="ml-auto flex items-center gap-1">
+            {state.phase === "done" && <ReportAiButton excerpt={state.answer} />}
+            <button
+              className="text-muted-foreground hover:text-foreground text-xs"
+              onClick={() => setState({ phase: "idle" })}
+              type="button"
+            >
+              Close
+            </button>
+          </div>
         </div>
         {state.phase === "error" ? (
           <p className="text-destructive text-xs">{state.message}</p>
