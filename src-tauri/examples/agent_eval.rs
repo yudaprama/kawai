@@ -860,20 +860,12 @@ fn prompt_for(message: &str, system: &str, tools_json: &str) -> String {
     )
 }
 
-/// Extract the first `call:NAME{json}` line (same protocol the agent loop parses).
+/// Extract the model's tool call with the SAME parser the agent loop uses
+/// (`kawai_agent::parse_tool_call`) — parity is the point: the eval must never
+/// fail a reply the app would dispatch (e.g. a complete `call:NAME{json}` with
+/// prose after it on the line) nor pass one it would reject.
 fn parse_call(text: &str) -> Option<Result<(String, Value), String>> {
-    let line = text.lines().find(|l| l.starts_with("call:"))?;
-    let rest = &line["call:".len()..];
-    let open = rest.find('{')?;
-    let name = rest[..open].trim().to_string();
-    let json_part = &rest[open..];
-    match serde_json::from_str::<Value>(json_part) {
-        Ok(v) => Some(Ok((name, v))),
-        Err(_) => Some(Err(format!(
-            "malformed json: {}",
-            json_part.chars().take(60).collect::<String>()
-        ))),
-    }
+    kawai_agent::parse_tool_call(text)
 }
 
 /// Slash-path lookup: `aggregations/0/function` walks objects by key and
