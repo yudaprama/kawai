@@ -1206,7 +1206,28 @@ mod tests {
         assert_eq!(name, "data_query");
         assert_eq!(args["limit"], json!(5));
         assert!(parse_call("no call here").is_none());
-        assert!(matches!(parse_call("call:data_{not json"), Some(Err(_))));
+        // Unbalanced braces are PROSE in the loop's parser (a "call:" that
+        // never closes is not a dispatchable attempt), so the eval scores it
+        // the same way instead of inventing a stricter verdict.
+        assert!(parse_call("call:data_{not json").is_none());
+    }
+
+    /// The scorer shares the loop's parser, so the shapes the coder suite hit
+    /// in CI (2026-12-16: a valid call with prose after it, and a regex whose
+    /// backslashes are not JSON escapes) must be graded the way the app would.
+    #[test]
+    fn parse_call_matches_the_loop_on_observed_shapes() {
+        let (name, args) = parse_call("call:code_glob{\"pattern\":\"src/**/*.ts\"} line.")
+            .expect("complete call + trailing prose is a call")
+            .expect("valid args");
+        assert_eq!(name, "code_glob");
+        assert_eq!(args["pattern"], "src/**/*.ts");
+        // `\s` / `\.` are not JSON escapes — the loop reports malformed so its
+        // repair round can teach the model, and the eval agrees.
+        assert!(matches!(
+            parse_call("call:code_grep{\"pattern\":\"#\\s*TODO\"}"),
+            Some(Err(_))
+        ));
     }
 
     #[test]
