@@ -688,9 +688,11 @@ jobs:
                   resp = urllib.request.urlopen(req, timeout=900)
                   return resp.status, resp.read().decode()
               except urllib.error.HTTPError as e:
-                  # Print the FULL API error — the reason the action is gone:
-                  # its generic message hid exactly these details.
-                  print(e.read().decode())
+                  # Print the FULL API error — the generic action message hid
+                  # exactly these details.
+                  detail = e.read().decode()
+                  e.detail = detail
+                  print(detail)
                   raise
 
           _, body = api("POST", f"/androidpublisher/v3/applications/{PKG}/edits", b"{}")
@@ -741,8 +743,22 @@ jobs:
               # Discard the partial edit; it would expire on its own anyway.
               api("DELETE", f"/androidpublisher/v3/applications/{PKG}/edits/{edit_id}")
               raise
-          api("POST", f"/androidpublisher/v3/applications/{PKG}/edits/{edit_id}:commit")
-          print(f"committed to the internal track: versionCode {version_code}")
+          try:
+              api("POST", f"/androidpublisher/v3/applications/{PKG}/edits/{edit_id}:commit")
+              print(f"committed to the internal track: versionCode {version_code}")
+          except urllib.error.HTTPError as e:
+              if e.code != 400 or "changesNotSentForReview" not in getattr(e, "detail", ""):
+                  raise
+              # Play refuses API-initiated automatic review submission for
+              # this app (400 INVALID_ARGUMENT: "Changes cannot be sent for
+              # review automatically. Please set the query parameter
+              # changesNotSentForReview to true."). Commit without submitting
+              # the review: the release lands in Play Console as changes not
+              # sent for review until a human submits it from Publishing
+              # overview.
+              api("POST", f"/androidpublisher/v3/applications/{PKG}/edits/{edit_id}:commit?changesNotSentForReview=true")
+              print(f"committed to the internal track (NOT sent for review): versionCode {version_code}")
+              print("::notice::Play refused automatic review submission; open Play Console → Publishing overview and send the changes for review.")
           PY
 
       - name: Warn when the Play upload was skipped
