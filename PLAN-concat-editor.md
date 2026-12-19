@@ -634,6 +634,11 @@ release.
 ### 8.3 Urutan setelah slice hijau
 
 1. Perdalam Fase 1 (multi-klip, mixer audio, speed/stretch) + form UI.
+   Form edit dasar sudah ada: `frontend/src/features/generator/edit-generator.tsx`
+   (seksi collapsible di lane video) mengirim `media_edit` langsung — klip
+   berurutan (still: durasi; video: trim), audio overlay per klip, resolusi/fps,
+   lalu menampilkan hasil lewat view registry yang sama. Berikutnya: mixer
+   audio multi-bus, speed/preserve-pitch (`concat-stretch`), dan preview timeline.
 2. Konsolidasi `model-store` + `heavy` job helper + `FrameSource` (7 lane
    generator jadi sumber frame video) — baru saat ada consumer kedua.
 3. Fase 2 (STT) → Fase 3 (`concat-vision`/ort) → Fase 4 (`concat-text`).
