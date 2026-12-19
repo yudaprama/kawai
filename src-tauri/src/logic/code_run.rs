@@ -1133,7 +1133,7 @@ async fn run_stream_inner(
     });
     let model = RemoteCodeModel::new(user_id, None);
     let started = Instant::now();
-    let outcome = run_loop(
+    let mut outcome = run_loop(
         &model,
         &toolset,
         &system,
