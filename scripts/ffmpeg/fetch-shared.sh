@@ -26,12 +26,19 @@ FFMPEG_SHA256="d4d7b6936f492c0b866b1cb4a29a1bbae09d6a064b4ec4eb90c95bed7969535a"
 
 dest="${1:-ffmpeg-dev}"
 prefix="$(pwd)/$dest"
-archive="$(mktemp -t ffmpeg-shared).tar.xz"
+# Portable template: GNU mktemp (Linux CI) requires trailing X's, BSD
+# (macOS) accepts it too.
+archive="$(mktemp "${TMPDIR:-/tmp}/ffmpeg-shared.XXXXXX")"
 trap 'rm -f "$archive"' EXIT
 
 echo "fetching $FFMPEG_URL"
 curl -fsSL --retry 3 --retry-delay 2 -o "$archive" "$FFMPEG_URL"
-echo "$FFMPEG_SHA256  $archive" | sha256sum --check --status || {
+# GNU sha256sum on Linux CI; shasum on BSD/macOS.
+if command -v sha256sum >/dev/null 2>&1; then
+  echo "$FFMPEG_SHA256  $archive" | sha256sum --check --status
+else
+  echo "$FFMPEG_SHA256  $archive" | shasum -a 256 --check --status
+fi || {
   echo "sha256 mismatch for $FFMPEG_URL" >&2
   exit 1
 }
