@@ -109,7 +109,7 @@ jobs:
       # only looks cached.
 
       - name: Init submodules (recursive — bindgen needs nested LiteRT-LM headers)
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # Same dylib recipe (and cache key) as ci.yml's macos jobs: the seeder
       # links the on-device embedder, so it needs the engine dylibs.
