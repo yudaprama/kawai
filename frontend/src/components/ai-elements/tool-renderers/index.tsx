@@ -44,10 +44,12 @@ import { renderMediaVector } from "./media-vector";
 import { renderMediaWorld } from "./media-world";
 import { renderMediaRig } from "./media-rig";
 import { renderMediaVideo } from "./media-video";
+import { renderMediaEdit } from "./media-edit";
 import { renderMediaStoryboard } from "./media-storyboard";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
+  renderCodeAstEdit,
   renderCodeAstGrep,
   renderCodeEdit,
   renderCodeGlob,
@@ -180,6 +182,7 @@ const registry: Record<string, ToolRenderer> = {
   media_rig_animate: renderMediaRig,
   media_storyboard: renderMediaStoryboard,
   media_video_render: renderMediaVideo,
+  media_edit: renderMediaEdit,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)
@@ -187,6 +190,7 @@ const registry: Record<string, ToolRenderer> = {
   code_outline: renderCodeOutline,
   code_grep: renderCodeGrep,
   code_ast_grep: renderCodeAstGrep,
+  code_ast_edit: renderCodeAstEdit,
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,

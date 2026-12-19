@@ -985,9 +985,10 @@ jobs:
         working-directory: src-tauri
         run: cargo run --example monad_wallet_smoke --features monad
 
-  # ── Media lanes gate: tts + storyboard + video (per-shot motion) ──────────
-  # The three generator-lane smokes share ONE feature set (jolteon,tts), so
-  # this job pays the compile once and runs all three. Before this job existed
+  # ── Media lanes gate: tts + storyboard + video (per-shot motion) + edit ───
+  # The four generator-lane smokes share ONE feature set
+  # (jolteon,tts,media-edit), so this job pays the compile once and runs all
+  # four. Before this job existed
   # they ran nowhere: a local pass relinks the whole dev graph (minutes of
   # all-core compile per run), and the video lane is desktop-only so
   # linux-smokes' litert set does not carry it. Linux is proven for the MNN

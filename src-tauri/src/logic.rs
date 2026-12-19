@@ -780,6 +780,15 @@ pub mod bonedry;
 pub mod bonedry_tools;
 #[cfg(feature = "rootcause")]
 pub mod rootcause_tools;
+// The video-editing lane of the Generator panel: Library clips (stills held,
+// video trimmed) compose into one MP4 with optional audio overlays through the
+// in-process FFmpeg seam (`media-codec`). Desktop-only at RUNTIME
+// (`supported()` answers no on web and on mobile); the feature is what LINKS
+// FFmpeg, so the declarations are cfg-gated.
+#[cfg(feature = "media-edit")]
+pub mod media_edit;
+#[cfg(feature = "media-edit")]
+pub mod media_edit_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

@@ -210,6 +210,11 @@ rootcause-export = { git = "https://github.com/wrong-nebula/rootcause", rev = "3
 # (.glb, .png, .svg, sprite sheets) are the lane's whole surface.
 bonedry-cli = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc", default-features = false, optional = true }
 bonedry-core = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17cebe86d4c6d7d508c2ac3c9a39c2efabc", default-features = false, optional = true }
+# Video editing (`logic/media_edit.rs`, the `media_edit` tool): the in-process
+# FFmpeg seam over the vendored Concat crates. Desktop-first: the crate links
+# FFmpeg shared libraries, so the feature stays out of every Android and web
+# build until the mobile FFmpeg prefix exists (see PLAN-concat-editor.md §8.4).
+media-codec = { path = "../crates/engines/media-codec", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -368,6 +373,13 @@ rootcause = ["dep:rootcause-export"]
 # tool): rig/IK/cloth scripts to `.glb`/`.png` with an in-memory capture, so an
 # agent-authored script never writes a path. Desktop-only like `jolteon`.
 bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
+# Video editing (`logic/media_edit.rs` + the `media_edit` agent tool): trim,
+# concat and re-encode clips from the Library into one MP4 through the
+# in-process FFmpeg seam (`media-codec`). Desktop-first: it links FFmpeg
+# shared libraries and is absent from every Android and web build until a
+# mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
+# answers at runtime on top of the feature.
+media-edit = ["dep:media-codec"]
 # ── Canonical release feature sets ──────────────────────────────────────────
 # Single source of truth for every release bundler and its CI compile gate:
 # release.yml (macOS/Linux/Windows) and package.json's tauri:build:litert-office
@@ -381,11 +393,15 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # release-android omits `code` — the vendor omp-vfs existence probe calls
 # `libc::AT_EACCESS`, a glibc constant bionic does not define (android-check
 # fails on aarch64), and the Coding workspace picker is a desktop dialog, so
-# the Android catalog carries no coder and the pill is hidden. The other
-# platform difference lives inside lonkero, not here: its headless_chrome dep
-# is target-gated out of the Android graph (no Chromium executable exists in
-# the app sandbox — Chrome ships as an APK; targetSdk 29+ forbids exec from
-# writable dirs) and its openssl chain is vendored for the android target.
+# the Android catalog carries no coder and the pill is hidden. `media-edit` is
+# in NEITHER set yet: it links FFmpeg, so shipping it needs the packaging work
+# (libav* bundled beside the app) that PLAN-concat-editor.md §8.4 defers until
+# after the slice is green; the dev feature list and CI's media-smoke carry it
+# until then. The other platform difference lives inside lonkero, not here:
+# its headless_chrome dep is target-gated out of the Android graph (no
+# Chromium executable exists in the app sandbox — Chrome ships as an APK;
+# targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
+# vendored for the android target.
 release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
@@ -548,6 +564,13 @@ name = "video_smoke"
 # own `-i` duration must match the declared shot-second sum. Needs the
 # sidecar binary (scripts/ffmpeg/build-minimal.sh).
 required-features = ["jolteon", "tts"]
+
+[[example]]
+name = "media_edit_smoke"
+# Real path for the editing tool: toolset merge → media_edit → still + audio
+# overlay → MP4 (video AND audio probed back), then trim + concat of it, then
+# the refusal contracts. Links FFmpeg through media-codec (no sidecar).
+required-features = ["media-edit"]
 
 [[example]]
 name = "turn_log_report"

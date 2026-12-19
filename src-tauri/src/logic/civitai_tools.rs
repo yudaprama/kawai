@@ -1044,6 +1044,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut rig) = bonedry_tools::toolset(user_id) {
         set.merge(&mut rig);
     }
+    #[cfg(feature = "media-edit")]
+    if let Some(mut editing) = media_edit_tools::toolset(user_id) {
+        set.merge(&mut editing);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1140,6 +1144,11 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut rig = bonedry_tools::catalog_toolset();
         set.merge(&mut rig);
+    }
+    #[cfg(feature = "media-edit")]
+    {
+        let mut editing = media_edit_tools::catalog_toolset();
+        set.merge(&mut editing);
     }
     set
 }

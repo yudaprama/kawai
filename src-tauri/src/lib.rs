@@ -235,6 +235,8 @@ pub fn run() {
         commands::rootcause_generate,
         #[cfg(feature = "bonedry")]
         commands::bonedry_animate,
+        #[cfg(feature = "media-edit")]
+        commands::media_edit,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

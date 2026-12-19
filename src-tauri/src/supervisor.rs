@@ -2298,6 +2298,10 @@ fn plan_core_tools() -> Vec<&'static str> {
     tools.push(crate::logic::storyboard_tools::STORY_TOOL);
     #[cfg(all(feature = "tts", feature = "office"))]
     tools.push(crate::logic::video_tools::VIDEO_TOOL);
+    // The editing lane has no catalog row either (the catalog-seed build links
+    // no FFmpeg), so the planner learns it from this always-visible schema.
+    #[cfg(feature = "media-edit")]
+    tools.push(crate::logic::media_edit_tools::EDIT_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry

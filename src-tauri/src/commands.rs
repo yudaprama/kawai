@@ -1624,6 +1624,23 @@ pub async fn bonedry_animate(
     logic::bonedry::animate(&user_id, request).await
 }
 
+/// Auth RPC: the video-editing lane — Library clips (stills held, video
+/// trimmed) composed into one MP4 with optional audio overlays, through the
+/// in-process FFmpeg seam (`media-codec`).
+///
+/// No web route on purpose: the shipped `kawai-web` shape compiles no FFmpeg
+/// (`media-edit` is absent from its feature set), so a route would be dead
+/// code — the same deliberate two-wrappers break as `clipen_render`.
+#[cfg(feature = "media-edit")]
+#[tauri::command]
+pub async fn media_edit(
+    session: State<'_, Session>,
+    request: logic::media_edit::EditRequest,
+) -> Result<logic::media_edit::EditOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_edit::edit(&user_id, request).await
+}
+
 /// ── App self-update (Android builds; sideload + Play channels) ─────────────
 /// Public ops — the check runs at launch, possibly before sign-in (same as
 /// the desktop updater plugin). `logic::update` owns manifest + download;

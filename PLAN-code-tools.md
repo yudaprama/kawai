@@ -207,12 +207,37 @@ Keadaan per-surface:
   `importsOmitted`) dan `summary: true` pada `code_read`
   (`omp_ast::summary::summarize_code`; badan dielisi, tiap celah dilaporkan
   di `elided[]`, file tanpa grammar jatuh ke baca biasa dengan catatan).
-  Tujuh tool; dua kartu baru (`code_ast_grep`, `code_outline`) di
+  Tiga kartu (`code_ast_grep`, `code_outline`, `code_ast_edit`) di
   `tool-views/code-views.tsx`, didaftarkan di dua registry dan digate
   `registry-coverage.test.ts`. Fakta yang dipatok tes: modifier (`pub`,
   `async`, atribut) adalah bagian node — pola tanpa modifier tidak cocok —
   dan path hasil selalu relatif workspace.
-- `ast_edit` (rewrite struktural preview→resolve, pola accept omp) — belum.
+- **Codemod struktural** — ✅ `code_ast_edit` (2026-12-19). Rewrite
+  pattern→template lintas file lewat `omp_ast::search::rewrite`
+  (`ops: [{"pat", "out"}]`, 1–8 rule, `paths` file/dir default seluruh
+  workspace; naming mengikuti `ast_edit` omp upstream). Semua rule
+  di-stage terhadap TEKS ASLI tiap file (rule tidak berantai), overlap
+  antar-match di-skip, file dengan parse error di-skip UTUH dengan warning,
+  dan pattern yang gagal parse dilaporkan — bukan no-op senyap. Engine
+  hanya MERENDER (`Mode::Render`); tulis disk tetap jalur kawai
+  (snapshot pre-image → write → record, store bersama), jadi undo rail
+  memperlakukannya seperti mutasi lain dan `Mode::Write` engine tidak
+  pernah menyentuh disk. Root workspace di-kanonikalisasi sekali per
+  panggilan — `discover` meng-kanonikalisasi root walk, jadi pada prefix
+  symlink (macOS `/tmp` → `/private/tmp`) cek jail dan path display
+  membandingkan bentuk kanonik. Cap: 200 replacement (500 max), 200 file,
+  8 file diff pertama di envelope (sisanya path + count), diff per file
+  40 baris/1.500 char. Autonom: `requires_confirmation` false, `preview`
+  merender tanpa menulis. Envelope `code_ast_edit` flat: `ops`/`paths`/
+  `filesSearched`/`filesChanged`/`totalEdits`/`limitReached`/`files[]`
+  (path/op/language/edits/diff/firstChangedLine/diffTruncated/
+  diffOmitted)/`warnings`/`missingGrammars`; kartu memakai EditFileCard
+  yang sama dengan `code_edit`, rail changed-files melipatnya lewat cabang
+  `files[]` yang sama, 8 tes integrasi (rewrite lintas file, delete via
+  `out` kosong, jail + gitignore, budget `limitReached` + cap ops,
+  parse-error skip, preview tanpa tulis, undo pre-image). Loop `code_run`
+  menghitungnya tool TULIS: tidak masuk `READ_ONLY_TOOLS`, PROTOCOL
+  melarang batch-nya.
 - Git checkpoint via CLI (`git` lewat toolset cli yang ada): status/diff/
   commit + rollback edit agent per-turn; `omp-vcs` (gix) hanya bila
   fork-exec terasa.

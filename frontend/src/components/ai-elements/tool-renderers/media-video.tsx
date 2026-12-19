@@ -11,7 +11,7 @@ import { emitOpenPreview } from "@/lib/preview-bridge";
 import { fmtNum, isRecord, num, parse, str, TextCard } from "./shared";
 
 /** The finished clip, playable inline like the speech lane's audio. */
-function VideoPlayer({ fileId, name }: { fileId: string; name: string }) {
+export function VideoPlayer({ fileId, name }: { fileId: string; name: string }) {
   const { data, isLoading, error } = useFilePreview({ id: fileId, name });
   if (isLoading) {
     return <p className="text-muted-foreground font-mono text-[0.6875rem]">Loading clip…</p>;

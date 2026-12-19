@@ -1,0 +1,671 @@
+# PLAN-concat-editor.md
+
+## Ringkasan
+
+Concat (`concat/`) adalah NLE video lengkap: 24 crate, ±269.000 LOC Rust +
+78 file `.slint` (±96k LOC UI), 715 crate di lockfile. Kawai hari ini adalah
+*generator* (storyboard → MP4 satu-jalan, Ken Burns), bukan *editor*.
+Dokumen ini memetakan dependency Concat terhadap graph kawai dan menyusun
+fase adopsi kemampuan edit tanpa melanggar invariant kawai (`logic.rs` pure,
+dua wrapper, feature gate + `supported()` runtime, web lean, Android tanpa
+sidecar writable).
+
+**Crate Concat internal yang dipakai langsung (§4.1):** `concat-media` +
+`concat-core` + `concat-stretch` (Fase 1), `concat-vision` + `concat-infer`
+(Fase 3), `concat-text` (Fase 4), serta `concat-doc` + `concat-render` +
+`concat-effects` + `concat-export` (Fase 5). Selebihnya diambil sebagai
+konsep atau tidak dipakai — bukan dependency.
+
+**Keputusan yang menunggu user (gerbang fase):** apakah targetnya
+*editor penuh* (timeline + preview GPU) atau *kemampuan edit lanjutan* di
+lane Generator (trim/split/merge, captions, voice isolation, title). Plan ini
+menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
+
+---
+
+## 1. Inventaris dependency: sudah ada vs belum
+
+### 1.1 Sudah ada di kawai (reusable)
+
+| Area | Crate / lokasi kawai | Versi | Catatan |
+|---|---|---|---|
+| Decode gambar | `image` (`src-tauri/Cargo.toml:100`) | 0.25.10 | fitur jpeg/png/webp — **identik** versi Concat |
+| PNG | `png` | 0.18.1 | Concat juga pakai 0.17, keduanya kompatibel |
+| Raster 2D | `tiny-skia` (office_oxide / pdf_oxide / ragloader) | 0.12.0 | **identik** |
+| Font | `fontdb` | 0.23.0 / 0.24.0 | identik |
+| Font parser | `ttf-parser`, `ab_glyph` | 0.25.1 | identik |
+| TLS / crypto | `rustls 0.23`, `ring 0.17`, `rustls-native-certs 0.8`, `webpki-roots 0.26`, `sha2 0.10`, `base64 0.22` | — | cocok versi Concat |
+| HTTP | `ureq 3.4` (transitive) | 3.4 | Concat pakai ureq 2.12 + 3.4; hanya 2.x yang belum |
+| Umum | `serde`, `serde_json`, `toml 1.1`, `thiserror 2`, `clap 4.6`, `rayon 1.12`, `half 2.7.1`, `ndarray 0.17`, `memmap2 0.9`, `rustix`, `crossbeam-channel`, `parking_lot`, `uuid`, `glob`, `walkdir`, `dirs`, `getrandom 0.3/0.4`, `tempfile` | — | normatif sama |
+| Android/OS | `ndk 0.9`, `jni 0.22`, `ndk-context`, `windows-sys 0.61`, `objc2 0.6`, `libc` | — | sama |
+| TTS | `crates/integrations/supertonic` (MNN) + `logic/tts_tools.rs` `speech_synthesize` | — | fungsional; engine beda (bukan ONNX) — **tidak perlu diganti** |
+| Encode video | `logic/video.rs` + `logic/ffmpeg.rs` (desktop sidecar minimal) + `logic/video_encoder.rs` + `KawaiVideoEncoder.kt` (Android MediaCodec) | — | satu-jalan dari manifest storyboard |
+| Decode media | `crates/engines/knowledge/src/media.rs` shell-out ke `ffmpeg` OS | — | bukan library; gagal tanpa ffmpeg |
+| 3D/2D generator | `jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`, `rootcause`, `bonedry` | — | keunggulan kawai, tidak ada di Concat |
+| Infrastruktur | `libsql` SQLite, auth worker, office/PDF stack, agent/supervisor/tool-catalog, Loki, Tauri multi-platform, React workbench | — | tidak dimiliki Concat |
+
+> Catatan graph: `ort 2.0.0-rc.13` dan `rustfft 6.4.1` hanya muncul di
+> `pdf_oxide/Cargo.lock` — **bukan** bagian graph build kawai (fitur default
+> `pdf_oxide` tidak mengaktifkan `ort`). `tokenizers 0.23` hanya ada di lock
+> upstream LiteRT-LM / oh-my-pi, bukan graph kawai.
+
+### 1.2 Belum ada di kawai (gap)
+
+| # | Cluster | Crate yang harus masuk | Dipakai Concat untuk | Catatan kawai |
+|---|---|---|---|---|
+| 1 | **FFmpeg in-process** | `ffmpeg-the-third 6` (codec/filter/format/software-resampling/software-scaling, tanpa `libavdevice`), **butuh FFmpeg ≥7 dev libs** (`brew` / `FFMPEG_DIR`) | decode/encode semua codec, filter graph (`overlay/xfade/drawtext/...`), trim/split/speed, scale/resample | saat ini hanya sidecar minimal: encoder `libopenh264,aac`; decoder `png,pcm_s16le,aac,h264`; demuxer `image2,wav,concat,mov`; muxer `mp4`; filter `format,scale,apad,aresample,aformat,concat` |
+| 2 | **GPU compositor** | `wgpu 30`, `naga 30`, `pollster 0.4`, `ash 0.38` (linux/android), `objc2-metal 0.3.2` (macOS), `windows 0.62` Direct3D12 | preview + export compositing, shader WGSL | tidak ada pipeline GPU sama sekali di kawai |
+| 3 | **ONNX Runtime** | `ort =2.0.0-rc.13` + `ort-sys`; fitur per-OS `coreml` / `directml` / `nnapi` / `api-27` / `load-dynamic` (Intel mac) | cutout (RVM, ISNet, SlimSAM), upscale (Real-ESRGAN), voice isolation (Spleeter/DeepFilterNet), Parakeet, Kokoro, Chatterbox, Pocket TTS | bersebelahan dengan MNN (ocr-rs) — dua runtime inferensi |
+| 4 | **STT** | `whisper-rs 0.16` (+`whisper-rs-sys`; cmake; `metal` di macOS), `tokenizers 0.23`, `realfft 3.5` | auto-captions Whisper + Parakeet fast-captions | belum ada STT sama sekali di kawai |
+| 5 | **Audio playback/DSP** | `cpal 0.18` | scrubbing/preview audio, sinkron timeline | audio kawai saat ini diputar `<audio>` React saja |
+| 6 | **Text shaping/title** | `rustybuzz 0.20`, `unicode-linebreak 0.1`, `unicode-script 0.5`, `resvg 0.48` (opsional) | shaping Arab/CJK/Indic, line-break UAX#14, ikon SVG | separuhnya sudah ada (`fontdb`/`ttf-parser`/`tiny-skia`) |
+| 7 | **Engine Concat** | 24 crate internal (`concat-core`, `concat-doc`, `concat-media`, `concat-render`, `concat-export`, `concat-effects`, `concat-host`, `concat-worker`, `concat-sched`, `concat-footage`, `concat-speech`, `concat-text`, `concat-vision`, `concat-infer`, `concat-import`, `concat-log`, `concat-api`, `concat-server`, `concat-mcp`, `concat-cli`, `concat-mobile`, `concat-stretch`, `concat-corpus`, `concat`) | seluruh logika editor | yang mandiri di-vendor per fase (§4.1); sisanya konsep/tidak dipakai |
+| 8 | **API/MCP server** | `concat-api` (schema via `schemars`), `concat-server` (JSON-RPC TCP/unix + `getrandom`), `concat-mcp` (stdio) | kontrol editor dari skrip/agen | kawai punya supervisor/tools sendiri; adapter opsional |
+| 9 | **UI desktop** | `slint 1.19` (+`slint-build`), `i-slint-*`, `skia-safe`, `winit 0.30`, `wayland-*`, `rfd 0.17`, `opener`, `arboard`, `dirs 6` | window editor | **tidak diadopsi** — kawai tetap React + Tauri |
+
+### 1.3 Ketidakcocokan arsitektur (wajib dipatuhi)
+
+- **UI**: Concat = aplikasi Slint mandiri; kawai = Tauri + React. Hanya engine
+  yang diadopsi, UI timeline dibangun di React.
+- **Invariant kawai**:
+  - `logic.rs` pure; operasi stream memakai `#[serde(tag = "type")]`,
+    `StreamRegistry` + `CancellationToken`, dua wrapper (`commands.rs` +
+    `web.rs`), event terminator `finished`/`error`.
+  - Setiap tier platform = feature Cargo + predicate **runtime**
+    `supported()` (`!cfg!(feature = "web")` dst.) karena `release-android`
+    mewarisi `release-desktop` dan satu build bisa membawa `desktop` + `web`.
+  - `web` (`--no-default-features --features web`) hanya `office + graph` —
+    dependency GPU/FFmpeg/ort tidak boleh bocor ke `kawai-web`.
+  - **Tanpa sidecar.** Android tidak boleh menjalankan proses dari writable
+    storage (W^X sejak Android 10), jadi arsitektur edit tidak boleh berupa
+    subprocess: `media-codec` menaut FFmpeg **in-process**
+    (`ffmpeg-the-third`), persis seperti `concat-media` — di Android ia
+    memakai arsip FFmpeg **statis** hasil `ffmpeg-mobile.sh` (LGPL, MediaCodec
+    JNI aktif) plus MediaCodec NDK untuk AAC. Sidecar FFmpeg minimal yang
+    sekarang dipakai lane storyboard/video desktop **tidak** diperluas dan
+    tidak menjadi bagian `media-codec`; ia dihapus saat lane storyboard/video
+    pindah ke `media-codec` — penggantian langsung, bukan migrasi bertahap.
+    **Android masih pra-rilis** (belum dirilis ke pengguna), jadi tidak ada
+    kewajiban kompatibilitas: bridge MediaCodec (`KawaiVideoEncoder.kt` +
+    `video_encoder.rs`) hanya interim sampai diganti langsung FFmpeg statis
+    (opsi A, §7.1), lalu dihapus bersama `logic/video_encoder.rs` (§5.5).
+  - Aturan mesin: jangan jalankan build berat lokal; verifikasi via CI.
+- **Concurrency**: engine Concat sinkron/blocking dengan thread pool sendiri
+  (`concat-sched`, `concat-worker`); kawai memakai `tokio` + `spawn_blocking`
+  + registry stream. Integrasi = bungkus di `logic` async kawai, jangan
+  pindahkan scheduler Concat.
+- **Toolchain**: Concat pin Rust **1.95 / edition 2024**
+  (`concat/src/rust-toolchain.toml`); kawai edition 2021 dan CI memakai
+  `dtolnay/rust-toolchain@stable` (≥1.95 hari ini). Edition berlaku per-crate:
+  crate Concat yang di-vendor tetap `edition = "2024"` seperti
+  `crates/vendor/omp-edit`, sehingga build campuran edition 2021 + 2024
+  berjalan normal. Turunkan edition ke 2021 hanya bila ada target yang
+  terkunci < 1.95 — dan itu bukan mekanis (temporary scope `if let`,
+  RPIT capture, `static mut`).
+
+### 1.4 Biaya dependency per cluster (closure `Cargo.lock`)
+
+Dihitung dari closure dependency di `concat/src/Cargo.lock` dikurangi crate
+yang sudah ada di lock kawai (`src-tauri`, `crates`, `kawai-web`, `local-llm`,
+`kawai-embedding`, `kawai-tools`). Angka **tidak** aditif (closure saling
+tumpang-tindih), tapi menunjukkan biaya marginal tiap cluster:
+
+| Root crate Concat | Closure total | **Baru bagi kawai** | Putusan |
+|---|---:|---:|---|
+| `ffmpeg-the-third` | 40 | **3** | murah — wajib Fase 1 |
+| `ort` | 132 | **3** | murah — Fase 3 |
+| `whisper-rs` | 43 | **2** | murah (tapi cmake build) |
+| `concat-doc` | 77 | **4** | murah — kandidat vendor |
+| `rustybuzz` | 17 | **4** | murah — Fase 4 |
+| `realfft` | 10 | **4** | murah — Fase 2/3 |
+| `concat-text` | 45 | **5** | murah |
+| `concat-vision` | 173 | **9** | butuh ort + model |
+| `tokenizers` | 94 | **12** | sedang |
+| `cpal` | 108 | **12** | sedang |
+| `concat-media` | 129 | **16** | sedang (tarik ffmpeg) |
+| `uniffi` | 90 | **20** | **tolak** (mobile shell Concat) |
+| `wgpu` | 154 | **35** | **tunda** Fase 5 |
+| `winit` | 202 | **37** | **tolak** (UI Slint) |
+| `concat-render` | 277 | **48** | tunda Fase 5 |
+| `concat-host` | 382 | **82** | adopsi konsep, bukan crate |
+| `concat-speech` | 426 | **102** | hanya STT; TTS tidak |
+| `concat-api/server/mcp` | ~428 | **103–105** | opsional, akhir |
+| `slint` | 522 | **173** | **tolak** — pakai React/Tauri |
+
+Kesimpulan biaya: cluster terpenting justru paling murah (`ffmpeg-the-third`
++3, `ort` +3, `whisper-rs` +2, `rustybuzz` +4, `concat-doc` +4). Yang mahal
+adalah UI Slint (+173), host/API/MCP (±100 tiap satu, karena menarik
+wgpu/ort/slint sekaligus), wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
+
+---
+
+## 2. Peta fitur Concat → kondisi kawai
+
+| Fitur | Status kawai | Fase |
+|---|---|---|
+| Multi-track timeline, undo, project file | ❌ (hanya storyboard JSON/manifest) | 5 |
+| Trim/split/merge/ripple, speed ramp | ❌ | 1 |
+| Transisi/efek (100+ shader) | ❌ | 5 |
+| Auto-caption (Whisper/Parakeet) | ❌ | 2 |
+| Voice isolation, enhance/upscale, denoise | ❌ | 3 |
+| Background removal / chroma key / mask | ❌ | 3 |
+| TTS multi-voice | ✅ (`speech_synthesize`, Supertonic MNN) | — |
+| Title/shape RTL/CJK | ❌ | 4 |
+| Export H.264/AAC MP4 | ⚠️ sebagian (manifest → MP4) | 1 |
+| Record voiceover | ❌ | 4 |
+| MCP/JSON-RPC API | ⚠️ agent tools/supervisor, bukan MCP editor | 6 (opsional) |
+
+---
+
+## 3. Fase implementasi
+
+### Fase 1 — Operasi edit di lane Generator (FFmpeg in-process)
+**Tujuan:** trim, split, concat, speed, gabung audio, export multi-klip
+berbasis file Library.
+
+- **Vendor crate Concat** sebagai salinan `crates/vendor/concat-*` (pola
+  `omp-*`; §4.1–§4.2): `concat-media` + `concat-core` + `concat-stretch`
+  sebagai dasar crate baru `crates/engines/media-codec`; manifest di-inline ke
+  workspace kawai (edition tetap 2024). `ffmpeg-the-third 6`, `resvg 0.48`,
+  dan `ndk` masuk transitif — **bukan** dependency langsung workspace.
+  `media-codec` adalah satu-satunya batas FFmpeg; `logic/*` tidak menyentuh
+  FFmpeg.
+- Di-gate fitur Cargo `media-edit` yang masuk `release-desktop`,
+  `catalog-seed`, dev; **tidak** masuk `release-android` (dulu) maupun `web`.
+  `supported()` = desktop-only (`!cfg!(feature = "web") && !cfg!(target_os =
+  "android")`).
+- `logic/media_edit.rs` memanggil `media-codec` (probe, decode, filter graph
+  trim/split/concat/volume/speed, re-encode) — **in-process, tanpa spawn
+  proses**. `logic/ffmpeg.rs` (sidecar minimal) tidak disentuh oleh jalur ini
+  dan tetap melayani lane storyboard/video sampai lane itu diganti langsung
+  ke `media-codec` (§5.5); tidak ada periode dua backend permanen.
+- Op agent baru `media_edit` (flat envelope `media_edit`, `kind`-tagged),
+  didaftarkan ke `builtin.generator`; tidak confirmation-gated (lokal, gratis).
+- Backend FFmpeg di `media-codec` digerbangi **fitur** (`media-edit`), bukan
+  `cfg(target_os = "android")`, sehingga crate tetap Android-buildable: untuk
+  mengaktifkan Android nanti cukup (1) cross-build FFmpeg statis arm64
+  (port `ffmpeg-mobile.sh`), (2) `media-edit` masuk `release-android`,
+  (3) predicate `supported()` membuka Android — tanpa menulis ulang seam.
+  Hari ini predicate desktop-only dan alias Android tidak memuat fitur itu,
+  jadi build Android tetap tanpa FFmpeg. Bukti kelayakan Android:
+  `concat/src/scripts/ffmpeg-mobile.sh` + `concat/.github/workflows/mobile.yml`
+  (arsip statis PIC, API 26, MediaCodec JNI, AAC lewat `ndk::media::media_codec`).
+- UI: form edit sederhana di panel Generator + view registry
+  (`tool-views` + `tool-renderers`, gated `registry-coverage.test.ts`).
+- Verifikasi: unit test filter graph + smoke `media_edit_smoke`
+  (file fixture → trim → concat → MP4, durasi terukur), `cargo check`
+  default / `--features web` (tetap lean) / Android check (bila shared
+  berubah).
+
+**Risiko:** build C FFmpeg 7 di macOS/Linux/Windows CI; aturan AGENTS.md
+melarang build berat lokal — semua verifikasi FFmpeg via CI.
+
+### Fase 2 — Captions (STT on-device)
+- Dep: `whisper-rs 0.16` (+ `metal` di macOS) — **atau** `ort` + Parakeet
+  via `concat-infer` (pilih satu, lihat §7.2 #4); `tokenizers 0.23` hanya bila
+  jalur Parakeet dipilih; `realfft 3.5` untuk isolasi suara (Fase 3).
+  `concat-speech` tidak di-vendor (menarik `concat-host`/worker/log).
+- Crate `crates/engines/media-speech` (atau perluas `tts_tools`) dengan
+  model downloader memakai pola yang ada (`kawai-http-client`,
+  sha256-verify, cache di `<data_root>/models`, mirror + fallback upstream).
+- Op `media_caption` (envelope `media_captions`: segmen `{start,end,text}`),
+  plus impor SRT/VTT ke office Library sebagai dokumen.
+- Feature gate `captions`; runtime predicate `!cfg!(feature = "web")` dan
+  platform (Android opsional — model 77–490 MB diunduh terpisah).
+- UI: tombol "Captions" di panel video, preview list segmen.
+
+### Fase 3 — Vision/Speech AI (ONNX Runtime)
+- **Vendor** `concat-vision` (+ `concat-infer`) bersama `concat-core` +
+  `concat-doc`; `ort =2.0.0-rc.13` (+ `ort-sys`) masuk transitif lewat fitur
+  `infer`, fitur per-OS (`coreml`, `directml`, `nnapi`, `api-27`,
+  `load-dynamic` Intel mac) mengikuti manifest `concat-vision`/`concat-infer`.
+  Catatan versi: `concat-vision` memakai `png 0.17` (kawai 0.18.1) — biarkan
+  Cargo memuat keduanya atau samakan ke 0.18.
+- **Model store kawai** tetap dipakai untuk unduhan model (manifest mengikuti
+  `models/manifest.toml` Concat: id, file, bytes, sha256, upstream). Model:
+  cutout person/object/brush, enhance-upscale, spleeter
+  vocals/accompaniment, DeepFilterNet.
+- Ops: `media_cutout` (mask PNG/alpha), `media_enhance` (upscale), 
+  `media_isolate` (vokal/akompanimen WAV). Semua agent tools di
+  `builtin.generator`, `produces() = ["fileId"]`.
+- **Gate**: `supported()` runtime; `web` build tidak boleh mengompilasi ort.
+- Risiko: MNN + ORT berdampingan (ukuran APK, waktu build), `ort-sys`
+  download binaries vs `ORT_LIB_LOCATION` (lihat solusi Concat untuk Windows
+  CPU build & Intel Mac `load-dynamic`).
+
+### Fase 4 — Titles & text renderer
+- **Vendor langsung `concat-text`** (standalone: hanya `fontdb 0.23`,
+  `rustybuzz 0.20`, `ttf-parser 0.25`, `memmap2 0.9`, `unicode-bidi 0.3`,
+  `unicode-linebreak 0.1`, `unicode-script 0.5`, `tiny-skia 0.12`, `png 0.18`
+  — semuanya sudah ada di kawai atau +5 crate baru). Tidak ada dependensi
+  crate Concat internal; salin ke `crates/vendor/concat-text`, manifest
+  di-inline, edition tetap 2024.
+- Bungkus tipis `crates/engines/media-title` di atas `vendor/concat-text`:
+  shaping/layout/wrap UAX#14/raster PNG transparan, reuse font system office
+  (fontdb). `<canvas>` kawai tidak perlu re-implement.
+- Op `media_title` → PNG di office Library; opsi `record` voiceover
+  (`cpal` input, Fase 4b) dengan envelope `media_voiceover`.
+- UI: editor teks judul di panel Generator + preview PNG.
+
+### Fase 5 — GPU compositor & timeline (opsional, butuh keputusan user)
+- **Vendor** `concat-doc` (standalone: serde + rustix macOS; model project,
+  transaksi, undo) + `concat-core`; untuk render/preview: `concat-render`
+  (wgpu/naga/half/ash/objc2-metal/windows), `concat-effects` (manifest efek
+  WGSL), `concat-export`. Dep baru: `wgpu 30`, `naga 30`, `pollster 0.4`,
+  `ash`, `objc2-metal`, `windows 0.62`, `cpal 0.18`.
+- `crates/engines/media-compose` = seam kawai di atas vendor (compositor +
+  shader WGSL); `logic` tetap pure, stream frame lewat `StreamRegistry`.
+- Preview layer di React (canvas/WebGPU atau frame stream via
+  `StreamRegistry`), audio sync `cpal 0.18`.
+- Gate keras: `supported()` = `!cfg!(feature = "web")`; build web tetap tanpa
+  wgpu; Android harus lolos `cargo ndk check` + uji perangkat.
+- Ini adalah lompatan terbesar (setara "NLE di dalam kawai"); jangan mulai
+  sebelum Fase 1–4 stabil dan user meminta eksplisit.
+
+### Fase 6 — API/MCP (opsional)
+- Bila editor perlu dikendalikan agen eksternal: adapter tipis di atas
+  `logic` kawai (bukan `concat-server`), atau `concat-mcp` bila memakai
+  engine Concat langsung. Tidak menyentuh UI.
+
+---
+
+## 4. Alternatif integrasi (untuk dicatat)
+
+| Opsi | Deskripsi | Pro | Kontra |
+|---|---|---|---|
+| **A. Vendor crate terpilih** | Ambil `concat-core/doc/media/render/export/effects/sched` sebagai crate vendored; tulis ulang host di `logic/` | Paling bersih mengikuti arsitektur kawai | ±40–60% LOC Concat (Slint, mobile, MCP) terbuang; sinkronisasi upstream |
+| **B. Sidecar `concat-cli serve`** | Jalankan engine Concat sebagai proses lokal, kendali via JSON-RPC (`concat-server`) | Prototipe cepat | Desktop-only; Android tidak bisa (aturan no-sidecar-writable); binary besar |
+| **C. Incremental (rekomendasi)** | Fase 1–4 di atas; vendor crate Concat internal yang mandiri (mis. `concat-media`, `concat-text`, `concat-vision`) dan tulis seam tipis di `logic/` | Ringan, per-fase terverifikasi, mematuhi semua invariant; tidak menulis ulang codec/shaping | Tidak langsung dapat timeline/preview GPU |
+
+### 4.1 Crate Concat yang dipakai langsung (vendored) vs tidak
+
+Jawaban eksplisit: **ya, sebagian** — bukan engine Concat utuh, bukan pula
+nol. Vendor dibatasi ke crate yang mandiri (dependensi internal sedikit/nol)
+dan sesuai fase; sisanya konsep atau tidak dipakai.
+
+| Crate Concat | LOC Rust | Dependensi internal | Dipakai langsung? | Fase / alasan |
+|---|---:|---|---|---|
+| `concat-text` | 8.320 | — (nol) | ✅ **vendor** | Fase 4 — shaping/wrap/raster; `fontdb`/`ttf-parser`/`tiny-skia`/`png` sudah ada |
+| `concat-media` | 19.249 | `concat-core`, `concat-stretch` | ✅ **vendor** | Fase 1 — satu-satunya crate yang tahu FFmpeg; Decoder/Encoder/probe/hardware/peaks/samples/svg/AAC Android |
+| `concat-core` | 5.889 | std-only | ✅ **vendor** | ikut `concat-media`/`concat-vision`/`concat-doc` (`Frame`, `Rational`, `FrameRate`, `Halt`) |
+| `concat-stretch` | 727 | build `cc` (Bungee C++20 + PFFFT) | ✅ **vendor** | ditarik `concat-media` — speed change tanpa ubah pitch |
+| `concat-vision` | 7.123 | `concat-core`, `concat-doc`; `ort` opsional (`infer`) | ✅ **vendor** | Fase 3 — mask/stroke/segment/enhance/apply; `png 0.17` vs 0.18 kawai |
+| `concat-infer` | 348 | `concat-vision` (`infer`) | ✅ **vendor** | Fase 3 — satu tempat buka model ORT (CoreML/DirectML/NNAPI/load-dynamic) |
+| `concat-doc` | 23.086 | — (`serde`, `rustix` macOS) | ✅ **vendor** | Fase 5 — model project/timeline, transaksi, undo (standalone) |
+| `concat-render` | 13.547 | `concat-core`/`concat-doc` (cek saat mulai) | ⏸ **Fase 5** | compositor GPU (wgpu/naga) |
+| `concat-effects` | 8.244 | manifest efek WGSL | ⏸ **Fase 5** | ikut render |
+| `concat-export` | 9.089 | — | ⏸ **Fase 5** | ikut render/timeline |
+| `concat-import`, `concat-footage` | 3.299 / 8.668 | `concat-core`/`doc` | ❌ | auto-edit/beat/impor — ikut timeline; kawai impor lewat office store |
+| `concat-speech` | 17.824 | `concat-host`, `worker`, `media`, `log`, `core`, `vision`, `infer` | ❌ **tidak** | monolitik + host; port `transcribe.rs` (whisper-rs) atau pakai `ort`/Parakeet; TTS tetap Supertonic |
+| `concat-sched`, `concat-worker` | 3.917 / 1.158 | `worker` → `concat-core` | ❌ konsep | tokio `spawn_blocking` + cancel/registry kawai |
+| `concat-host` | 30.686 | seluruh app + `ureq 2`, `cpal` | ❌ **tidak** | app host/state Slint; kawai punya `kawai-http-client` + Tauri |
+| `concat-api`, `concat-server`, `concat-mcp`, `concat-cli` | 9.811 / 2.782 / 3.309 / 668 | app/engine | ❌ (Fase 6 opsional) | kawai punya tool registry/agent; adapter tipis bila perlu |
+| `concat-mobile` | 3.345 | `uniffi`, `ndk`, `jni` | ❌ **tolak** | kawai Tauri Android + JNI native |
+| `concat-log`, `concat-corpus` | 2.696 / 7.413 | — | ❌ **tolak** | logging kawai (`tracing`/Loki); corpus = fixture test |
+| `concat` (app + Slint UI) | — | `slint`, `winit`, `skia-safe` | ❌ **tolak** | UI tetap React + Tauri |
+
+Mekanik vendor untuk baris ✅: salin crate ke `crates/vendor/concat-*` dengan
+manifest milik kawai — inline `version.workspace`/`deps.workspace`, hapus
+`[lints] workspace`, arahkan `concat-*` sibling ke path vendored kawai, pakai
+dependensi workspace kawai; jangan bawa manifest workspace Concat. Edition
+tetap `2024` selama semua surface memakai toolchain ≥1.95 (pola
+`crates/vendor/omp-*`). Versi yang sudah cocok dipertahankan (`image`,
+`tiny-skia`, `fontdb`, `ttf-parser`, `png 0.18`, `memmap2`, `serde`, `half`).
+Pin upstream (`concat` @ `08b59d72020972f5a4b31b2aa9c2ca268c5fdb25`,
+`main`, package version `0.2.14`) dicatat di header provenance +
+`scripts/concat-vendor.lock`, dengan resync script ala `omp-resync.sh`
+(§4.3).
+
+### 4.2 Copy-vendor vs submodule + path dep
+
+**Putusan: copy-vendor** (pola `crates/vendor/omp-*`), bukan submodule.
+
+| Aspek | Copy-vendor (`crates/vendor/concat-*`) | Submodule + path dep |
+|---|---|---|
+| Manifest | Milik kawai: `workspace = true` di-inline, `[lints]` dibuang, dep bisa diselaraskan (`png`, `resvg`, `ndk`), dep tak terpakai bisa dibuang | Milik upstream; terikat `[workspace.dependencies]`, `[workspace.lints]`, `rust-version = 1.95`, resolver 3 milik Concat |
+| Patch kawai | Langsung di tree; terlihat di review/test | Harus lewat fork branch (`yudaprama/concat` `kawai/core`) atau wrapper crate — Cargo `[patch]` tidak berlaku untuk path dep |
+| Footprint | Hanya 3 crate Fase 1 (≈26k LOC), +3 Fase 3/4, +4 Fase 5 | Seluruh repo: 24 crate / 269k LOC + 78 `.slint` (butuh sparse-checkout) |
+| CI | Tidak berubah — job yang parse manifest sudah jalan | Setiap job yang build harus menambah `git submodule update --init concat` (dan akses repo `jub0t/concat`); `concat/` saat ini clone lokal, belum submodule kawai |
+| Upstream sync | Eksplisit via lock + resync script (diff + re-apply header, `--check` di CI bila perlu) | Bump pointer 1 commit; tapi rawan drift versi manifest |
+| Edition 2024 | Tetap 2024 (toolchain stable ≥1.95) atau bisa diturunkan per-crate bila perlu | Terpaksa 2024 + MSRV 1.95 |
+| Kapan menang | Kode diadaptasi ke seam kawai (semua fase di sini) | Hanya bila ingin tracking upstream tanpa patch sama sekali, atau seluruh Concat menjadi fork jangka panjang (pola `crates/lonkero`, `crates/NeuroSploit`: own `.git`, workspace-excluded) |
+
+### 4.3 Skrip resync (pola `omp-resync.sh`)
+
+Kontrak sama dengan `crates/vendor/omp-*`: **vendor = upstream @ pin +
+`patches/concat/<crate>/**`**, kecuali `Cargo.toml` yang milik kawai dan tidak
+pernah ditimpa script.
+
+- `scripts/concat-vendor.lock`: `CONCAT_REPO="https://github.com/jub0t/concat"`,
+  `CONCAT_REF`/`CONCAT_SHA` = full SHA `08b59d7…` (repo Concat tidak bertag —
+  pin selalu commit), label versi `0.2.14` dari workspace `Cargo.toml`.
+- `scripts/concat-resync.sh` mode:
+  - `--check` (default) — rebuild expected tree dari `git archive` pin +
+    patch series, diff vs `crates/vendor/concat-*`; tanpa cargo, exit 1 saat
+    drift.
+  - `--ref <sha>` — bangun semua expected dulu (patch ditolak gagal sebelum
+    tree diganti), salin, tulis ulang header provenance + lock; `--force` untuk
+    tree kotor.
+  - `--emit-patches` — diff tree vendor saat ini vs upstream (di luar
+    `Cargo.toml`) → `patches/concat/<crate>/<file>.patch`.
+  - `--manifests` — bandingkan key dependency manifest upstream vs manifest
+    kawai (flag drift saat upstream menambah/menghapus dep).
+- `--src` default ke checkout `./concat` (upstream = `src/crates/<crate>`),
+  atau cache blobless di `~/.cache/kawai/concat` seperti omp.
+- Peta crate: `concat-core`, `concat-stretch`, `concat-media` (Fase 1),
+  `concat-vision`, `concat-infer` (Fase 3), `concat-text` (Fase 4),
+  `concat-doc` (Fase 5) — masing-masing upstream `src/crates/<crate>`.
+- Karena vendor tinggal di submodule `crates/` (`crates/vendor/concat-*`),
+  resync menghasilkan dua commit: tree vendor di repo `crates`, patch + lock +
+  skrip di repo kawai — sama seperti omp. Awalnya patch series untuk baris ✅
+  bisa kosong (manifest saja sudah terpisah); begitu ada adaptasi kode
+  (Android/seam), edit di vendor lalu `--emit-patches` agar `--check` hijau.
+
+---
+
+## 5. Efisiensi dependency & reuse antar lane
+
+Prinsip: **jangan tambah dependency per fitur.** Kawai sudah punya 7 lane
+generator 3D/2D yang semuanya bermuara ke `fileId` di office Library; jadikan
+mereka *sumber frame* untuk video/edit, dan satukan primitif media yang
+sekarang tersebar.
+
+### 5.1 Satu pipeline frame: lane generator = sumber untuk video
+
+- Sekarang `storyboard.rs` hanya mengenal `ShotSource = Image | Model | Script`
+  (imageLibrary atau Jolteon), dan `motion.rs` hanya `kenburns | pose | orbit`.
+  Artinya 7 lane kawai (`jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`,
+  `rootcause`, `bonedry`) + `civitai` + `office` **tidak bisa** jadi bahan
+  video kecuali lewat jalur khusus.
+- Generalisasi jadi satu registry `FrameSource`: resolusi `fileId` → frame
+  RGBA (atau stream frame), lalu satu set `Transform` (zoom/pan/rotate/
+  overlay/opacity) dan satu encoder. `kenburns` tidak lagi khusus gambar;
+  `pose`/`orbit` tinggal source jolteon. Dampak: semua lane 3D/2D langsung
+  menjadi shot video **tanpa dependency baru** — ini reuse terbesar kawai ↔
+  concat.
+- `motion.rs`/`video.rs` tidak perlu tahu engine: cukup
+  `source.render(t, fps) -> RgbaFrame`.
+
+### 5.2 Tabel reuse: fitur Concat → pakai milik kawai
+
+| Kebutuhan | Jangan adopsi | Pakai yang sudah ada |
+|---|---|---|
+| TTS multi-voice | `concat-speech` TTS + ort (Kokoro/Chatterbox/Pocket) | `speech_synthesize` + Supertonic MNN — satu TTS sudah cukup |
+| 3D/model generation | (Concat tidak punya) | `jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`, `rootcause`, `bonedry` |
+| Document / timeline | `concat-doc` untuk lane generator; host/UI Slint | `StoryboardManifest` v2 (shots = klip) untuk lane Generator; Fase 5 vendor `concat-doc` + `concat-core` (closure +4, standalone) untuk transaksi/undo/timeline |
+| Scheduler / worker / cancel | `concat-sched`, `concat-worker` | `tokio::spawn_blocking` + `CancellationToken` + `StreamRegistry` + `RunGuard`; bungkus jadi satu helper job |
+| HTTP + downloader model | `concat-host` (ureq 2 + rustls/ring sendiri) | `kawai-http-client` (PQ TLS, reqwest 0.13) + pola `ensure_models` yang ada → jadikan satu `model-store` |
+| Text raster/shaping | — (`concat-text` di-vendor, bukan ditulis ulang) | vendor `concat-text` di atas `tiny-skia 0.12`, `fontdb`, `ttf-parser` yang sudah ada (tambah `rustybuzz`/`unicode-*`) |
+| Image decode / PNG | — | `image 0.25.10`, `png 0.18.1` — versi identik |
+| Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process menggantikan sidecar minimal desktop + shell-out `knowledge/media.rs`; Android nanti memakai backend FFmpeg statis yang sama (opsi A, §7.1) — **tanpa sidecar**, bridge MediaCodec dihapus (§5.5) |
+| OCR / vision | `concat-vision` + ort untuk semua | OCR tetap MNN (`rust-paddle-ocr`); vendor `concat-vision` + `concat-infer` hanya untuk matting/upscale/isolate |
+| Preview / efek / UI | `slint`, `skia-safe`, `winit`, `wayland`, `arboard` | React + Tauri; `wgpu`/`naga` hanya Fase 5 |
+| API / MCP | `concat-api/server/mcp` | agent tool registry + supervisor kawai; wrapper tipis bila perlu |
+| Android | `uniffi`, `concat-mobile` | Tauri Android + JNI; `KawaiVideoEncoder.kt` hanya interim sampai FFmpeg statis (opsi A) menggantikannya |
+
+### 5.3 Konsolidasi bertahap (mulai saat consumer kedua ada)
+
+Hanya `media-codec` yang dikerjakan di slice pertama Fase 1; empat sisanya
+menunggu consumer kedua agar refactor tidak mendahului fitur:
+
+1. **`media-codec`** — satu crate pembungkus codec untuk semua, semuanya
+   in-process: `logic/ffmpeg.rs` (sidecar minimal desktop — dihapus saat
+   switch-over), `logic/video_encoder.rs` (MediaCodec Android interim — dihapus
+   saat Android pindah langsung ke FFmpeg statis),
+   `crates/engines/knowledge/src/media.rs` (sekarang shell-out `ffmpeg` OS).
+   Inti codec = vendor `concat-media` (+ `concat-core`, `concat-stretch`) —
+   `ffmpeg-the-third` transitif, tanpa subprocess (§5.5). Satukan
+   `rgba_to_i420`, WAV stitcher, probe/durasi. Satu dependency membayar tiga
+   jalur sekaligus.
+2. **`model-store`** — satu manifest (id, file, bytes, sha256, upstream,
+   family) + cache `<data_root>/models` + tulis atomik `.part` → rename.
+   Sekarang ada empat pola terpisah: `supertonic::models::ensure_models`,
+   `crates/foundation/vision` `ensure_models`, `kawai-embedding` /
+   `local-llm` (`kawai_paths::model_candidates`). Model baru (whisper, cutout,
+   Real-ESRGAN, DeepFilterNet) cukup satu baris manifest.
+3. **`heavy` job helper** — satu fungsi job blocking dengan cancel/progress/
+   budget; dipakai 12 file `logic/*` yang sudah `spawn_blocking`
+   (jolteon, sculta, clipen, hullyeah, caulker, rootcause, bonedry, motion,
+   manimgx, tts) + encode video + ort/whisper.
+4. **`frame` primitives** — tipe `RgbaFrame` + crop/scale/overlay/alpha/I420;
+   saat ini tersebar di `ffmpeg.rs`, `motion.rs`, `video_encoder.rs`, `image`.
+5. **`audio` primitives** — baca/tulis/mix/resample WAV; dipakai TTS, storyboard,
+   video, voiceover.
+
+### 5.4 Aturan versi & runtime (hindari duplikasi)
+
+- **Satu HTTP stack**: `reqwest 0.13` via `kawai-http-client`. Jangan bawa
+  `ureq 2`/`rustls` milik `concat-host`; kawai sudah punya `ureq 3.4`.
+- **Versi yang sudah cocok, pertahankan**: `image 0.25.10`, `png 0.18.1`
+  (tolak `png 0.17` Concat), `tiny-skia 0.12.0`, `fontdb 0.23/0.24`,
+  `ttf-parser 0.25.1`, `rustls 0.23`, `half 2.7.1`, `ndarray 0.17.2`,
+  `memmap2 0.9.11`, `sha2 0.10`, `base64 0.22`, `ureq 3.4`. Jangan turunkan
+  `rfd` ke 0.17 (kawai 0.18) dan jangan tambah `slint/winit/wayland`.
+- **Satu runtime per job** (tabel keputusan):
+  | Job | Runtime | Catatan |
+  |---|---|---|
+  | LLM + embedding | LiteRT-LM / EG2 | sudah ada |
+  | OCR + TTS | MNN (`ocr-rs`, Supertonic) | sudah ada — **TTS baru tidak perlu** |
+  | Matting, upscale, voice isolation | ORT (`ort`) | baru, hanya untuk cluster ini |
+  | STT / captions | **pilih satu**: `whisper-rs` (multilingual, cmake+Metal) **atau** Parakeet via `ort` (EN+EU, tanpa build C baru) | jangan dua-duanya |
+- **Feature gate tiap cluster** (`media-edit`, `captions`, `onnx-vision`,
+  `media-title`) + predicate `supported()` runtime; semuanya **tidak** masuk
+  `web`. Toolchain: biarkan crate vendored pada edition 2024 (`omp-edit`
+  sudah begitu) — turunkan ke 2021 hanya bila MSRV < 1.95 benar-benar
+  dibutuhkan.
+
+### 5.5 Tanpa sidecar — satu seam, backend in-process
+
+Aturan arsitektur (bukan preferensi): **tidak ada subprocess di jalur edit.**
+Android 10+ melarang eksekusi binary dari writable storage, jadi sidecar hanya
+mungkin di desktop — persis asimetri yang membuat lane video sekarang punya
+dua implementasi. `media-codec` menghapus asimetri itu dengan menaut codec
+in-process di semua platform yang didukung:
+
+| Backend `media-codec` | Platform | Isi |
+|---|---|---|
+| `FfmpegBackend` (vendor `concat-media`) | desktop sekarang; Android nanti (**satu-satunya** backend di sana) | `ffmpeg-the-third` → libavformat/libavcodec/libavfilter/libswscale/libswresample in-process; filter graph, decode/encode, mux |
+| `MediaCodecBackend` (yang sudah ada) | Android pra-rilis (interim) | `logic/video_encoder.rs` + `KawaiVideoEncoder.kt` (MediaCodec AVC/AAC via JNI) — lane storyboard/video Android sekarang; **bukan** bagian `media-codec`, dihapus saat swap ke FFmpeg statis |
+
+Konsekuensi yang harus dijaga:
+
+- `media-codec` **tidak** memanggil `std::process::Command` dan tidak
+  bergantung pada `scripts/ffmpeg/out/ffmpeg`; binary sidecar tidak ikut
+  bundel baru.
+- FFmpeg digerbangi fitur (`media-edit`), bukan `cfg(target_os)`; di Android
+  nanti `FFMPEG_DIR` menunjuk prefix hasil cross-build statis (pola
+  `ffmpeg-mobile.sh`), bukan `pkg-config` host.
+- `web` tidak pernah menautnya (`--no-default-features --features web`).
+- **Tanpa migrasi (Android masih pra-rilis).** Tidak ada dual-backend
+  permanen atau lapisan kompatibilitas:
+  - Desktop: sidecar lama (`logic/ffmpeg.rs` + `scripts/ffmpeg/`) tetap
+    melayani lane storyboard/video sampai lane itu **diganti langsung** oleh
+    `media-codec`; switch-over menghapus sidecar, `scripts/ffmpeg/`, dan cache
+    CI-nya.
+  - Android: belum dirilis ke pengguna → tidak ada yang bergantung pada
+    `KawaiVideoEncoder.kt`. Saat FFmpeg statis masuk, lane storyboard/video
+    Android dan `media-edit` langsung memakai `media-codec`; bridge Kotlin +
+    `video_encoder.rs` + `rgba_to_i420` dihapus, bukan dipertahankan
+    berdampingan.
+- Verifikasi Android-buildable yang murah hari ini: `cargo check -p
+  media-codec` di host desktop (kode tidak boleh berisi `cfg(desktop)` yang
+  menyembunyikan API), plus gate CI arm64 terpisah (cross-build FFmpeg +
+  `cargo ndk check -p media-codec`) saat fase Android dimulai — bukan di
+  setiap push.
+
+### 5.6 Dampak ke fase
+
+- **Fase 1**: `media-codec` (vendor `concat-media` + `concat-core` +
+  `concat-stretch`) menggantikan sidecar + shell-out → satu dependency
+  (`ffmpeg-the-third` transitif, +16 crate closure termasuk 3 internal) membayar
+  edit, knowledge decode, dan video export.
+- **Fase 2**: tetapkan SATU jalur STT (whisper-rs vs Parakeet/ort); pakai
+  `model-store` untuk model whisper. `concat-speech` tidak di-vendor.
+- **Fase 3**: vendor `concat-vision` + `concat-infer` untuk matting/upscale/
+  isolate; TTS tetap Supertonic; `model-store` untuk model ONNX.
+- **Fase 4**: vendor `concat-text` langsung (nol dependensi internal) di atas
+  `tiny-skia`/`fontdb` yang sudah ada; reusable ke office.
+- **Fase 5**: vendor `concat-doc` + `concat-core` + `concat-render` +
+  `concat-effects` + `concat-export`; baru tambah `wgpu`/`naga` (+35 crate) +
+  `cpal` (+12); tetap `supported()`-gated dan tidak masuk `kawai-web`.
+
+---
+
+## 6. Checklist verifikasi per fase
+
+- `cargo check` (default desktop) — axum tidak ikut
+- `cargo check --features web` — `web` tetap lean, tanpa FFmpeg/ort/wgpu
+- `cargo check --features release-desktop,web` (kombinasi campuran)
+- `cargo ndk -t arm64-v8a -P 24 check --features release-android` bila kode
+  shared/Android berubah (alias ini **tidak** memuat `media-edit`, jadi build
+  Android tidak menaut FFmpeg)
+- **Gate tanpa sidecar**: `media-codec` tidak boleh memuat
+  `std::process::Command`/`tokio::process` (grep di CI) dan tidak membaca
+  `scripts/ffmpeg/out/ffmpeg`; FFmpeg hanya lewat `ffmpeg-the-third`
+  in-process
+- **Android-buildable**: `media-codec` tidak menyembunyikan API di balik
+  `cfg(desktop)`/`cfg(target_os = "macos")`; `cfg(target_os = "android")`
+  hanya sah di kode platform codec (mis. `concat-media/src/audio/android_aac.rs`
+  atau bridge MediaCodec), bukan di seam `media-codec`
+- `bun run build` + `bun run typecheck` untuk perubahan frontend
+- smoke khusus: `media_edit_smoke`, `media_caption_smoke`,
+  `media_cutout_smoke`, `media_title_smoke`
+- `registry-coverage.test.ts` untuk tiap view envelope baru
+- CI matrix: FFmpeg 7 dev libs + cmake + Rust ≥1.95 di semua runner; build
+  berat hanya di CI (aturan AGENTS.md).
+
+## 7. Keputusan & pertanyaan terbuka
+
+### 7.1 Sudah diputuskan
+
+- **Android nanti = opsi A (FFmpeg statis in-process).** Port
+  `ffmpeg-mobile.sh` (FFmpeg 8.1.4, statis + PIC, API 26, `--enable-jni
+  --enable-mediacodec`, tanpa program/doc/lib eksternal, `-Wl,-z,
+  max-page-size=16384` untuk halaman 16 KB) → prefix `FFMPEG_DIR` arm64 →
+  `media-edit` masuk `release-android`. Paritas penuh (trim/split/concat/
+  speed/filter/title) dari engine yang sama; encoding tetap memakai silicon
+  ponsel lewat MediaCodec JNI. Opsi B (perluas bridge MediaCodec) tidak
+  dipilih: tiap kemampuan edit butuh implementasi Kotlin/JNI kedua, perilaku
+  bergantung codec perangkat, tanpa filter graph. **Android masih pra-rilis →
+  tanpa migrasi/kompatibilitas**: `KawaiVideoEncoder.kt` hanya interim sampai
+  penggantian langsung ke FFmpeg statis, lalu dihapus bersama
+  `video_encoder.rs`. Ukur delta ukuran APK
+  di gate Android (job terpisah + cache, bukan tiap push); tinjau ulang hanya
+  bila melewati anggaran ukuran. **Eksekusi tetap setelah slice desktop
+  hijau.**
+
+### 7.2 Masih terbuka (butuh keputusan user)
+
+1. Scope: *kapabilitas edit di Generator* (Fase 1–4) atau *NLE penuh*
+   (termasuk Fase 5 timeline + preview GPU)?
+2. Model AI (cutout/captions/voice) diunduh on-demand seperti Concat —
+   sumber mirror (repo kawai) atau HuggingFace langsung?
+3. Toolchain: apakah kawai boleh mengikuti stable (≥1.95) dengan crate
+   vendored tetap `edition = "2024"` (rekomendasi, seperti `omp-*`), atau ada
+   target yang butuh MSRV < 1.95 sehingga crate harus diturunkan ke 2021?
+4. STT: `whisper-rs` (multilingual, build cmake + Metal) atau Parakeet via
+   `ort` (EN+EU, tanpa build C baru; ort sudah masuk untuk Fase 3)?
+5. Konsolidasi: `media-codec` masuk slice pertama Fase 1; `model-store` +
+   `heavy` job helper + `frame`/`audio` ditunda sampai consumer keduanya ada
+   (rekomendasi §8). Setuju?
+
+---
+
+## 8. Mulai dari mana: slice tipis Fase 1 dulu
+
+Jawaban "apa dulu": **satu slice vertikal tipis Fase 1** yang membuktikan
+risiko terbesar lebih dulu (vendoring + `concat-media` + FFmpeg 7 dev libs
+terkompilasi di CI). Belum menyentuh STT/ort/text/wgpu, timeline, Android
+FFmpeg, maupun konsolidasi selain `media-codec`.
+
+### 8.1 Putusan gerbang untuk slice pertama
+
+1. **Scope:** Fase 1 saja — edit mp4 dari file Library (trim/split/concat/
+   speed/gabung audio). Fase 2–5 menunggu slice ini hijau.
+2. **Android:** desktop dulu. `media-edit` belum masuk `release-android`;
+   `supported()` menjawab `false` di Android dan `web` (`!cfg!(target_os =
+   "android") && !cfg!(feature = "web")`). Android tetap jalur MediaCodec.
+3. **Toolchain:** CI stable (≥1.95); crate vendored tetap `edition = "2024"`.
+
+### 8.2 Langkah eksekusi (satu PR draft, verifikasi via CI)
+
+Status: langkah 1–7 ✅ ditulis (verifikasi build berat lewat CI). Yang
+terverifikasi lokal: `scripts/concat-resync.sh --check` dan `--manifests`,
+`cargo metadata` di kedua workspace, `cargo check -p concat-core`, `cargo
+check` (default) + `cargo check --features web` di `src-tauri`, `bun run build`
+dan `registry-coverage.test.ts`. Yang diverifikasi CI: `cargo check --features
+media-edit` (linux-check) dan `media_edit_smoke` (media-smoke), keduanya dengan
+FFmpeg shared pinned dari `scripts/ffmpeg/fetch-shared.sh`.
+
+`media-edit` sengaja BELUM masuk `release-desktop`/`release-android`/`web`:
+membundel libav* ke aplikasi (macOS `Contents/Frameworks` + rpath, Linux
+`$ORIGIN/lib`, Windows DLL di samping exe) adalah gate berikutnya (§8.4),
+dan release tidak boleh menaut FFmpeg tanpa membawanya. Dev
+(`scripts/tauri.sh`) memuat fiturnya.
+
+1. `scripts/concat-vendor.lock` + `scripts/concat-resync.sh` (mode `--check`,
+   `--ref`, `--emit-patches`) → `crates/vendor/concat-core`,
+   `concat-stretch`, `concat-media` @ `08b59d7…`; payload map crate → upstream
+   `src/crates/<crate>`.
+2. Manifest kawai-owned (edition 2024, inline workspace, tanpa `[lints]`) +
+   daftarkan ketiga crate di workspace `crates/Cargo.toml` (member/path dep).
+3. **Buktikan FFmpeg 7 di CI:** job/step install FFmpeg ≥7 dev libs (cache) +
+   `cargo check -p concat-media` / `cargo check -p media-codec`. Build berat
+   hanya di CI (aturan AGENTS.md); lokal cek `pkg-config --modversion
+   libavcodec` dulu.
+4. `crates/engines/media-codec` minimal: `probe`, `trim`, `concat`, `encode`
+   (cukup untuk satu op).
+5. `logic/media_edit.rs` + `logic/media_edit_tools.rs`: op + tool `media_edit`
+   (`builtin.generator`, flat envelope `kind: "media_edit"`,
+   `produces() = ["fileId"]`, feature `media-edit`, `supported()` desktop-only,
+   tanpa confirmation gate, tidak masuk `web`).
+6. `src-tauri/examples/media_edit_smoke.rs` di CI: fixture PNG/WAV Library →
+   trim + concat → MP4, durasi terukur (pola `video_smoke`).
+7. View minimal `media-edit.tsx` di `tool-views` + `tool-renderers` dengan
+   fixture envelope hasil tool nyata; `registry-coverage.test.ts` hijau.
+
+### 8.3 Urutan setelah slice hijau
+
+1. Perdalam Fase 1 (multi-klip, mixer audio, speed/stretch) + form UI.
+2. Konsolidasi `model-store` + `heavy` job helper + `FrameSource` (7 lane
+   generator jadi sumber frame video) — baru saat ada consumer kedua.
+3. Fase 2 (STT) → Fase 3 (`concat-vision`/ort) → Fase 4 (`concat-text`).
+4. Fase 5 (timeline + GPU) hanya bila user meminta eksplisit; Fase 6 opsional.
+
+### 8.4 Gerbang desktop-first (Android menyusul)
+
+"Desktop only untuk sekarang" = dua lapis gate, bukan penghapusan Android:
+
+- **Feature:** `media-edit` masuk `release-desktop` + daftar dev
+  (`scripts/tauri.sh:106`) (+ opsional `catalog-seed`); **tidak** masuk
+  `release-android`, `release-android-play`, maupun `web`. Build Android tidak
+  mengompilasi `ffmpeg-the-third` sama sekali.
+- **Runtime:** satu predicate `logic::media_edit::supported()` =
+  `cfg!(all(feature = "media-edit", not(feature = "web"), not(target_os =
+  "android"), not(target_os = "ios")))`; op, toolset, dan kontrol UI
+  membacanya (false → toolset `None`, op error). `cargo check --features
+  release-desktop,web` tetap mengompilasi crate-nya, tapi proses web tidak
+  menawarkan surface apa pun.
+- **Android** masih pra-rilis (belum dirilis ke pengguna → tanpa migrasi):
+  hari ini tetap jalur `KawaiVideoEncoder.kt` (MediaCodec), dan build Android
+  **tidak** menaut FFmpeg (`media-edit` tidak ada di alias `release-android`).
+  Saat fase Android dimulai — **keputusan opsi A (§7.1)**: port
+  `ffmpeg-mobile.sh` (statis, PIC, API 26, MediaCodec JNI, LGPL) →
+  `FFMPEG_DIR` prefix arm64 → `media-edit` masuk `release-android` → predicate
+  membuka Android → `cargo ndk check` + smoke perangkat. Lane storyboard/video
+  Android langsung pindah ke `media-codec`; bridge MediaCodec +
+  `video_encoder.rs` dihapus (swap, bukan migrasi). Tidak ada perubahan seam
+  dan tidak ada sidecar di jalur mana pun (§5.5).
+
+Kriteria "desktop jalan" untuk slice 1:
+
+- CI desktop hijau dengan `media-edit`: macOS, Linux, Windows — FFmpeg ≥7 dev
+  libs (`pkg-config`/brew di macOS–Linux, `FFMPEG_DIR` di Windows; cache seperti
+  `build-app.yml` Concat). Mesin lokal saat ini sudah punya libavcodec
+  62.28.102 (FFmpeg 8) via `pkg-config`.
+- `media_edit_smoke` menghasilkan MP4 valid (durasi terukur) di runner desktop.
+- `cargo check --features web` tetap tanpa FFmpeg; `cargo ndk check --features
+  release-android` tetap tanpa FFmpeg.
+- Packaging (gate setelah slice 1): libav* dinamis ikut dibundel — macOS
+  `Contents/Frameworks` + rpath, Linux `$ORIGIN/lib` (`-Wl,--disable-new-dtags`),
+  Windows DLL di samping exe; atau link FFmpeg statis LGPL.
