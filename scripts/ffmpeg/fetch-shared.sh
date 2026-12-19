@@ -67,8 +67,16 @@ case "$url" in
     mkdir -p "$dest.extract"
     if command -v unzip >/dev/null 2>&1; then
       unzip -q -o "$archive" -d "$dest.extract"
+    elif command -v 7z >/dev/null 2>&1; then
+      # Git Bash ships GNU tar, which cannot read zip; 7-Zip does (and is
+      # preinstalled on the Windows runners). It is a Windows binary, so hand
+      # it Windows paths.
+      7z x -y -o"$(cygpath -w "$dest.extract")" "$(cygpath -w "$archive")" >/dev/null
+    elif [ -x /c/Windows/System32/tar.exe ]; then
+      # Windows' own bsdtar reads zip, unlike Git Bash's GNU tar.
+      /c/Windows/System32/tar.exe -xf "$archive" -C "$dest.extract"
     else
-      # bsdtar (Windows Git Bash / macOS) reads zip; GNU tar does not.
+      # bsdtar (macOS) reads zip; GNU tar does not.
       tar -xf "$archive" -C "$dest.extract"
     fi
     # The zip holds one top-level directory: flatten it into the prefix.
