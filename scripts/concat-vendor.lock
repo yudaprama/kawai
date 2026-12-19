@@ -1,0 +1,18 @@
+# Pinned upstream commit for the vendored Concat engine crates
+# (crates/vendor/concat-{core,stretch,media}, consumed by
+# crates/engines/media-codec).
+#
+# CONCAT_REF is the identity we pin — a commit SHA, never a tag: the Concat
+# repository carries no release tags, so the commit is the only stable
+# identity. CONCAT_SHA is the commit it must resolve to. CONCAT_VERSION is the
+# human label: the upstream workspace version the pin carried.
+#
+# Consumers:
+#   scripts/concat-resync.sh --check        is the vendor tree reproducible?
+#   scripts/concat-resync.sh --ref <sha>    move the pin, copy + patch
+#   scripts/concat-resync.sh --emit-patches after fixing a patch by hand
+#   scripts/concat-resync.sh --manifests    dependency-key drift vs upstream
+CONCAT_REPO="https://github.com/jub0t/concat"
+CONCAT_VERSION="0.2.14"
+CONCAT_REF="08b59d72020972f5a4b31b2aa9c2ca268c5fdb25"
+CONCAT_SHA="08b59d72020972f5a4b31b2aa9c2ca268c5fdb25"

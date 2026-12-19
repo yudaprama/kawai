@@ -184,6 +184,23 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev
 
+      # media-edit links FFmpeg (media-codec → ffmpeg-the-third): the distro's
+      # 4.4 is too old and lacks the encoders, so the gate uses one pinned
+      # LGPL shared build. Cached by the pinned URL's digest.
+      - name: Restore FFmpeg shared build (media-edit)
+        id: ffmpeg-dev
+        uses: actions/cache@v4
+        with:
+          path: ffmpeg-dev
+          key: ffmpeg-shared-n8.1.3-lgpl-linux64
+      - name: Fetch FFmpeg shared build (media-edit)
+        if: steps.ffmpeg-dev.outputs.cache-hit != 'true'
+        run: bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev
+      - name: Export FFmpeg prefix (media-edit)
+        run: |
+          echo "FFMPEG_DIR=$PWD/ffmpeg-dev" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/ffmpeg-dev/lib" >> "$GITHUB_ENV"
+
       # Feature-matrix compile gate in 2 runs: the combo turns every feature
       # on (all cfg(feature = …) code compiles), the default run compiles
       # every cfg(not(feature = …)) stub. Mixed regions (e.g. litert without
@@ -212,6 +229,13 @@ jobs:
       # sidecar cache; fixture parquet/csv/xlsx built in-test).
       - name: cargo check (default desktop feature set)
         run: cargo check
+        working-directory: src-tauri
+
+      # The media-edit gate: the FFmpeg seam compiles on Linux (provisioned
+      # above). It is not part of release-desktop yet (packaging is deferred),
+      # so this step is what keeps it from rotting.
+      - name: cargo check (media-edit)
+        run: cargo check --features media-edit
         working-directory: src-tauri
 
       # Lightweight audit: duplicate crate versions (no release build, no CPU heavy).
@@ -1019,6 +1043,23 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config nasm libdigest-sha-perl
 
+      # media-edit links FFmpeg through media-codec: one pinned LGPL shared
+      # build gives both the headers to compile against and the .so files the
+      # smoke loads at runtime (FFMPEG_DIR + LD_LIBRARY_PATH).
+      - name: Restore FFmpeg shared build (media-edit)
+        id: ffmpeg-dev
+        uses: actions/cache@v4
+        with:
+          path: ffmpeg-dev
+          key: ffmpeg-shared-n8.1.3-lgpl-linux64
+      - name: Fetch FFmpeg shared build (media-edit)
+        if: steps.ffmpeg-dev.outputs.cache-hit != 'true'
+        run: bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev
+      - name: Export FFmpeg prefix (media-edit)
+        run: |
+          echo "FFMPEG_DIR=$PWD/ffmpeg-dev" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/ffmpeg-dev/lib" >> "$GITHUB_ENV"
+
       # The sidecar is a SUBPROCESS, never a Cargo dep: the lane discovers it
       # at <src-tauri>/../scripts/ffmpeg/out/ffmpeg (ffmpeg::dev_bin), which
       # this build writes. Cache keyed on the source pins.
@@ -1054,15 +1095,17 @@ jobs:
 
       # Smoke 1 — the speech engine alone (download → load → synth → WAV).
       # This is also the step that populates the model cache for the other two.
+      # One feature set for all four runs (jolteon,tts,media-edit) so the
+      # kawai lib compiles ONCE; media-edit is inert for the first three.
       - name: tts_smoke (supertonic download + synth)
         working-directory: src-tauri
-        run: cargo run --example tts_smoke --features tts
+        run: cargo run --example tts_smoke --features jolteon,tts,media-edit
 
       # Smoke 2 — the storyboard lane end-to-end (Jolteon stills + narration
       # clips + manifest in the office store).
       - name: storyboard_smoke (stills + narration + manifest)
         working-directory: src-tauri
-        run: cargo run --example storyboard_smoke --features jolteon,tts
+        run: cargo run --example storyboard_smoke --features jolteon,tts,media-edit
 
       # Smoke 3 — the video lane end-to-end, INCLUDING the per-shot motion
       # pass: the committed cube fixture is one orbit shot whose frames are
@@ -1070,7 +1113,14 @@ jobs:
       # proof the frame sweep ran instead of quietly falling back to the still.
       - name: video_smoke (manifest → single-pass MP4 + orbit motion)
         working-directory: src-tauri
-        run: cargo run --example video_smoke --features jolteon,tts -- --glb tests/fixtures/motion-cube.obj
+        run: cargo run --example video_smoke --features jolteon,tts,media-edit -- --glb tests/fixtures/motion-cube.obj
+
+      # Smoke 4 — the editing lane end-to-end over the in-process FFmpeg seam:
+      # still + audio overlay → MP4 (video AND audio probed back), trim +
+      # concat of it, then the refusal contracts.
+      - name: media_edit_smoke (clips → MP4, trim + concat)
+        working-directory: src-tauri
+        run: cargo run --example media_edit_smoke --features jolteon,tts,media-edit
 
   # Hosted-runner reclaims killed linux-smoke twice in two days (~47min in,
   # "The runner has received a shutdown signal" — community discussion 209375;
