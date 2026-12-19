@@ -1299,6 +1299,7 @@ mod tests {
             "code_outline",
             "code_grep",
             "code_ast_grep",
+            "code_ast_edit",
             "code_glob",
             "code_edit",
             "code_write",

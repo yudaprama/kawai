@@ -62,6 +62,20 @@ export function summarizeToolArgs(name: string, args: unknown): ToolSummary | nu
       const path = anchorPath(args);
       return path == null ? null : { path };
     }
+    case "code_ast_edit": {
+      const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [];
+      const ops = Array.isArray(args.ops)
+        ? args.ops
+            .filter(isRecord)
+            .map((op) => str(op.pat))
+            .filter((p): p is string => p != null)
+        : [];
+      return {
+        pattern: ops[0],
+        path: paths[0],
+        note: ops.length > 1 ? `${ops.length} ops` : undefined,
+      };
+    }
     default: {
       const path = anchorPath(args);
       const pattern = anchorPattern(args);

@@ -646,6 +646,44 @@ export function CodeEditView({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+// ── code_ast_edit ───────────────────────────────────────────────────────────
+
+/** code_ast_edit → per-file rewrite diffs; files[] shares code_edit's
+ *  per-file shape, so the cards are the same EditFileCard rows. */
+export function CodeAstEditView({ data }: { data: Record<string, unknown> }) {
+  const files: EditFile[] = (Array.isArray(data.files) ? data.files : [])
+    .filter(isRecord)
+    .map((f) => ({
+      path: typeof f.path === "string" ? f.path : "",
+      op: typeof f.op === "string" ? f.op : "",
+      diff: typeof f.diff === "string" ? f.diff : "",
+      firstChangedLine: toNum(f.firstChangedLine),
+      warnings: Array.isArray(f.warnings) ? f.warnings.filter((w): w is string => typeof w === "string") : [],
+      parseRegressed: f.parseRegressed === true,
+    }))
+    .filter((f) => f.path !== "");
+  if (files.length === 0) return null;
+  const edits = toNum(data.totalEdits);
+  const limitReached = data.limitReached === true;
+  return (
+    <div className="space-y-2">
+      <SectionLabel>
+        {files.length} {files.length === 1 ? "file rewritten" : "files rewritten"}
+        {edits != null && edits > 0 ? ` · ${edits} ${edits === 1 ? "edit" : "edits"}` : ""}
+        {limitReached ? " · limit reached" : ""}
+      </SectionLabel>
+      {files.map((f, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: tool outputs may legitimately contain duplicate entries
+        <EditFileCard file={f} key={`${f.path}:${i}`} />
+      ))}
+    </div>
+  );
+}
+
+export function renderCodeAstEdit(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_ast_edit" ? <CodeAstEditView data={parsed} /> : null;
+}
+
 // ── code_write ──────────────────────────────────────────────────────────────
 
 /** code_write → created/updated card with byte counts. */

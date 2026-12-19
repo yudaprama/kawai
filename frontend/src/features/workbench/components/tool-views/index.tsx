@@ -84,6 +84,7 @@ import { renderMediaAnimation } from "@/components/ai-elements/tool-renderers/me
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
 import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
+import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -105,6 +106,7 @@ import {
 // ── family views — one file per tool family ─────────────────────────────────
 import { KeyValueView } from "./atoms";
 import {
+  renderCodeAstEdit,
   renderCodeAstGrep,
   renderCodeEdit,
   renderCodeGlob,
@@ -314,6 +316,7 @@ const registry: Record<string, StepView> = {
   code_outline: renderCodeOutline,
   code_grep: renderCodeGrep,
   code_ast_grep: renderCodeAstGrep,
+  code_ast_edit: renderCodeAstEdit,
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,
@@ -386,6 +389,7 @@ const registry: Record<string, StepView> = {
   media_rig_animate: (p) => renderMediaRig(p),
   media_storyboard: (p) => renderMediaStoryboard(p),
   media_video_render: (p) => renderMediaVideo(p),
+  media_edit: (p) => renderMediaEdit(p),
   speech_synthesize: (p) => renderSpeechAudio(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)

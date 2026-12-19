@@ -209,11 +209,11 @@ export function initialSupervisorState(): SupervisorPlanState {
 const MAX_CHANGED_FILES = 64;
 
 /** Workspace paths a completed code tool touched, read off its step-completed
- *  output envelope. `code_edit` lists per-file paths in `files`; `code_write`
- *  names its target in `path` and whether it CREATED the file in
- *  `stats.created` (undo deletes created files instead of restoring).
- *  Anything else (truncated or foreign output — the wire caps step output at
- *  2000 chars) contributes nothing. */
+ *  output envelope. `code_edit` and `code_ast_edit` list per-file paths in
+ *  `files`; `code_write` names its target in `path` and whether it CREATED
+ *  the file in `stats.created` (undo deletes created files instead of
+ *  restoring). Anything else (truncated or foreign output — the wire caps
+ *  step output at 2000 chars) contributes nothing. */
 export function changedFiles(output: string): ChangedFile[] {
   let parsed: unknown;
   try {
@@ -234,7 +234,7 @@ export function changedFiles(output: string): ChangedFile[] {
     }
     return [];
   }
-  if (record.kind === "code_edit" && Array.isArray(record.files)) {
+  if ((record.kind === "code_edit" || record.kind === "code_ast_edit") && Array.isArray(record.files)) {
     const files: ChangedFile[] = [];
     for (const file of record.files) {
       if (

@@ -29,6 +29,7 @@ import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speec
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
 import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
+import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -957,6 +958,51 @@ describe("dispatch gate: media_video_render claims its clip", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaVideo({ kind: "media_storyboard", fileId: "doc_x" })).toBeNull();
     expect(renderMediaVideo({ kind: "media_video" })).toBeNull();
+  });
+});
+
+/** `media_edit` envelope, verbatim from `src-tauri/src/logic/media_edit_tools.rs`
+ * (the editing lane: Library clips rendered into one MP4 through the in-process
+ * FFmpeg seam). */
+const MEDIA_EDIT_OK = {
+  kind: "media_edit",
+  lane: "video",
+  engine: "media-codec",
+  fileId: "doc_v2",
+  fileName: "cut.mp4",
+  sizeBytes: 24576,
+  width: 1280,
+  height: 720,
+  fps: 24,
+  durationSecs: 3.5,
+  clips: 2,
+  audioClips: 1,
+  resolution: "1280x720",
+  elapsedMs: 512,
+  note: "Video 2 klip (3.5 detik, 24 fps) tersimpan di Library — kawai-file://doc_v2.",
+};
+
+describe("dispatch gate: media_edit claims its edited clip", () => {
+  it("renders the edit card with its timeline facts", () => {
+    const node = renderStepReport("media_edit", JSON.stringify(MEDIA_EDIT_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("cut.mp4");
+    expect(markup).toContain("2 klip");
+    expect(markup).toContain("1 audio");
+    expect(markup).toContain("3.5s");
+    expect(markup).toContain("24 fps");
+    expect(markup).toContain("1280x720");
+    expect(markup).toContain("24 KB");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_edit", MEDIA_EDIT_OK)).not.toBeNull();
+    expect(renderMediaEdit(MEDIA_EDIT_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaEdit({ kind: "media_video", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaEdit({ kind: "media_edit" })).toBeNull();
   });
 });
 /** `media_3d_model` envelope, verbatim from `src-tauri/src/logic/sculta_tools.rs`
@@ -2163,6 +2209,43 @@ const CODE_WRITE = {
   previousBytes: 0,
 };
 
+const CODE_AST_EDIT = {
+  kind: "code_ast_edit",
+  ops: [{ pat: "greet()", out: "salute()" }],
+  paths: ["src"],
+  filesSearched: 3,
+  filesChanged: 2,
+  totalEdits: 2,
+  limitReached: false,
+  truncated: false,
+  warnings: [],
+  missingGrammars: [],
+  files: [
+    {
+      path: "src/main.rs",
+      op: "rewrite",
+      language: "Rust",
+      edits: 1,
+      diff: "@@ -1,3 +1,3 @@\n 1|fn main() {\n-2|    let a = greet();\n+2|    let a = salute();\n 3|}",
+      firstChangedLine: 2,
+      diffTruncated: false,
+      diffOmitted: false,
+      warnings: [],
+    },
+    {
+      path: "src/util.rs",
+      op: "rewrite",
+      language: "Rust",
+      edits: 1,
+      diff: "@@ -1,3 +1,3 @@\n 1|fn x() {\n-2|    greet();\n+2|    salute();\n 3|}",
+      firstChangedLine: 2,
+      diffTruncated: false,
+      diffOmitted: false,
+      warnings: [],
+    },
+  ],
+};
+
 describe("dispatch gate: code tools claim their output", () => {
   it.each([
     ["code_read", CODE_READ_FILE],
@@ -2170,6 +2253,7 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_read", CODE_READ_SUMMARY],
     ["code_grep", CODE_GREP],
     ["code_ast_grep", CODE_AST_GREP],
+    ["code_ast_edit", CODE_AST_EDIT],
     ["code_outline", CODE_OUTLINE],
     ["code_glob", CODE_GLOB],
     ["code_edit", CODE_EDIT],
@@ -2207,6 +2291,18 @@ describe("dispatch gate: code tools claim their output", () => {
     // Capture pills are what tell the model WHICH method matched.
     expect(html).toContain("$METHOD = max");
     expect(html).toContain("$$$ARGS");
+  });
+
+  it("the ast-edit card shows the rewrite count and the per-file diffs", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_ast_edit", JSON.stringify(CODE_AST_EDIT)) as React.ReactElement,
+    );
+    expect(html).toContain("2 files rewritten");
+    expect(html).toContain("2 edits");
+    expect(html).toContain("src/main.rs");
+    expect(html).toContain("-2|    let a = greet();");
+    expect(html).toContain("+2|    let a = salute();");
+    expect(html).toContain("rewrite");
   });
 
   it("the outline card lists declarations, their ranges and their members", () => {

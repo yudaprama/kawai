@@ -101,10 +101,23 @@ describe("codeRunReducer", () => {
           files: [{ path: "new.ts" }, { path: "src/app.tsx" }],
         }),
       },
+      { type: "toolCall", id: "call-3", tool: "code_ast_edit", args: "{}" },
+      {
+        type: "toolResult",
+        id: "call-3",
+        tool: "code_ast_edit",
+        ok: true,
+        elapsedMs: 7,
+        output: JSON.stringify({
+          kind: "code_ast_edit",
+          files: [{ path: "src/app.tsx" }, { path: "src/lib.rs" }],
+        }),
+      },
     ]);
     expect(state.changedFiles).toEqual([
       { path: "new.ts", created: true },
       { path: "src/app.tsx", created: false },
+      { path: "src/lib.rs", created: false },
     ]);
   });
 

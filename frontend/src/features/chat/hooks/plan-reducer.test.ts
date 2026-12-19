@@ -423,6 +423,31 @@ describe("supervisorReducer — confirmation gate", () => {
     expect(s.changedFiles).toEqual([{ path: "src/lib.rs", created: false }]);
   });
 
+  it("stepCompleted folds code_ast_edit files into the rail", () => {
+    let s = makePlan([step("a", { tool: "code_ast_edit" })]);
+    s = supervisorReducer(
+      s,
+      {
+        type: "stepCompleted",
+        stepId: "a",
+        output: JSON.stringify({
+          kind: "code_ast_edit",
+          files: [
+            { path: "src/main.rs", op: "rewrite", edits: 3 },
+            { path: "src/util.rs", op: "rewrite", edits: 1 },
+          ],
+        }),
+        artifacts: [],
+        retriesUsed: 0,
+      },
+      { now: NOW + 100 },
+    );
+    expect(s.changedFiles).toEqual([
+      { path: "src/main.rs", created: false },
+      { path: "src/util.rs", created: false },
+    ]);
+  });
+
   it("planRevising clears pendingConfirmation", () => {
     let s = makePlan([step("a")]);
     s = requestConfirmation(s);

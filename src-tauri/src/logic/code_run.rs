@@ -88,7 +88,7 @@ You have the tools listed below. To call one, reply with ONLY fenced block(s):
 ```
 
 Rules:
-- You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write) must carry exactly that one call.
+- You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write, code_ast_edit) must carry exactly that one call.
 - The results arrive as \"STEPS SO FAR\"; then decide the next move.
 - `args` must match the tool's argument schema. A malformed call costs a round — read the error and fix the call.
 - Every file you edit must have been read in this conversation first.
@@ -1628,6 +1628,7 @@ mod tests {
             "code_grep",
             "code_glob",
             "code_ast_grep",
+            "code_ast_edit",
             "code_edit",
             "code_write",
         ] {
