@@ -28,6 +28,7 @@ import type { PickFilesOptions, Platform, SaveResult } from "./types";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const target = detectPlatformTarget();
+const isMacDesktop = target === "desktop" && navigator.userAgent.includes("Macintosh");
 
 /** `.ext`/mime accept list → tauri-plugin-dialog `filters` shape. */
 function toDialogFilters(accept?: string[]): { name: string; extensions: string[] }[] {
@@ -99,6 +100,21 @@ export const platform: Platform = {
   writeClipboardText: writeClipboardTextViaBrowser,
   openUrl: async (url) => {
     if (isTauri) {
+      await openUrl(url);
+      return;
+    }
+    window.location.href = url;
+  },
+  openEmail: async (url) => {
+    if (isTauri) {
+      if (isMacDesktop) {
+        try {
+          await openUrl(url, "Mail");
+          return;
+        } catch (err) {
+          console.warn("[platform:email] macOS Mail unavailable; using default handler", err);
+        }
+      }
       await openUrl(url);
       return;
     }

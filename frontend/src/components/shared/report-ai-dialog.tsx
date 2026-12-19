@@ -85,7 +85,7 @@ export function ReportAiDialog({
         .filter(Boolean)
         .join("\n\n");
       const url = `mailto:${REPORT_EMAIL}?subject=${encodeURIComponent("Report AI output — kawai")}&body=${encodeURIComponent(body)}`;
-      await platform.openUrl(url);
+      await platform.openEmail(url);
       toast.success(t("reportAI.successToast"));
       closed(false);
     } catch (e) {
