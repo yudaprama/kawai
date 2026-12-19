@@ -1045,7 +1045,7 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
         set.merge(&mut rig);
     }
     #[cfg(feature = "media-edit")]
-    if let Some(mut editing) = media_edit_tools::toolset(user_id) {
+    if let Some(mut editing) = crate::logic::media_edit_tools::toolset(user_id) {
         set.merge(&mut editing);
     }
     if set.get_tool_definitions().is_empty() {
@@ -1147,7 +1147,7 @@ pub fn catalog_toolset() -> ToolSet {
     }
     #[cfg(feature = "media-edit")]
     {
-        let mut editing = media_edit_tools::catalog_toolset();
+        let mut editing = crate::logic::media_edit_tools::catalog_toolset();
         set.merge(&mut editing);
     }
     set
