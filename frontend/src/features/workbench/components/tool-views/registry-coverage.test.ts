@@ -2408,3 +2408,158 @@ describe("dispatch gate: memory writes claim their output", () => {
     expect(MemoryForgottenView({ data: { ...MEMORY_FORGOTTEN, kind: "memory_saved" } })).toBeNull();
   });
 });
+// ── computer use (builtin.computer) ─────────────────────────────────────────
+// Fixtures shaped from logic/computer.rs: the op envelope flattens the
+// agent-desktop data (snake_case: ref_count, snapshot_id, disposition) under
+// the flat kind tag. Renderers are imported directly for the chat-registry
+// anti-drift checks, the same way the accounting/memory blocks do.
+
+import {
+  renderComputerAction,
+  renderComputerApps,
+  renderComputerPermissions,
+  renderComputerSnapshot,
+  renderComputerStatus,
+  renderComputerWindows,
+} from "@/components/ai-elements/tool-renderers/computer";
+
+const COMPUTER_SNAPSHOT = {
+  kind: "computer_snapshot",
+  ok: true,
+  command: "snapshot",
+  app: "Finder",
+  ref_count: 3,
+  snapshot_id: "s8f3k2p9",
+  complete: true,
+  tree: {
+    role: "window",
+    name: "Downloads",
+    ref_id: "@s8f3k2p9:e1",
+    states: ["focused"],
+    available_actions: ["Click"],
+    children: [
+      {
+        role: "treeitem",
+        name: "Documents",
+        ref_id: "@s8f3k2p9:e8",
+        states: [],
+        available_actions: ["Click"],
+        children: [],
+      },
+    ],
+  },
+};
+
+const COMPUTER_ACTION = {
+  kind: "computer_action",
+  ok: true,
+  command: "click",
+  action: "click",
+  disposition: { delivery: "delivered_verified", retry: "unsafe" },
+  steps: [{ label: "click", outcome: "satisfied", verified: true }],
+  post_state: { role: "button", states: ["enabled"], value: null, enabled: true, hidden: false },
+};
+
+const COMPUTER_ACTION_STALE = {
+  kind: "computer_action",
+  ok: false,
+  command: "click",
+  code: "STALE_REF",
+  message: "The element behind @s8f3k2p9:e8 is gone.",
+  suggestion: "Take a new snapshot and act on one of its refs.",
+  disposition: { delivery: "not_delivered", retry: "safe" },
+};
+
+const COMPUTER_APPS = {
+  kind: "computer_apps",
+  ok: true,
+  command: "list_apps",
+  apps: [
+    { name: "Finder", pid: 412, bundle_id: "com.apple.finder" },
+    { name: "Slack", pid: 900 },
+  ],
+  complete: true,
+};
+
+const COMPUTER_WINDOWS = {
+  kind: "computer_windows",
+  ok: true,
+  command: "list_windows",
+  windows: [
+    { id: "w-1", title: "Downloads", app: "Finder", pid: 412, state: "focused" },
+    { id: "w-2", title: "#general", app: "Slack", pid: 900 },
+  ],
+};
+
+const COMPUTER_STATUS = {
+  kind: "computer_status",
+  ok: true,
+  command: "status",
+  supported: true,
+  platform: "macos",
+  session: "kawai-1234-1763500000000",
+  accessibility: { state: "granted" },
+  screenRecording: { state: "denied", suggestion: "Open System Settings → Screen Recording." },
+  automation: { state: "unknown" },
+};
+
+const COMPUTER_PERMISSIONS = {
+  kind: "computer_permissions",
+  ok: true,
+  command: "permissions",
+  accessibility: { state: "granted" },
+  screen_recording: { state: "not_required" },
+  automation: { state: "granted" },
+};
+
+const COMPUTER_DISPATCHABLE: [string, unknown][] = [
+  ["computer_snapshot", COMPUTER_SNAPSHOT],
+  ["computer_click", COMPUTER_ACTION],
+  ["computer_type", COMPUTER_ACTION],
+  ["computer_set_value", COMPUTER_ACTION],
+  ["computer_key", COMPUTER_ACTION],
+  ["computer_scroll", COMPUTER_ACTION],
+  ["computer_focus_window", COMPUTER_ACTION],
+  ["computer_list_apps", COMPUTER_APPS],
+  ["computer_list_windows", COMPUTER_WINDOWS],
+  ["computer_status", COMPUTER_STATUS],
+  ["computer_permissions", COMPUTER_PERMISSIONS],
+];
+
+describe("dispatch gate: every computer tool claims its output", () => {
+  it.each(COMPUTER_DISPATCHABLE)("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("a failed action still renders as its card (never raw JSON)", () => {
+    const node = renderStepReport("computer_click", JSON.stringify(COMPUTER_ACTION_STALE));
+    expect(node, "STALE_REF envelope fell through to the fallback").not.toBeNull();
+    expect(JSON.stringify(node)).toContain("STALE_REF");
+  });
+
+  it("computer_snapshot renders through the chat registry too", () => {
+    expect(renderComputerSnapshot(COMPUTER_SNAPSHOT)).not.toBeNull();
+  });
+
+  it("computer_action renders through the chat registry too", () => {
+    expect(renderComputerAction(COMPUTER_ACTION)).not.toBeNull();
+    expect(renderComputerAction(COMPUTER_ACTION_STALE)).not.toBeNull();
+  });
+
+  it("computer apps and windows render through the chat registry too", () => {
+    expect(renderComputerApps(COMPUTER_APPS)).not.toBeNull();
+    expect(renderComputerWindows(COMPUTER_WINDOWS)).not.toBeNull();
+  });
+
+  it("status and permissions render through the chat registry too", () => {
+    expect(renderComputerStatus(COMPUTER_STATUS)).not.toBeNull();
+    expect(renderComputerPermissions(COMPUTER_PERMISSIONS)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderComputerSnapshot({ kind: "media_rig" })).toBeNull();
+    expect(renderComputerAction({ kind: "computer_snapshot" })).toBeNull();
+    expect(renderComputerApps({ kind: "computer_windows" })).toBeNull();
+  });
+});

@@ -91,6 +91,14 @@ import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-m
 import { renderMediaVector } from "@/components/ai-elements/tool-renderers/media-vector";
 import { renderMediaWorld } from "@/components/ai-elements/tool-renderers/media-world";
 import { renderMediaRig } from "@/components/ai-elements/tool-renderers/media-rig";
+import {
+  renderComputerAction,
+  renderComputerApps,
+  renderComputerPermissions,
+  renderComputerSnapshot,
+  renderComputerStatus,
+  renderComputerWindows,
+} from "@/components/ai-elements/tool-renderers/computer";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
 import {
   renderDataChart,
@@ -390,6 +398,19 @@ const registry: Record<string, StepView> = {
   media_storyboard: (p) => renderMediaStoryboard(p),
   media_video_render: (p) => renderMediaVideo(p),
   media_edit: (p) => renderMediaEdit(p),
+  // computer use — the builtin.computer lane (same implementation as the
+  // chat registry; one view file, two registrations)
+  computer_snapshot: (p) => renderComputerSnapshot(p),
+  computer_click: (p) => renderComputerAction(p),
+  computer_type: (p) => renderComputerAction(p),
+  computer_set_value: (p) => renderComputerAction(p),
+  computer_key: (p) => renderComputerAction(p),
+  computer_scroll: (p) => renderComputerAction(p),
+  computer_focus_window: (p) => renderComputerAction(p),
+  computer_list_apps: (p) => renderComputerApps(p),
+  computer_list_windows: (p) => renderComputerWindows(p),
+  computer_status: (p) => renderComputerStatus(p),
+  computer_permissions: (p) => renderComputerPermissions(p),
   speech_synthesize: (p) => renderSpeechAudio(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)

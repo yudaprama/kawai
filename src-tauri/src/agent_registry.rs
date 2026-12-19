@@ -32,6 +32,12 @@ pub const MONAD_AGENT_ID: &str = "builtin.monad";
 /// "accounting".
 pub const ACCOUNTING_AGENT_ID: &str = "builtin.accounting";
 pub const SECURITY_AGENT_ID: &str = "builtin.security";
+/// Computer use on the user's desktop (feature "computer"): the vendored
+/// agent-desktop accessibility engines in-process. Desktop-only — the adapter
+/// crates do not exist for mobile and the web shape never compiles the lane.
+/// Literal so the default build still registers the agent id (same shape as
+/// `CODER_AGENT_ID`).
+pub const COMPUTER_AGENT_ID: &str = "builtin.computer";
 
 /// Media generation (image / video / music / 3D) on Civitai. No cargo feature:
 /// the tools are present only when a session bearer and the baked API key are
@@ -474,6 +480,49 @@ pub fn scout_tools_for_catalog(
 ) -> Option<kawai_tools::ToolSet> {
     scout_tools_for_supervisor(context, remote_configured)
 }
+/// Computer: the computer-use tools over the vendored agent-desktop engines
+/// (in-process, one dedicated adapter thread). Desktop-only: the `computer`
+/// feature is absent from `release-android`/`web`, so `None` there costs
+/// nothing — the agent then serves without computer tools.
+#[cfg(feature = "litert")]
+pub fn computer_tools_for_supervisor(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    #[cfg(feature = "computer")]
+    {
+        let set = crate::logic::computer_tools::toolset(context.user_id)?;
+        Some(add_runtime_tools(set, context, remote_configured, false))
+    }
+    #[cfg(not(feature = "computer"))]
+    {
+        let _ = (context, remote_configured);
+        None
+    }
+}
+
+/// Catalog variant — identical: the computer tools carry no per-user identity
+/// and no remote spend; every mutating action confirms at dispatch time.
+#[cfg(feature = "litert")]
+pub fn computer_tools_for_catalog(
+    context: &AgentContext<'_>,
+    remote_configured: bool,
+) -> Option<kawai_tools::ToolSet> {
+    #[cfg(feature = "computer")]
+    {
+        Some(add_runtime_tools(
+            crate::logic::computer_tools::catalog_toolset(),
+            context,
+            remote_configured,
+            false,
+        ))
+    }
+    #[cfg(not(feature = "computer"))]
+    {
+        let _ = (context, remote_configured);
+        None
+    }
+}
 
 /// Generator: the Civitai generation tools (image / video / music / 3D), plus
 /// the runtime cross-cutting set — `session_step_results` is what lets the
@@ -854,6 +903,22 @@ pub fn builtin() -> AgentRegistry {
         )
     };
 
+    let computer = {
+        #[cfg(feature = "computer")]
+        {
+            let mut d = crate::logic::computer_tools::definition();
+            d.build_tools = computer_tools_for_supervisor;
+            d
+        }
+        #[cfg(not(feature = "computer"))]
+        unavailable_definition(
+            COMPUTER_AGENT_ID,
+            "Computer",
+            "Operate desktop apps through the accessibility tree: read, click, type, verify.",
+            false,
+        )
+    };
+
     AgentRegistry::new(vec![
         office,
         presentation,
@@ -865,6 +930,7 @@ pub fn builtin() -> AgentRegistry {
         security,
         generator,
         coder,
+        computer,
     ])
 }
 
@@ -932,6 +998,12 @@ pub fn builtin() -> AgentRegistry {
             "Vibe coding in a project workspace: read, search, and edit code with reviewed diffs.",
             false,
         ),
+        unavailable_definition(
+            COMPUTER_AGENT_ID,
+            "Computer",
+            "Operate desktop apps through the accessibility tree: read, click, type, verify.",
+            false,
+        ),
     ])
 }
 
@@ -981,6 +1053,7 @@ mod tests {
                 SECURITY_AGENT_ID,
                 GENERATOR_AGENT_ID,
                 CODER_AGENT_ID,
+                COMPUTER_AGENT_ID,
             ]
         );
     }

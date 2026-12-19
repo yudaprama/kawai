@@ -796,6 +796,16 @@ pub mod rootcause_tools;
 pub mod media_edit;
 #[cfg(feature = "media-edit")]
 pub mod media_edit_tools;
+// The computer-use lane of the agent tier: the vendored agent-desktop
+// accessibility engines in-process — desktop apps read as JSON snapshots with
+// actionable refs, clicked/typed/verified by the agent. Desktop-only at
+// RUNTIME (`supported()` answers no in a web-bearing process); the feature is
+// what LINKS the engines, and the adapter crates are target-gated, so Android
+// and web never compile the module at all.
+#[cfg(feature = "computer")]
+pub mod computer;
+#[cfg(feature = "computer")]
+pub mod computer_tools;
 // Monad EVM chain client (`monad` feature): public RPC reads — native
 // balance, chain status, ERC-20 balance/info, gas price. Pure alloy HTTP
 // provider; RPC URL via `KAWAI_MONAD_RPC_URL` (default: Monad mainnet). The

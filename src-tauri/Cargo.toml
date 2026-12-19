@@ -125,6 +125,11 @@ security-tools = { path = "../crates/toolsets/security-tools", optional = true }
 # Scout lead-generation toolset (builtin tool lane): platform scraping +
 # contact enrichment via the kawai-scout engine, confirmation-gated.
 scout-tools = { path = "../crates/toolsets/scout-tools", optional = true }
+# Computer use (builtin.computer): the Vercel Labs agent-desktop engines
+# in-process — the OS accessibility tree as JSON snapshots with actionable
+# refs. core is OS-neutral; the adapters are target-gated below, so Android
+# and web never compile any of them.
+agent-desktop-core = { path = "../agent-desktop/crates/core", optional = true }
 # Vibe-coding toolset (builtin.coder lane): read/grep/glob/edit/write over
 # one user-picked project workspace, on the vendored omp engines
 # (crates/vendor/omp-*). Desktop-first; the xutf + tree-sitter-go
@@ -283,6 +288,16 @@ rustls-platform-verifier = "0.7"
 jni = "0.22"
 ndk-context = "0.1"
 
+# agent-desktop adapters (feature `computer`): one per desktop OS, each
+# optional so a target only compiles its own. `dep:` references in the
+# feature list no-op where the target does not declare the crate.
+[target.'cfg(target_os = "macos")'.dependencies]
+agent-desktop-macos = { path = "../agent-desktop/crates/macos", optional = true }
+[target.'cfg(target_os = "windows")'.dependencies]
+agent-desktop-windows = { path = "../agent-desktop/crates/windows", optional = true }
+[target.'cfg(target_os = "linux")'.dependencies]
+agent-desktop-linux = { path = "../agent-desktop/crates/linux", optional = true }
+
 [features]
 default = ["desktop"]
 # Desktop/mobile app shell (tauri builder entry point). Implies office + graph —
@@ -380,6 +395,12 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
 # answers at runtime on top of the feature.
 media-edit = ["dep:media-codec"]
+# Computer use (`logic/computer.rs` + the `computer_*` agent tools): the
+# vendored agent-desktop accessibility engines, in-process on a dedicated
+# adapter thread. Desktop-only — the adapter crates exist only for
+# macOS/Windows/Linux, so Android and web never compile the lane; the
+# runtime gate is `logic::computer::supported()` on top of the feature.
+computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desktop-windows", "dep:agent-desktop-linux"]
 # ── Canonical release feature sets ──────────────────────────────────────────
 # Single source of truth for every release bundler and its CI compile gate:
 # release.yml (macOS/Linux/Windows) and package.json's tauri:build:litert-office
@@ -402,7 +423,7 @@ media-edit = ["dep:media-codec"]
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "computer"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -445,6 +466,7 @@ catalog-seed = [
     "caulker",
     "rootcause",
     "bonedry",
+    "computer",
 ]
 
 [[bin]]

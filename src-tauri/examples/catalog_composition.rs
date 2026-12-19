@@ -156,6 +156,13 @@ pub async fn merged_definitions() -> Result<Vec<ToolDefinition>, String> {
             // drift the shared catalog out of coverage.
             kawai_lib::agent_registry::coder_tools_for_catalog(&context, remote_configured),
         ),
+        (
+            "computer",
+            // Catalog variant: identical to the supervisor variant — the
+            // computer tools carry no per-user identity and no remote spend;
+            // dispatch confirms every mutating action at run time.
+            kawai_lib::agent_registry::computer_tools_for_catalog(&context, remote_configured),
+        ),
         ("weather-geo", kawai_lib::agent_registry::weather_geo_tools_for_supervisor(&context, remote_configured)),
         ("news-media", kawai_lib::agent_registry::news_media_tools_for_supervisor(&context, remote_configured)),
         ("sports", kawai_lib::agent_registry::sports_tools_for_supervisor(&context, remote_configured)),

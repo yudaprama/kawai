@@ -1397,6 +1397,112 @@ pub async fn topup_iap_redeem(
     logic::topup::topup_iap_redeem(&token, &product_id, &purchase_token, &order_id).await
 }
 
+// ── Computer-use lane (builtin.computer) ────────────────────────────────────
+// Desktop-only: the vendored agent-desktop engines run in-process on a
+// dedicated adapter thread (logic/computer.rs). No web route — the lane has
+// no web surface, the same deliberate break of the two-wrappers invariant as
+// the other local lanes. Every op returns a flat `kind`-tagged envelope;
+// op-level failures ride `ok:false` + the agent-desktop error code, never a
+// bare error.
+
+/// Runtime + permission state for the lane.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_status() -> Result<serde_json::Value, String> {
+    logic::computer::status().await
+}
+
+/// Accessibility permission state; `request` triggers the system grant
+/// dialog, `guide` opens the guided pane.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_permissions(
+    request: logic::computer::PermissionsRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::permissions(request).await
+}
+
+/// One accessibility-tree snapshot with actionable refs.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_snapshot(
+    request: logic::computer::SnapshotRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::snapshot(request).await
+}
+
+/// Click / double-click / right-click one ref from a live snapshot.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_click(
+    request: logic::computer::ClickRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::click(request).await
+}
+
+/// Type text into one ref.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_type(
+    request: logic::computer::TypeRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::type_text(request).await
+}
+
+/// Replace a field's value in one ref.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_set_value(
+    request: logic::computer::SetValueRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::set_value(request).await
+}
+
+/// Press a key combo on the frontmost app or a named target.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_key(
+    request: logic::computer::KeyRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::key(request).await
+}
+
+/// Scroll inside one ref.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_scroll(
+    request: logic::computer::ScrollRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::scroll(request).await
+}
+
+/// Running apps the accessibility tree can address.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_list_apps(
+    request: logic::computer::AppsRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::list_apps(request).await
+}
+
+/// Windows of one app (or all apps).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_list_windows(
+    request: logic::computer::WindowsRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::list_windows(request).await
+}
+
+/// Bring one window forward.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_focus_window(
+    request: logic::computer::FocusRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::focus_window(request).await
+}
+
 /// ── ManimGX animation lane (Generator panel) ────────────────────────────────
 /// Desktop-only (runtime-gated in `logic::manimgx`, never cfg-gated): first
 /// use provisions `uv` + managed CPython + ManimGX into the app data dir.

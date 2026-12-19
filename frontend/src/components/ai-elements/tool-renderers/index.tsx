@@ -46,6 +46,14 @@ import { renderMediaRig } from "./media-rig";
 import { renderMediaVideo } from "./media-video";
 import { renderMediaEdit } from "./media-edit";
 import { renderMediaStoryboard } from "./media-storyboard";
+import {
+  renderComputerAction,
+  renderComputerApps,
+  renderComputerPermissions,
+  renderComputerSnapshot,
+  renderComputerStatus,
+  renderComputerWindows,
+} from "./computer";
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
@@ -183,6 +191,19 @@ const registry: Record<string, ToolRenderer> = {
   media_storyboard: renderMediaStoryboard,
   media_video_render: renderMediaVideo,
   media_edit: renderMediaEdit,
+  // computer use — the builtin.computer lane (agent-desktop accessibility
+  // engines; one view file, two registrations)
+  computer_snapshot: renderComputerSnapshot,
+  computer_click: renderComputerAction,
+  computer_type: renderComputerAction,
+  computer_set_value: renderComputerAction,
+  computer_key: renderComputerAction,
+  computer_scroll: renderComputerAction,
+  computer_focus_window: renderComputerAction,
+  computer_list_apps: renderComputerApps,
+  computer_list_windows: renderComputerWindows,
+  computer_status: renderComputerStatus,
+  computer_permissions: renderComputerPermissions,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)
@@ -234,6 +255,7 @@ const iconRules: Array<[(name: string) => boolean, IconName]> = [
   [(n) => n.startsWith("security_"), "shield"],
   [(n) => n.startsWith("neurosploit"), "shield"],
   [(n) => n.startsWith("scout_"), "search"],
+  [(n) => n.startsWith("computer_"), "monitor"],
   [(n) => n.startsWith("media_"), "sparkles"],
   [(n) => /^data_/.test(n), "bar-chart-3"],
   [(n) => /web_search|^search$/.test(n), "search"],

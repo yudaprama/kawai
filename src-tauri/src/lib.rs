@@ -303,6 +303,28 @@ pub fn run() {
         commands::code_run,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_get_latest_run,
+        #[cfg(feature = "computer")]
+        commands::computer_status,
+        #[cfg(feature = "computer")]
+        commands::computer_permissions,
+        #[cfg(feature = "computer")]
+        commands::computer_snapshot,
+        #[cfg(feature = "computer")]
+        commands::computer_click,
+        #[cfg(feature = "computer")]
+        commands::computer_type,
+        #[cfg(feature = "computer")]
+        commands::computer_set_value,
+        #[cfg(feature = "computer")]
+        commands::computer_key,
+        #[cfg(feature = "computer")]
+        commands::computer_scroll,
+        #[cfg(feature = "computer")]
+        commands::computer_list_apps,
+        #[cfg(feature = "computer")]
+        commands::computer_list_windows,
+        #[cfg(feature = "computer")]
+        commands::computer_focus_window,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,
