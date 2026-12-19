@@ -627,6 +627,13 @@ pub mod mexc_credentials;
 // op answers a masked preview only.
 pub mod git_provider;
 pub mod code;
+// Git checkpoints for the code tier (feature `code`): a snapshot chain on a
+// kawai-owned ref (`refs/kawai/checkpoints`) — status/diff/commit + per-turn
+// rollback for the agent's edits, through the git CLI, without ever touching
+// the user's own branches, index or worktree (only an explicit restore does).
+// Desktop-only surface — no web route, same deliberate break as `code_revert`.
+#[cfg(feature = "code")]
+pub mod code_git;
 // The coding loop (feature `code` + `litert`): the Coding page's open agent
 // loop — model → tool call → result → repeat over the coder's workspace-bound
 // toolset. Needs the shared fence parser (`kawai-agent/litert`).

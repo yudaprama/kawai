@@ -289,6 +289,16 @@ pub fn run() {
         commands::code_set_workspace,
         commands::code_get_workspace,
         commands::code_revert,
+        #[cfg(feature = "code")]
+        commands::code_git_status,
+        #[cfg(feature = "code")]
+        commands::code_git_checkpoints,
+        #[cfg(feature = "code")]
+        commands::code_git_diff,
+        #[cfg(feature = "code")]
+        commands::code_git_commit,
+        #[cfg(feature = "code")]
+        commands::code_git_restore,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_run,
         #[cfg(all(feature = "code", feature = "litert"))]

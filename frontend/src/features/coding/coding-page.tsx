@@ -34,6 +34,9 @@ import {
   type CodeToolEntry,
 } from "./code-run-state";
 
+/** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
+type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
+
 /**
  * The Coding mode's center pane — pick ONE project folder, then run the
  * `builtin.coder` open agent loop (`code_run`): model round → tool call(s) →
@@ -174,6 +177,40 @@ export function CodingPage({ active }: { active: boolean }) {
     [],
   );
 
+  const workspacePath = workspace?.active?.path ?? null;
+
+  // ── git checkpoints (durable per-turn rollback) ────────────────────────
+  // The loop records a checkpoint on kawai's own ref after every settled
+  // turn that changed files; this strip lists them and restores. Quietly
+  // absent when the workspace is not a git repo (or git is not installed).
+  const [checkpoints, setCheckpoints] = useState<CodeCheckpoint[]>([]);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [armedRestore, setArmedRestore] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  const refreshCheckpoints = useCallback(async () => {
+    if (!workspacePath) {
+      setCheckpoints([]);
+      return;
+    }
+    try {
+      const status = await call<{ gitAvailable: boolean; isRepo: boolean }>("code_git_status");
+      if (!status.gitAvailable || !status.isRepo) {
+        setCheckpoints([]);
+        return;
+      }
+      const list = await call<{ checkpoints: CodeCheckpoint[] }>("code_git_checkpoints");
+      setCheckpoints(list.checkpoints.slice(0, 8));
+    } catch {
+      // Best-effort: the strip keeps whatever it last had.
+    }
+  }, [workspacePath]);
+
+  useEffect(() => {
+    if (!active) return;
+    void refreshCheckpoints();
+  }, [active, refreshCheckpoints]);
+
   /** Adopt the newest persisted snapshot. `seq` must still be the latest
    *  submit; the snapshot is adopted only when it GREW past what this run
    *  started from (a stopped run persists nothing — it stays live). */
@@ -202,7 +239,8 @@ export function CodingPage({ active }: { active: boolean }) {
     setPhaseSync("idle");
     const seq = runSeqRef.current;
     void refreshSnapshot(seq);
-  }, [applyRun, refreshSnapshot, setPhaseSync]);
+    void refreshCheckpoints();
+  }, [applyRun, refreshCheckpoints, refreshSnapshot, setPhaseSync]);
 
   const stop = useCallback(() => {
     const ctrl = streamCtrl.current;
@@ -214,7 +252,6 @@ export function CodingPage({ active }: { active: boolean }) {
 
   // Reload the persisted transcript when the page opens or the workspace
   // changes (idle only — an in-flight run's post-run refresh covers it).
-  const workspacePath = workspace?.active?.path ?? null;
   useEffect(() => {
     if (!active || !workspacePath || phaseRef.current !== "idle") return;
     let cancelled = false;
@@ -273,6 +310,32 @@ export function CodingPage({ active }: { active: boolean }) {
       }
     },
     [undoing],
+  );
+
+  // Whole-workspace rollback to a checkpoint. The backend snapshots the
+  // state being discarded first (a safety point on the same chain), so this
+  // is itself undoable — one deliberate confirm step (arm, then fire).
+  const restoreCheckpoint = useCallback(
+    async (id: string) => {
+      if (phaseRef.current !== "idle" || restoring) return;
+      setRestoring(id);
+      setRestoreError(null);
+      setArmedRestore(null);
+      try {
+        await call("code_git_restore", { id });
+        // The workspace rolled back wholesale — every rail row describes a
+        // change that no longer exists.
+        runRef.current = { ...runRef.current, changedFiles: [] };
+        setRun(runRef.current);
+        setTurns((prev) => prev.map((entry) => ({ ...entry, changedFiles: [] })));
+        await refreshCheckpoints();
+      } catch (err) {
+        setRestoreError(errText(err));
+      } finally {
+        setRestoring(null);
+      }
+    },
+    [restoring, refreshCheckpoints],
   );
 
   // ── transcript rows (omp transcript model) ──────────────────────────────
@@ -563,6 +626,14 @@ export function CodingPage({ active }: { active: boolean }) {
           {t("coding.undoFailed")}: {undoError}
         </p>
       )}
+      <CheckpointsStrip
+        armed={armedRestore}
+        checkpoints={checkpoints}
+        error={restoreError}
+        onArm={(id) => setArmedRestore((cur) => (cur === id ? null : id))}
+        onRestore={(id) => void restoreCheckpoint(id)}
+        restoring={restoring}
+      />
 
       {/* composer */}
       {hasWorkspace && (
@@ -670,6 +741,71 @@ const CodeToolCard = memo(function CodeToolCard({ entry }: { entry: CodeToolEntr
     </ToolCard>
   );
 });
+
+/** Short local time for a checkpoint row. */
+function fmtCheckpointTime(ms: number): string {
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+}
+
+/** The git checkpoint strip: the durable per-turn rollback points the loop
+ *  records on kawai's own ref after every settled run. Empty (and hidden)
+ *  outside a git repo — the feature is quietly absent, not an error. */
+function CheckpointsStrip({
+  checkpoints,
+  onRestore,
+  restoring,
+  armed,
+  onArm,
+  error,
+}: {
+  checkpoints: CodeCheckpoint[];
+  onRestore: (id: string) => void;
+  restoring: string | null;
+  armed: string | null;
+  onArm: (id: string) => void;
+  error: string | null;
+}) {
+  const { t } = useI18n();
+  if (checkpoints.length === 0 && !error) return null;
+  return (
+    <div className="bg-card mx-auto w-full max-w-3xl rounded-lg border px-3 py-2">
+      <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">{t("coding.checkpoints")}</p>
+      {error && (
+        <p className="text-destructive mt-1 text-xs" role="alert">
+          {t("coding.restoreFailed")}: {error}
+        </p>
+      )}
+      <ul className="mt-1 space-y-0.5">
+        {checkpoints.map((cp) => (
+          <li key={cp.id} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs" title={cp.label}>
+              <span className="text-foreground">{cp.label}</span>
+              <span className="text-muted-foreground ml-2 font-mono text-[10px]">
+                {fmtCheckpointTime(cp.createdAtMs)}
+              </span>
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-[11px]"
+              disabled={restoring !== null}
+              onClick={() => (armed === cp.id ? onRestore(cp.id) : onArm(cp.id))}
+            >
+              {restoring === cp.id ? (
+                <Icon name="loader-circle" className="size-3 animate-spin" />
+              ) : armed === cp.id ? (
+                t("coding.restoreConfirm")
+              ) : (
+                t("coding.restore")
+              )}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** The changed-file review rail, shared by the live run and persisted turns. */
 function ChangedFilesRail({

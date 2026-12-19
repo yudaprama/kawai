@@ -1149,6 +1149,7 @@ async fn run_stream_inner(
     // session's history. A cancelled run saves nothing: the stream was
     // dropped, the turn is half of what the user saw.
     if outcome.stop_reason != "cancelled" && !token.is_cancelled() {
+        let changed = std::mem::take(&mut outcome.changed);
         history.push(CodeRunTurn {
             goal: goal.clone(),
             answer: outcome.answer.clone(),
@@ -1156,11 +1157,22 @@ async fn run_stream_inner(
             stop_reason: outcome.stop_reason.to_string(),
             rounds: outcome.rounds,
             tools: outcome.tools,
-            changed_files: outcome.changed,
+            changed_files: changed,
             thinking: outcome.thinking,
         });
         if let Err(message) = save_run_turns(user_id, &active_run_id, &root, &history).await {
             tracing::warn!(component = "code_run", error = %message, "run history not saved");
+        }
+        // Durable per-turn rollback point: a snapshot commit on kawai's own
+        // ref — the user's branches/index/worktree untouched. Best-effort by
+        // contract: a checkpoint problem is a warning, never a failed run.
+        let changed_this_turn = history.last().is_some_and(|t| !t.changed_files.is_empty());
+        if changed_this_turn {
+            if let Err(message) =
+                crate::logic::code_git::checkpoint_after_turn(Path::new(&root), &goal).await
+            {
+                tracing::warn!(component = "code_run", error = %message, "git checkpoint skipped");
+            }
         }
     }
     match outcome.error {

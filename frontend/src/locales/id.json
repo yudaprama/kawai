@@ -905,6 +905,10 @@
     "createdFile": "baru",
     "undo": "Batalkan",
     "undoFailed": "Gagal membatalkan",
+    "checkpoints": "Checkpoint",
+    "restore": "Pulihkan",
+    "restoreConfirm": "Yakin?",
+    "restoreFailed": "Restore gagal",
     "transcriptEmpty": "Jelaskan tugasnya di bawah — langkah, laporan tool, dan jawaban akan muncul di sini.",
     "showEarlier": "Tampilkan {{count}} sebelumnya"
   },

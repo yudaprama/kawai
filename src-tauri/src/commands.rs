@@ -2578,6 +2578,59 @@ pub async fn code_revert(
     logic::code::code_revert(&user_id, &path, remove).await
 }
 
+/// Authenticated RPC: git checkpoint facility for the ACTIVE workspace —
+/// status (is the facility usable here), the checkpoint chain, a diff
+/// against a checkpoint, a manual checkpoint, and the restore. Tauri only —
+/// the same deliberate two-wrappers break as `code_revert` (the shipped web
+/// shape does not compile the `code` feature at all).
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_git_status(
+    session: State<'_, Session>,
+) -> Result<logic::code_git::CodeGitStatus, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_git::status(&user_id).await
+}
+
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_git_checkpoints(
+    session: State<'_, Session>,
+) -> Result<logic::code_git::CodeCheckpointList, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_git::checkpoints(&user_id).await
+}
+
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_git_diff(
+    from: Option<String>,
+    session: State<'_, Session>,
+) -> Result<logic::code_git::CodeGitDiff, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_git::diff(&user_id, from).await
+}
+
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_git_commit(
+    message: String,
+    session: State<'_, Session>,
+) -> Result<logic::code_git::CodeGitCheckpoint, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_git::commit(&user_id, &message).await
+}
+
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_git_restore(
+    id: String,
+    session: State<'_, Session>,
+) -> Result<logic::code_git::CodeGitRestore, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_git::restore(&user_id, &id).await
+}
+
 /// Authenticated streaming: the coder's open loop — model → tool call(s) →
 /// results → repeat, until the model answers or a limit stops it. Tauri only:
 /// the shipped web shape carries neither `code` nor `litert`, the same

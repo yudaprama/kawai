@@ -905,6 +905,10 @@
     "createdFile": "new",
     "undo": "Undo",
     "undoFailed": "Undo failed",
+    "checkpoints": "Checkpoints",
+    "restore": "Restore",
+    "restoreConfirm": "Confirm?",
+    "restoreFailed": "Restore failed",
     "transcriptEmpty": "Describe a task below — the run's steps, tool reports and answer land here.",
     "showEarlier": "Show {{count}} earlier"
   },

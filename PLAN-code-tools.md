@@ -238,9 +238,32 @@ Keadaan per-surface:
   parse-error skip, preview tanpa tulis, undo pre-image). Loop `code_run`
   menghitungnya tool TULIS: tidak masuk `READ_ONLY_TOOLS`, PROTOCOL
   melarang batch-nya.
-- Git checkpoint via CLI (`git` lewat toolset cli yang ada): status/diff/
-  commit + rollback edit agent per-turn; `omp-vcs` (gix) hanya bila
-  fork-exec terasa.
+- **Git checkpoint** — ✅ (2026-12-19). Rollback durable untuk edit agent,
+  lewat CLI `git` (fork-exec, argv murni — tanpa shell, `omp-vcs`/gix tetap
+  parked). Sebuah checkpoint = snapshot seluruh worktree (minus gitignored)
+  sebagai commit object di ref milik kawai `refs/kawai/checkpoints`, chain
+  checkpoint→checkpoint — HEAD, branch, index, dan worktree user TIDAK
+  tersentuh (snapshot dibangun lewat index buangan `GIT_INDEX_FILE`, jadi
+  per-turn checkpoint tidak mengotori history proyek dan pekerjaan
+  uncommitted user ikut ter-snapshot tanpa diganggu). Loop `code_run` mem-
+  checkpoint tiap turn yang settle dengan file berubah (label = goal;
+  best-effort — gagal checkpoint hanya warning); op manual untuk UI:
+  `code_git_status` (isRepo/branch/dirty/jumlah checkpoint),
+  `code_git_checkpoints` (chain, terbaru dulu), `code_git_diff` (name-status
+  + patch capped vs checkpoint), `code_git_commit` (checkpoint manual),
+  `code_git_restore` (rollback). Restore reversible by construction: state
+  yang dibuang di-checkpoint DULU (safety point), hanya commit di chain
+  kawai yang restorable (`merge-base --is-ancestor`), file yang ditambah
+  setelah checkpoint dihapus (dir kosong dipangkas), yang dihapus/berubah
+  ditulis balik dari blob — gitignored tidak pernah disentuh. Chain dipotong
+  di 50 checkpoint. Lima op Tauri-only (`commands.rs` + registrasi, tanpa
+  rute web — break dua-wrapper yang sengaja, sama seperti `code_revert`),
+  logika di `logic/code_git.rs` (cfg `code`), UI strip Checkpoints di
+  halaman Coding (tersembunyi di luar repo git; restore dua-klik konfirm),
+  rail dibersihkan setelah restore. 6 tes modul (status repo/dir biasa +
+  unborn HEAD, chain + dedup tree identik, restore edit+file baru+balik via
+  safety point, tolak sha di luar chain, gitignored tak tersentuh,
+  checkpoint turn label + skip non-repo).
 - `omp-iso` untuk subagent terisolasi per-worktree (APFS clonefile/reflink).
 
 ## Open loop agent (`code_run`) — ✅ (2026-12-15, loop-parity batch 1)
