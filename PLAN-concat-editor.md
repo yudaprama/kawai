@@ -589,19 +589,26 @@ FFmpeg, maupun konsolidasi selain `media-codec`.
 
 ### 8.2 Langkah eksekusi (satu PR draft, verifikasi via CI)
 
-Status: langkah 1–7 ✅ ditulis (verifikasi build berat lewat CI). Yang
-terverifikasi lokal: `scripts/concat-resync.sh --check` dan `--manifests`,
-`cargo metadata` di kedua workspace, `cargo check -p concat-core`, `cargo
-check` (default) + `cargo check --features web` di `src-tauri`, `bun run build`
-dan `registry-coverage.test.ts`. Yang diverifikasi CI: `cargo check --features
-media-edit` (linux-check) dan `media_edit_smoke` (media-smoke), keduanya dengan
-FFmpeg shared pinned dari `scripts/ffmpeg/fetch-shared.sh`.
+Status: langkah 1–7 ✅ selesai, termasuk packaging (langkah 7b). Terverifikasi
+lokal: `scripts/concat-resync.sh --check` dan `--manifests`, `cargo metadata`
+di kedua workspace, `cargo check -p concat-core`, `cargo check` (default) +
+`cargo check --features web` di `src-tauri`, `bun run build` dan
+`registry-coverage.test.ts`, serta `scripts/ffmpeg/stage-runtime.sh` (cabang
+macOS: closure Homebrew di-rewrite ke `@rpath`, semua referensi terselesaikan).
+Terverifikasi CI: `media_edit_smoke` hijau di `media-smoke` (MP4 1.00s
+320x180 dengan audio, trim + concat, penolakan), `cargo check --features
+media-edit` di `linux-check`.
 
-`media-edit` sengaja BELUM masuk `release-desktop`/`release-android`/`web`:
-membundel libav* ke aplikasi (macOS `Contents/Frameworks` + rpath, Linux
-`$ORIGIN/lib`, Windows DLL di samping exe) adalah gate berikutnya (§8.4),
-dan release tidak boleh menaut FFmpeg tanpa membawanya. Dev
-(`scripts/tauri.sh`) memuat fiturnya.
+Packaging: `media-edit` sekarang masuk `release-desktop` (desktop saja).
+`release.yml` (ketiga platform) menyediakan FFmpeg lalu menjalankan
+`scripts/ffmpeg/stage-runtime.sh`; config hasilnya
+(`ffmpeg-runtime/bundle.json`) di-merge sebagai `--config` kedua. macOS
+membundel closure dylib yang sudah di-rewrite ke `Contents/Frameworks`
+(resolve lewat `@executable_path/../Frameworks`), Linux menaruh objek runtime di
+`/usr/lib` (deb + AppImage), Windows menaruh DLL sebagai resource di samping
+exe. `macos-smoke` (ci) dan `windows-smoke` (nightly) kini juga mengompilasi
+`--features media-edit`, jadi ketiga platform punya gate compile sebelum
+release.
 
 1. `scripts/concat-vendor.lock` + `scripts/concat-resync.sh` (mode `--check`,
    `--ref`, `--emit-patches`) → `crates/vendor/concat-core`,
@@ -666,6 +673,21 @@ Kriteria "desktop jalan" untuk slice 1:
 - `media_edit_smoke` menghasilkan MP4 valid (durasi terukur) di runner desktop.
 - `cargo check --features web` tetap tanpa FFmpeg; `cargo ndk check --features
   release-android` tetap tanpa FFmpeg.
-- Packaging (gate setelah slice 1): libav* dinamis ikut dibundel — macOS
-  `Contents/Frameworks` + rpath, Linux `$ORIGIN/lib` (`-Wl,--disable-new-dtags`),
-  Windows DLL di samping exe; atau link FFmpeg statis LGPL.
+- Packaging: ✅ selesai untuk desktop. `scripts/ffmpeg/stage-runtime.sh`
+  menyiapkan runtime dan menulis config Tauri sementara
+  (`ffmpeg-runtime/bundle.json`, di-merge sebagai `--config` kedua setelah
+  `.github/tauri-litert.json`):
+  - **macOS**: Homebrew ffmpeg; closure dylib ditransitif di-rewrite ke
+    `@rpath/<nama>` (id + setiap dependency) dan dibundel ke
+    `Contents/Frameworks` (rpath `@executable_path/../Frameworks` sudah
+    tertanam dari build.rs). Prefix `FFMPEG_DIR` berisi include brew + symlink
+    unversioned ke runtime; `RUSTFLAGS` menyetel rpath waktu-link.
+  - **Linux**: BtbN LGPL shared; objek runtime (nama soname via `readelf`)
+    dipetakan ke `/usr/lib` untuk deb DAN AppImage — path loader default.
+  - **Windows**: BtbN LGPL shared; DLL jadi `bundle.resources` (di samping
+    exe), dan import archive MinGW `lib<name>.dll.a` disalin sebagai
+    `<name>.lib` (nama yang dicari `link.exe`).
+  Gate compile: `cargo check --features media-edit` di `linux-check` (ci),
+  `macos-smoke` (ci) dan `windows-smoke` (nightly); `media_edit_smoke` di
+  `media-smoke`. Bundling sebenarnya hanya bisa diverifikasi oleh run release
+  pertama (resume retry tersedia).

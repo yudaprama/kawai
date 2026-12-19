@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 
 import { refreshTokenBalance } from "@/features/topup/use-token-balance";
-import { call, callWithEvents, respondSupervisorConfirmation, type ChatMessage } from "@/lib/api";
+import { call, callWithEvents, respondSupervisorConfirmation, type ChatMessage, type PendingApproval } from "@/lib/api";
 import { getLocale } from "@/lib/i18n";
 import { type StreamControl, streamOperation } from "@/lib/stream";
 import type { UIMessage, UIMessagePart } from "@/lib/ai-types";
@@ -333,6 +333,10 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
    *  generation so a late event can never fold into the NEXT run's state. */
   const streamGenRef = useRef(0);
   const streamIdRef = useRef<string>("");
+  /** The session a RESTORED plan record belongs to — set by restorePersisted,
+   *  cleared by any live stream. A restored gate has no live stream to answer
+   *  through, so approve/reject resumes the stored plan in this session. */
+  const restoredSessionRef = useRef<number | null>(null);
   const goalRef = useRef<string | null>(null);
   /** The user's verbatim goal — captured before the planner can rewrite it;
    *  rides execute_supervisor_plan as `userGoal` for the deliverable writer. */
@@ -403,6 +407,10 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
       const gen = ++streamGenRef.current;
       const streamId = crypto.randomUUID();
       streamIdRef.current = streamId;
+      // A live stream owns the gates from here on — a restored approval can
+      // no longer be answered (a fresh run supersedes the parked rows
+      // server-side too).
+      restoredSessionRef.current = null;
       goalRef.current = null;
       userGoalRef.current = null;
       planKeyRef.current = null;
@@ -917,6 +925,26 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
     async (approved: boolean) => {
       const current = state.pendingConfirmation;
       if (!current) return;
+      // A RESTORED run has no live stream: its gate lives in the DB, not in
+      // this process. Answering it resumes the stored plan through
+      // `resume_supervisor_run` (the decision is recorded server-side first,
+      // so the resumed run never parks on this gate again) —
+      // `respond_supervisor_confirmation` only reaches a gate THIS process is
+      // parked on, and its sender died with the old run.
+      const restoreSession = restoredSessionRef.current;
+      if (!streamCtrl.current && restoreSession != null) {
+        startStream(
+          {
+            sessionId: restoreSession,
+            planKey: current.planKey,
+            stepId: current.stepId,
+            approved,
+          },
+          restoreSession,
+          "resume_supervisor_run",
+        );
+        return;
+      }
       try {
         await respondSupervisorConfirmation(streamIdRef.current, current.stepId, approved);
         patch({ pendingConfirmation: null, status: "running" });
@@ -929,7 +957,7 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
         patch({ pendingConfirmation: null, status: stoppingRef.current ? "stopping" : "running" });
       }
     },
-    [patch, state.pendingConfirmation],
+    [patch, startStream, state.pendingConfirmation],
   );
 
   const stop = useCallback(() => {
@@ -965,7 +993,7 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
    *  record's own planKey, or falls back to the session-scope step_output
    *  read for records without one. No-op mid-run. */
   const restorePersisted = useCallback(
-    (record: PersistedPlanRecord, sessionId?: number) => {
+    (record: PersistedPlanRecord, sessionId?: number, pending?: PendingApproval) => {
       if (streamCtrl.current) return;
       // Hydrate through the shared contract — same task names, same
       // dependsOn-derived phases, non-terminal states stay pending, so a
@@ -975,14 +1003,30 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
       // terminal write was lost — restore it completed, not failed
       // (planRecordInterrupted carries the evidence rule).
       const interrupted = planRecordInterrupted(record.steps, record.partial);
+      // A run parked at a confirmation gate survives a restart as a
+      // pending-approval row: the gate is decided by RESUMING the stored plan
+      // (`resume_supervisor_run`), not by answering an in-memory sender. The
+      // row carries the plan key; the session it re-streams into is this one.
+      const parked = pending ?? null;
+      if (parked) restoredSessionRef.current = sessionId ?? null;
       patch({
-        status: record.error || interrupted ? "failed" : "completed",
+        status: parked ? "awaitingConfirmation" : record.error || interrupted ? "failed" : "completed",
         goal: record.goal ?? null,
         videoId: record.videoId ?? null,
         steps,
         finalOutput: record.output ?? null,
         artifacts: hydrateArtifacts(record.artifacts),
-        error: record.error ?? (interrupted ? "Run interrupted before completion." : null),
+        error: parked ? null : (record.error ?? (interrupted ? "Run interrupted before completion." : null)),
+        pendingConfirmation: parked
+          ? {
+              streamId: "",
+              stepId: parked.stepId,
+              planKey: parked.planKey,
+              task: parked.task,
+              description: parked.description,
+              preview: parked.preview,
+            }
+          : null,
         planCompletedAt: Date.now(),
       });
       // The same lost write also empties the CANVAS: the deliverable body is
@@ -1036,6 +1080,7 @@ export function useSupervisorPlan(callbacks?: SupervisorPlanCallbacks) {
     lastPlanRef.current = null;
     planKeyRef.current = null;
     videoIdRef.current = null;
+    restoredSessionRef.current = null;
   }, []);
 
   return {

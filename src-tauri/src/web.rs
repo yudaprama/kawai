@@ -11,6 +11,10 @@ use futures_core::Stream;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::{convert::Infallible, path::PathBuf};
+// The supervisor SSE handlers (and only they) build the resume pre-approval
+// map — every other use of these lives in a litert-gated block.
+#[cfg(feature = "litert")]
+use std::{collections::HashMap, sync::Arc};
 use tower_http::services::ServeDir;
 
 /// Cookie name carrying the JWT in web mode. HttpOnly so JS cannot read it
@@ -2814,6 +2818,11 @@ pub fn router(dist_dir: PathBuf) -> Router {
         "/api/respond_supervisor_confirmation",
         post(respond_supervisor_confirmation_handler),
     )
+    .route(
+        "/api/list_pending_approvals",
+        post(list_pending_approvals_handler),
+    )
+    .route("/api/resume_supervisor_run", post(resume_supervisor_run_handler))
     .route("/api/plan_task", post(plan_task_handler))
     .route("/api/run_stock_research", post(run_stock_research_handler))
     .route("/api/supervisor_step_output", post(supervisor_step_output_handler))
@@ -3179,6 +3188,7 @@ async fn execute_supervisor_plan_handler(
         None,
         &bearer,
         pending,
+        Arc::new(HashMap::new()),
     ))
 }
 
@@ -3233,6 +3243,8 @@ fn supervisor_sse(
     video_id: Option<String>,
     bearer: &str,
     pending: crate::supervisor::PendingConfirmations,
+    // Steps the user already decided (resume); empty for every fresh run.
+    preapproved: Arc<HashMap<String, bool>>,
 ) -> Sse<impl Stream<Item = Result<SseFrame, Infallible>>> {
     let stream = crate::supervisor::execute_plan_stream_with_cancel(
         plan,
@@ -3246,6 +3258,7 @@ fn supervisor_sse(
         video_id,
         Some(bearer),
         allow_model_revision,
+        preapproved,
     );
     let s = stream.map(|event| Ok::<_, Infallible>(supervisor_sse_frame(&event)));
     Sse::new(s).keep_alive(KeepAlive::default())
@@ -3275,6 +3288,7 @@ fn prepared_sse(
         run.video_id,
         bearer,
         pending,
+        Arc::new(HashMap::new()),
     )
 }
 
@@ -3795,7 +3809,120 @@ async fn respond_supervisor_confirmation_handler(
     let sender = crate::supervisor::take_confirmation(&pending, &req.stream_id, &req.step_id, &user_id)
         .ok_or(StatusCode::NOT_FOUND)?;
     let _ = sender.send(req.approved);
+    // The in-memory gate is answered; the parked ROW must record the same
+    // decision, or a restart would re-ask a question the user just answered.
+    // Best-effort: a failed write costs the resume, never the decision.
+    if let Err(e) = kawai_db::set_approval_decision_by_stream(
+        &user_id,
+        &req.stream_id,
+        &req.step_id,
+        req.approved,
+    )
+    .await
+    {
+        tracing::warn!(
+            error = %e,
+            step_id = %req.step_id,
+            "could not persist a supervisor approval decision"
+        );
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Protected RPC: the supervisor steps of one session parked at a
+/// confirmation gate — the restore surface for a run the process lost.
+#[cfg(feature = "litert")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListPendingApprovalsRequest {
+    session_id: i64,
+}
+
+#[cfg(feature = "litert")]
+async fn list_pending_approvals_handler(
+    Extension(user_id): Extension<String>,
+    Json(req): Json<ListPendingApprovalsRequest>,
+) -> Result<Json<Vec<crate::supervisor::PendingApprovalInfo>>, StatusCode> {
+    ensure_session(&user_id, req.session_id)
+        .await
+        .map_err(|(status, _)| status)?;
+    let rows = kawai_db::list_pending_approvals(&user_id, req.session_id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(crate::supervisor::PendingApprovalInfo::from)
+            .collect(),
+    ))
+}
+
+/// Protected streaming route: resume a supervisor run parked at a
+/// confirmation gate. Same contract as the Tauri twin: the decision being
+/// made is recorded FIRST, the stored plan is re-executed (finished steps
+/// replay from `supervisor_step_results`), and the decided gates are seeded.
+#[cfg(feature = "litert")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResumeSupervisorRunRequest {
+    session_id: i64,
+    plan_key: String,
+    step_id: String,
+    approved: bool,
+    stream_id: String,
+}
+
+#[cfg(feature = "litert")]
+async fn resume_supervisor_run_handler(
+    Extension(pending): Extension<crate::supervisor::PendingConfirmations>,
+    Extension(user_id): Extension<String>,
+    headers: HeaderMap,
+    Json(req): Json<ResumeSupervisorRunRequest>,
+) -> Result<Sse<impl Stream<Item = Result<SseFrame, Infallible>>>, StatusCode> {
+    let bearer = cookie_bearer(&headers).map_err(|(status, _)| status)?;
+    ensure_session(&user_id, req.session_id)
+        .await
+        .map_err(|(status, _)| status)?;
+    kawai_db::set_approval_decision(
+        &user_id,
+        req.session_id,
+        &req.plan_key,
+        &req.step_id,
+        req.approved,
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let decided = kawai_db::list_decided_approvals(&user_id, req.session_id, &req.plan_key)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let record = kawai_db::pending_approval_for_plan(&user_id, req.session_id, &req.plan_key)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let mut plan: kawai_router::TaskPlan = serde_json::from_str(&record.plan_json)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+
+    #[cfg(all(feature = "litert", feature = "neurosploit"))]
+    crate::supervisor::bind_neurosploit_plan_state(&user_id, &mut plan)
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+
+    let tool_registry = crate::supervisor::build_registry_for_plan(&user_id, req.session_id, &plan)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let preapproved: Arc<HashMap<String, bool>> = Arc::new(decided.into_iter().collect());
+    Ok(supervisor_sse(
+        plan,
+        record.allow_model_revision,
+        tool_registry,
+        req.stream_id,
+        user_id,
+        req.session_id,
+        record.user_goal,
+        record.video_id,
+        &bearer,
+        pending,
+        preapproved,
+    ))
 }
 
 // ── TTS (supertonic, feature "tts") ────────────────────────────────────────

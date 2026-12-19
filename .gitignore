@@ -36,6 +36,11 @@ charton/
 # bazel/litert instrumentation artifacts (LLVM_PROFILE_FILE redirects these to /dev/null in dev)
 *.profraw
 
+# FFmpeg provisioning for the media-edit builds (scripts/ffmpeg/)
+ffmpeg-dev/
+ffmpeg-runtime/
+ffmpeg-prefix/
+
 # fastembed cache
 .fastembed_cache/
 frontend/.cache/duplicalis/analysis.msgpack

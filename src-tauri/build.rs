@@ -67,6 +67,15 @@ fn main() {
         }
     }
 
+    // macOS: FFmpeg (media-edit) dylibs ride the same Contents/Frameworks
+    // directory (ffmpeg-runtime/bundle.json places them there), so the app
+    // needs that rpath even in a media-edit build without litert.
+    if std::env::var("CARGO_FEATURE_MEDIA_EDIT").is_ok()
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+    {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+    }
+
     tauri_build::build()
 }
 

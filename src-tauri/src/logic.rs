@@ -929,6 +929,7 @@ pub async fn ask_about_step_result(
         None,                       // internal call — no source video
         bearer,                     // billing bearer — the explainer IS billable
         false,                      // fixed one-shot explainer — never revised
+        Arc::new(HashMap::new()),   // fresh run — no pre-decided gates
     ))
 }
 

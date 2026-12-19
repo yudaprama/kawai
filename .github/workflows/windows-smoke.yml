@@ -302,3 +302,20 @@ jobs:
           name: agent-eval-report-windows
           path: agent-eval-report-windows.md
           if-no-files-found: warn
+
+      # ── media-edit: the FFmpeg seam compiles on Windows ──
+      # Proves the two Windows-specific assumptions before a release run does:
+      # the BtbN MinGW import archives are accepted by the MSVC linker under
+      # their `avcodec.lib` names, and the DLL set stages cleanly. The release
+      # bundle ships the same runtime beside the exe as resources.
+      - name: Provision FFmpeg (media-edit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev win64
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
+
+      - name: cargo check (media-edit)
+        working-directory: src-tauri
+        shell: bash
+        run: cargo check --features media-edit

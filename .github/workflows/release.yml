@@ -282,6 +282,15 @@ jobs:
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
 
+      # media-edit links FFmpeg (media-codec): Homebrew is the macOS source of
+      # the dev libraries, and stage-runtime.sh rewrites the dylib closure into
+      # a self-contained @rpath set the bundle ships in Contents/Frameworks.
+      - name: Provision FFmpeg (media-edit)
+        run: |
+          set -euo pipefail
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
+
       # ── Cached LiteRT-LM dylib set (the expensive bazel artifact) ──
       # Same key + path as ci.yml macos-smoke — repo-wide actions/cache
       # shares one entry, so the ~15-30 min bazel build only runs when the
@@ -392,7 +401,7 @@ jobs:
           # "Unexpected input(s)"). latest.json itself is excluded by
           # tauri-action; .sig companions follow the same pattern.
           assetNamePattern: "[name]_[arch].[ext]"
-          args: --features release-desktop --config .github/tauri-litert.json
+          args: --features release-desktop --config .github/tauri-litert.json --config ffmpeg-runtime/bundle.json
 
       # Wallet note: the opt-in `monad` feature (Monad wallet) is deliberately
       # NOT built into release bundles — regulatory. For a local wallet build:
@@ -435,6 +444,15 @@ jobs:
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+
+      # media-edit links FFmpeg (media-codec): the pinned BtbN shared build
+      # supplies headers and import stubs; stage-runtime.sh copies the runtime
+      # objects into the deb/AppImage under /usr/lib (a default loader path).
+      - name: Provision FFmpeg (media-edit)
+        run: |
+          set -euo pipefail
+          bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev linux64
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
 
       # Cached LiteRT-LM .so set — same key scheme as ci.yml macos-smoke
       # (platform-specific suffix), so the ~15-30 min bazel build only runs
@@ -572,7 +590,7 @@ jobs:
           # Version-less asset names — input is assetNamePattern on
           # tauri-action@v0 (see the macos job).
           assetNamePattern: "[name]_[arch].[ext]"
-          args: --features release-desktop --config .github/tauri-litert.json
+          args: --features release-desktop --config .github/tauri-litert.json --config ffmpeg-runtime/bundle.json
 
   build-windows:
     needs: bump
@@ -611,6 +629,16 @@ jobs:
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         shell: bash
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+
+      # media-edit links FFmpeg (media-codec): the pinned BtbN shared build
+      # supplies MSVC-linkable import archives (staged as avcodec.lib etc.) and
+      # the DLLs, which the bundle copies beside the exe as resources.
+      - name: Provision FFmpeg (media-edit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev win64
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
 
       # Cached LiteRT-LM DLL set — same key scheme as windows-smoke.yml (which
       # keeps the entry warm on its nightly run), so the bazel DLL build only
@@ -784,7 +812,7 @@ jobs:
           # Stable version-less name — input is assetNamePattern on
           # tauri-action@v0 (see the macos job).
           assetNamePattern: "[name]_[arch].[ext]"
-          args: --features release-desktop --config .github/tauri-litert.json
+          args: --features release-desktop --config .github/tauri-litert.json --config ffmpeg-runtime/bundle.json
 
   build-web:
     needs: bump

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use futures_core::Stream;
 use futures_util::StreamExt;
 use kawai_router::{ToolCall, ToolDispatch, ToolKind, ToolMeta, ToolRegistry};
+use serde::Serialize;
 use kawai_events::{ArtifactInfo, PlanInputBinding, PlanStepInfo, SupervisorEvent};
 
 use crate::agent_registry;
@@ -4691,6 +4692,35 @@ pub struct PendingConfirmation {
 /// [`take_confirmation`].
 pub type PendingConfirmations = Arc<Mutex<HashMap<String, PendingConfirmation>>>;
 
+/// The wire shape of a gate parked at a confirmation step
+/// (`list_pending_approvals`), what a reopen restores so the user can resume
+/// a run the process lost. Everything the RESUME needs rides the stored row
+/// server-side (the plan, its key and the run settings) — the client only
+/// ever sends back `plan_key` + the step it acted on.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingApprovalInfo {
+    pub plan_key: String,
+    pub step_id: String,
+    pub task: String,
+    pub description: String,
+    pub preview: Option<String>,
+    pub created_at: i64,
+}
+
+impl From<kawai_db::PendingApproval> for PendingApprovalInfo {
+    fn from(a: kawai_db::PendingApproval) -> Self {
+        Self {
+            plan_key: a.plan_key,
+            step_id: a.step_id,
+            task: a.task,
+            description: a.description,
+            preview: a.preview,
+            created_at: a.created_at,
+        }
+    }
+}
+
 pub fn confirmation_key(stream_id: &str, step_id: &str) -> String {
     format!("{stream_id}\u{1f}{step_id}")
 }
@@ -6594,6 +6624,7 @@ pub fn execute_plan_stream(
         None,
         None,
         true,
+        Arc::new(HashMap::new()),
     )
 }
 
@@ -6622,6 +6653,10 @@ pub fn execute_plan_stream_with_cancel(
     // (`revise_plan`); fixed pipelines pass `false` and fail honestly. See
     // `FixedRun::allow_model_revision`.
     allow_model_revision: bool,
+    // Steps of this plan the user ALREADY decided (resume): `step_id ->
+    // approved`. A seeded gate never parks again — `true` resumes the step,
+    // `false` rejects it, exactly as if the gate had been answered live.
+    preapproved: Arc<HashMap<String, bool>>,
 ) -> impl Stream<Item = SupervisorEvent> + Send {
     // Clone out of the borrow before the stream! block: the returned stream
     // must own its state, or `impl Stream` would have to capture the caller's
@@ -6647,6 +6682,21 @@ pub fn execute_plan_stream_with_cancel(
         // Own the guard: the sink must stay bound for the whole stream and
         // clear itself on cancellation, not at function return.
         let _progress_sink = progress_sink;
+        // A FRESH run supersedes whatever this session had parked: the
+        // in-memory gates died with the process, so a leftover row would offer
+        // a resume of a run nobody is waiting on. A RESUME (non-empty
+        // `preapproved`) keeps its rows — they ARE the decision map. The
+        // delete is not ordered against anything: per-op connections run in
+        // WAL and each statement commits on its own.
+        if preapproved.is_empty() && !user_id.is_empty() {
+            if let Err(e) = kawai_db::clear_session_pending_approvals(&user_id, session_id).await {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "could not clear parked supervisor approvals"
+                );
+            }
+        }
         // ── Fase 0a, execution side ─────────────────────────────────────────
         // The same balance gate the planner passed, enforced again here
         // because execution has an entry point that never re-enters
@@ -6687,11 +6737,20 @@ pub fn execute_plan_stream_with_cancel(
 
         // ── Telemetry: one Tempo trace per run + one workflow step per node ──
         let step_count = plan.steps.len();
+        // Run identity: the canonical key + the serialized plan, computed ONCE
+        // here and shared with the observer (a sync `Fn` that cannot own
+        // `plan` — it moved into `current_plan` below). Computed AFTER
+        // enforcement, so a parked row carries the plan that actually
+        // executes; refreshed on every replan.
+        let run_plan_key = plan_key(&plan);
+        let run_plan_json = serde_json::to_string(&plan).unwrap_or_default();
+        let run_identity: Arc<Mutex<(String, String)>> =
+            Arc::new(Mutex::new((run_plan_key.clone(), run_plan_json)));
         yield SupervisorEvent::PlanStarted {
             goal: plan.goal.clone(),
             step_count,
             steps: plan_step_infos(&plan),
-            plan_key: plan_key(&plan),
+            plan_key: run_plan_key.clone(),
             summary: plan_summary_info(&plan),
             video_id: video_id.clone(),
         };
@@ -6709,7 +6768,7 @@ pub fn execute_plan_stream_with_cancel(
                 "kawai.goal".into(),
                 preview_chars(&plan.goal, 200).to_string(),
             ),
-            ("kawai.plan_key".into(), plan_key(&plan)),
+            ("kawai.plan_key".into(), run_plan_key.clone()),
             ("kawai.step_count".into(), step_count.to_string()),
             ("kawai.session_id".into(), session_id.to_string()),
         ];
@@ -6738,6 +6797,22 @@ pub fn execute_plan_stream_with_cancel(
             let parent_steps = parent_steps.clone();
             let conversation = telemetry_conversation.clone();
             let obs_user = telemetry_user.clone();
+            // The disk side of the confirmation gate (see the
+            // ConfirmationRequested arm): the identity + transport ids that
+            // arm writes the parked row with.
+            let run_identity = run_identity.clone();
+            // Steps whose decision already exists (resume): the scheduler
+            // still ANNOUNCES their gate before consulting it, so the arm
+            // must skip them or it would overwrite the recorded decision
+            // back to `pending` — and a completed resume would re-offer a
+            // decision nobody is waiting for.
+            let pending_preapproved = preapproved.clone();
+            let pending_user = user_id.clone();
+            let pending_session = session_id;
+            let pending_stream = confirmation_stream_id.clone();
+            let pending_goal = user_goal.clone();
+            let pending_video = video_id.clone();
+            let pending_revision = allow_model_revision;
             Arc::new(move |event| {
                 match &event {
                     kawai_router::SchedulerEvent::StepStarted { step_id, tool, .. } => {
@@ -6824,6 +6899,56 @@ pub fn execute_plan_stream_with_cancel(
                             );
                         }
                     }
+                    kawai_router::SchedulerEvent::ConfirmationRequested {
+                        step_id,
+                        task,
+                        description,
+                        preview,
+                    } => {
+                        // The gate parks the RUN in memory; this row parks the
+                        // DECISION on disk, so a restart resumes the run
+                        // instead of losing it. The observer is a sync `Fn`,
+                        // so the write is fire-and-forget and best-effort: a
+                        // failed write costs the resume, never the run.
+                        if !pending_user.is_empty() && !pending_preapproved.contains_key(step_id) {
+                            let (plan_key, plan_json) = run_identity
+                                .lock()
+                                .expect("supervisor run identity mutex held across panic")
+                                .clone();
+                            let user_id = pending_user.clone();
+                            let stream_id = pending_stream.clone();
+                            let user_goal = pending_goal.clone();
+                            let video_id = pending_video.clone();
+                            let step_id = step_id.clone();
+                            let task = task.clone();
+                            let description = description.clone();
+                            let preview = preview.clone();
+                            tokio::spawn(async move {
+                                if let Err(e) = kawai_db::upsert_pending_approval(
+                                    &user_id,
+                                    pending_session,
+                                    &plan_key,
+                                    &step_id,
+                                    &stream_id,
+                                    &task,
+                                    &description,
+                                    preview.as_deref(),
+                                    &plan_json,
+                                    user_goal.as_deref(),
+                                    video_id.as_deref(),
+                                    pending_revision,
+                                )
+                                .await
+                                {
+                                    tracing::warn!(
+                                        error = %e,
+                                        step_id = %step_id,
+                                        "could not persist a parked supervisor approval"
+                                    );
+                                }
+                            });
+                        }
+                    }
                     _ => {}
                 }
                 let _ = event_tx.send(event);
@@ -6833,6 +6958,7 @@ pub fn execute_plan_stream_with_cancel(
         // Confirmation gate: park until the frontend responds (or the plan
         // stream is dropped, which drops the receiver and fails the step).
         let gate_pending = pending.clone();
+        let gate_preapproved = preapproved.clone();
         // The gate closure is `move`; the run's identity is needed later in
         // this fn (persistence + telemetry), so it is copied in.
         let gate_user_id = user_id.clone();
@@ -6857,6 +6983,21 @@ pub fn execute_plan_stream_with_cancel(
                         .expect("pending confirmations mutex held across panic")
                         .remove(&self.key);
                 }
+            }
+            // A resume re-runs the SAME plan with the steps the user already
+            // decided seeded in: those gates never park again — `true`
+            // resumes the step, `false` rejects it, exactly as if the gate
+            // had been answered live. No slot is inserted, so the orphan
+            // sweep and the PendingGuard have nothing to clean up.
+            if let Some(&approved) = gate_preapproved.get(&step_id) {
+                let rejected_step = step_id.clone();
+                return Box::pin(async move {
+                    if approved {
+                        Ok(())
+                    } else {
+                        Err(kawai_router::RouterError::ConfirmationRejected(rejected_step))
+                    }
+                });
             }
             let pending = gate_pending.clone();
             let key = confirmation_key(&confirmation_stream_id, &step_id);
@@ -7319,6 +7460,16 @@ pub fn execute_plan_stream_with_cancel(
                                         plan_key: plan_key(&revised),
                                         summary: plan_summary_info(&revised),
                                     };
+                                    // A gate reached inside the revised plan
+                                    // must write under ITS key: the parked
+                                    // rows carry the plan that executes.
+                                    *run_identity
+                                        .lock()
+                                        .expect("supervisor run identity mutex held across panic") =
+                                        (
+                                            plan_key(&revised),
+                                            serde_json::to_string(&revised).unwrap_or_default(),
+                                        );
                                     current_plan = revised;
                                     continue 'plans;
                                 }
@@ -8319,6 +8470,7 @@ mod tests {
             None,
             None,
             true,
+            Arc::new(HashMap::new()),
         ))
     }
 
@@ -8549,6 +8701,221 @@ mod tests {
         assert!(pending.lock().unwrap().is_empty(), "stale confirmation gates left behind");
     }
 
+    /// A resumed run seeds the steps the user ALREADY decided: a `true` gate
+    /// never parks — the step runs straight through; a `false` gate rejects
+    /// the step exactly as a live "no" would. This is what makes a run parked
+    /// at a gate survive a restart: the decision rides the DB row, not the
+    /// in-memory sender the old process owned.
+    #[tokio::test]
+    async fn preapproved_gate_runs_without_parking() {
+        let pending = new_pending();
+        let preapproved: Arc<HashMap<String, bool>> =
+            Arc::new([("s1".to_string(), true)].into_iter().collect());
+        let stream = execute_plan_stream_with_cancel(
+            plan_with(vec![confirm_step("s1")]),
+            echo_registry(),
+            tokio_util::sync::CancellationToken::new(),
+            pending.clone(),
+            "st-pre".into(),
+            "test-user".into(),
+            1,
+            None,
+            None,
+            None,
+            true,
+            preapproved,
+        );
+        // The scheduler still ANNOUNCES the gate before consulting it, so the
+        // event may appear — what must not happen is a PARK: the run reaches
+        // its terminal with no external answer, which is only possible if the
+        // seeded decision resolved the gate inline.
+        let events: Vec<SupervisorEvent> = Box::pin(stream).take(20).collect::<Vec<_>>().await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::PlanCompleted { .. })),
+            "the plan must complete with the seeded gate: {events:?}"
+        );
+        // A seeded gate inserts no slot: nothing for the orphan sweep to clean.
+        assert!(pending.lock().unwrap().is_empty(), "seeded gate left a slot");
+    }
+
+    /// The resume carries rejections too: a `false` seed fails the step the
+    /// way a live "no" does — the plan fails honestly (a user decision, so no
+    /// revision round) and no gate slot was ever created.
+    #[tokio::test]
+    async fn preapproved_false_rejects_like_a_live_no() {
+        let pending = new_pending();
+        let preapproved: Arc<HashMap<String, bool>> =
+            Arc::new([("s1".to_string(), false)].into_iter().collect());
+        let stream = execute_plan_stream_with_cancel(
+            plan_with(vec![confirm_step("s1")]),
+            echo_registry(),
+            tokio_util::sync::CancellationToken::new(),
+            pending.clone(),
+            "st-pre-no".into(),
+            "test-user".into(),
+            1,
+            None,
+            None,
+            None,
+            true,
+            preapproved,
+        );
+        // Same as the approval seed: the announcement may appear, the PARK
+        // may not — the plan fails on its own, with no answer to wait for.
+        let events: Vec<SupervisorEvent> = Box::pin(stream).take(20).collect::<Vec<_>>().await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::PlanFailed { .. })),
+            "a pre-rejected step fails the plan: {events:?}"
+        );
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::PlanRevising { .. } | SupervisorEvent::PlanRevised { .. })));
+        assert!(pending.lock().unwrap().is_empty(), "seeded gate left a slot");
+    }
+
+    /// The disk side of the gate, end to end over a REAL per-user DB: a live
+    /// park persists the row a restart resumes from; the wrapper's decision
+    /// write consumes it; and a RESUME with the step seeded completes with no
+    /// external answer — without re-writing the row, so a completed resume
+    /// never re-offers a decision nobody is waiting for.
+    #[tokio::test]
+    async fn parked_gate_persists_and_a_seeded_resume_never_re_parks() {
+        let dir = tempfile::tempdir().unwrap();
+        kawai_db::set_data_root(dir.path());
+        // Leaked on purpose — parallel tests share the first-set data root.
+        std::mem::forget(dir);
+        let user = format!("gate-disk-{}-{}", std::process::id(), kawai_db::unix_now());
+        let session = kawai_db::create_chat_session(&user).await.unwrap().id;
+
+        // ── Run 1: a LIVE park on a fresh run (empty pre-approval map).
+        let pending = new_pending();
+        let mut stream = Box::pin(execute_plan_stream_with_cancel(
+            plan_with(vec![confirm_step("s1")]),
+            echo_registry(),
+            tokio_util::sync::CancellationToken::new(),
+            pending.clone(),
+            "st-disk".into(),
+            user.clone(),
+            session,
+            None,
+            None,
+            None,
+            true,
+            Arc::new(HashMap::new()),
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut plan_key = String::new();
+        loop {
+            assert!(std::time::Instant::now() < deadline, "timeout waiting for the park");
+            let ev = tokio::time::timeout(std::time::Duration::from_millis(500), stream.as_mut().next())
+                .await
+                .expect("stream stalled before the park");
+            match ev {
+                Some(SupervisorEvent::PlanStarted { plan_key: key, .. }) => plan_key = key,
+                Some(SupervisorEvent::ConfirmationRequested { stream_id, step_id, .. }) => {
+                    assert_eq!(stream_id, "st-disk");
+                    assert_eq!(step_id, "s1");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        // The parked gate is on disk — the row a restart resumes from. The
+        // write is fire-and-forget (best-effort), so poll briefly for it.
+        let mut parked = Vec::new();
+        for _ in 0..40 {
+            parked = kawai_db::list_pending_approvals(&user, session).await.unwrap();
+            if !parked.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(parked.len(), 1, "the live park must persist: {parked:?}");
+        assert_eq!(parked[0].step_id, "s1");
+        assert_eq!(parked[0].plan_key, plan_key);
+        assert!(parked[0].allow_model_revision);
+        let record = kawai_db::pending_approval_for_plan(&user, session, &plan_key)
+            .await
+            .unwrap()
+            .expect("plan context stored with the parked row");
+        assert!(serde_json::from_str::<kawai_router::TaskPlan>(&record.plan_json).is_ok());
+
+        // The user answers through the oneshot map (as the frontend does) and
+        // the wrapper records the SAME decision on the row — exactly what
+        // respond_supervisor_confirmation does.
+        let sender = pending
+            .lock()
+            .unwrap()
+            .remove(&confirmation_key("st-disk", "s1"))
+            .expect("pending confirmation gate registered")
+            .sender;
+        let _ = sender.send(true);
+        assert!(
+            kawai_db::set_approval_decision_by_stream(&user, "st-disk", "s1", true)
+                .await
+                .unwrap()
+        );
+        assert!(kawai_db::list_pending_approvals(&user, session).await.unwrap().is_empty());
+        assert_eq!(
+            kawai_db::list_decided_approvals(&user, session, &plan_key).await.unwrap(),
+            vec![("s1".to_string(), true)]
+        );
+
+        // Drain run 1 to its terminal so no late event can race the resume.
+        while let Some(ev) = stream.as_mut().next().await {
+            if matches!(
+                ev,
+                SupervisorEvent::PlanCompleted { .. } | SupervisorEvent::PlanFailed { .. }
+            ) {
+                break;
+            }
+        }
+
+        // ── Run 2: the RESUME — the stored plan re-executed with the decided
+        // step seeded. It must complete with NO external answer.
+        let stream = execute_plan_stream_with_cancel(
+            serde_json::from_str::<kawai_router::TaskPlan>(&record.plan_json).unwrap(),
+            echo_registry(),
+            tokio_util::sync::CancellationToken::new(),
+            new_pending(),
+            "st-disk-2".into(),
+            user.clone(),
+            session,
+            None,
+            None,
+            None,
+            true,
+            Arc::new([("s1".to_string(), true)].into_iter().collect()),
+        );
+        let events: Vec<SupervisorEvent> = Box::pin(stream).take(30).collect::<Vec<_>>().await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::PlanCompleted { .. })),
+            "the seeded resume must complete: {events:?}"
+        );
+        let resumed_key = events
+            .iter()
+            .find_map(|e| match e {
+                SupervisorEvent::PlanStarted { plan_key, .. } => Some(plan_key.clone()),
+                _ => None,
+            })
+            .expect("planStarted on the resume");
+        assert_eq!(resumed_key, plan_key, "the resume must re-run the SAME plan");
+        // A seeded gate must not re-write its row as pending (give any
+        // hypothetical write a moment to land first): a completed resume
+        // leaves nothing for a reopen to offer.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(
+            kawai_db::list_pending_approvals(&user, session).await.unwrap().is_empty(),
+            "a seeded gate must not re-park its row"
+        );
+    }
+
     /// The confirmation map is process-wide: a gate must only be claimable by
     /// the user whose run parked it. A foreign caller (another signed-in
     /// account that learned the stream id) must neither approve the step nor
@@ -8706,6 +9073,7 @@ mod tests {
             None,
             None,
             false,
+            Arc::new(HashMap::new()),
         );
         let events: Vec<SupervisorEvent> = Box::pin(stream).take(8).collect::<Vec<_>>().await;
         assert!(
@@ -8765,6 +9133,7 @@ mod tests {
             Some("abc123xyz".into()),
             None,
             true,
+            Arc::new(HashMap::new()),
         );
         let events: Vec<SupervisorEvent> = Box::pin(stream).take(4).collect::<Vec<_>>().await;
         match events.into_iter().find(|e| matches!(e, SupervisorEvent::PlanStarted { .. })) {

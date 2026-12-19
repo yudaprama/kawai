@@ -393,16 +393,16 @@ media-edit = ["dep:media-codec"]
 # release-android omits `code` — the vendor omp-vfs existence probe calls
 # `libc::AT_EACCESS`, a glibc constant bionic does not define (android-check
 # fails on aarch64), and the Coding workspace picker is a desktop dialog, so
-# the Android catalog carries no coder and the pill is hidden. `media-edit` is
-# in NEITHER set yet: it links FFmpeg, so shipping it needs the packaging work
-# (libav* bundled beside the app) that PLAN-concat-editor.md §8.4 defers until
-# after the slice is green; the dev feature list and CI's media-smoke carry it
-# until then. The other platform difference lives inside lonkero, not here:
+# the Android catalog carries no coder and the pill is hidden. `media-edit`
+# rides release-desktop only: its FFmpeg shared libraries are provisioned and
+# bundled by release.yml on desktop (scripts/ffmpeg/stage-runtime.sh), and the
+# Android FFmpeg prefix does not exist yet (PLAN-concat-editor.md §8.4). The
+# other platform difference lives inside lonkero, not here:
 # its headless_chrome dep is target-gated out of the Android graph (no
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go

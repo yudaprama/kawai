@@ -64,6 +64,25 @@ export function respondSupervisorConfirmation(streamId: string, stepId: string, 
   return call<void>("respond_supervisor_confirmation", { streamId, stepId, approved });
 }
 
+/** One supervisor step parked at a confirmation gate, persisted so the run
+ *  survives an app restart (the in-memory gate does not). `planKey` +
+ *  `stepId` are what `resume_supervisor_run` needs to re-run the stored plan;
+ *  the plan itself and its run settings never leave the backend. */
+export interface PendingApproval {
+  planKey: string;
+  stepId: string;
+  task: string;
+  description: string;
+  preview: string | null;
+  createdAt: number;
+}
+
+/** The gates one session is parked at — the restore surface for a run the
+ *  process lost. Oldest first; a fresh run supersedes (clears) them. */
+export function listPendingApprovals(sessionId: number): Promise<PendingApproval[]> {
+  return call<PendingApproval[]>("list_pending_approvals", { sessionId });
+}
+
 import type { CodegraphExploreResult, CodegraphStatusResult } from "@/generated/api-types";
 
 export type * from "@/generated/api-types";

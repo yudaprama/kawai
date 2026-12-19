@@ -439,6 +439,10 @@ pub fn run() {
         #[cfg(feature = "litert")]
         commands::respond_supervisor_confirmation,
         #[cfg(feature = "litert")]
+        commands::list_pending_approvals,
+        #[cfg(feature = "litert")]
+        commands::resume_supervisor_run,
+        #[cfg(feature = "litert")]
         commands::plan_task,
         #[cfg(feature = "litert")]
         commands::supervisor_step_output,

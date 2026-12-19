@@ -676,6 +676,21 @@ jobs:
         run: cargo run --example analytics_smoke
         working-directory: src-tauri
 
+      # ── media-edit: the FFmpeg seam compiles on macOS against the staged
+      #    Homebrew closure (the same rewrite the release bundle ships in
+      #    Contents/Frameworks). Last step on purpose: the staging exports
+      #    RUSTFLAGS with a link-time rpath for the @rpath dependencies, and
+      #    nothing after it should inherit that.
+      - name: Provision FFmpeg (media-edit)
+        run: |
+          set -euo pipefail
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
+
+      - name: cargo check (media-edit)
+        working-directory: src-tauri
+        run: cargo check --features media-edit
+
   # ── Linux build gate: bazel-built litert-lm + unit tests ────────────────
   # Split from the smokes (2026-10-26): a single job combining cold bazel +
   # 3.5 GB model download + smokes crosses ~45 min, where GitHub-hosted

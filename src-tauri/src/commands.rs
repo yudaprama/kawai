@@ -2076,7 +2076,7 @@ pub async fn supervisor_step_output(
 /// another account must not approve (or consume) it.
 #[cfg(feature = "litert")]
 #[tauri::command]
-pub fn respond_supervisor_confirmation(
+pub async fn respond_supervisor_confirmation(
     stream_id: String,
     step_id: String,
     approved: bool,
@@ -2087,7 +2087,103 @@ pub fn respond_supervisor_confirmation(
     let sender = crate::supervisor::take_confirmation(&registry, &stream_id, &step_id, &user_id)
         .ok_or_else(|| format!("no pending confirmation for step '{step_id}'"))?;
     let _ = sender.send(approved);
+    // The in-memory gate is answered; the parked ROW must record the same
+    // decision, or a restart would re-ask a question the user just answered.
+    // Best-effort: a failed write costs the resume, never the decision.
+    if let Err(e) =
+        kawai_db::set_approval_decision_by_stream(&user_id, &stream_id, &step_id, approved).await
+    {
+        tracing::warn!(
+            error = %e,
+            step_id = %step_id,
+            "could not persist a supervisor approval decision"
+        );
+    }
     Ok(())
+}
+
+/// Authenticated RPC: the supervisor steps of one session parked at a
+/// confirmation gate — what a reopen restores so the user can resume a run
+/// the process lost. The decisions themselves ride `resume_supervisor_run`.
+#[cfg(feature = "litert")]
+#[tauri::command]
+pub async fn list_pending_approvals(
+    session_id: i64,
+    session: State<'_, Session>,
+) -> Result<Vec<crate::supervisor::PendingApprovalInfo>, String> {
+    let user_id = session_user_id(&session)?;
+    if !kawai_db::session_exists(&user_id, session_id)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err(format!("session {session_id} not found"));
+    }
+    let rows = kawai_db::list_pending_approvals(&user_id, session_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(crate::supervisor::PendingApprovalInfo::from)
+        .collect())
+}
+
+/// Authenticated streaming op: resume a supervisor run parked at a
+/// confirmation gate. The parked row carries the plan and its run settings;
+/// re-executing the SAME plan replays the finished steps from
+/// `supervisor_step_results` (same `plan_key`) and runs the undecided ones —
+/// with the steps the user already decided seeded in, so those gates never
+/// park again. The decision being made here is recorded FIRST, or the resumed
+/// run would park on the very gate that just got answered.
+#[cfg(feature = "litert")]
+#[tauri::command]
+pub async fn resume_supervisor_run(
+    session_id: i64,
+    plan_key: String,
+    step_id: String,
+    approved: bool,
+    stream_id: String,
+    on_event: Channel<kawai_events::SupervisorEvent>,
+    registry: State<'_, StreamRegistry>,
+    session: State<'_, Session>,
+    pending: State<'_, crate::supervisor::PendingConfirmations>,
+) -> Result<(), String> {
+    let ctx = SupervisorStreamCtx::open(&session, &registry, session_id).await?;
+    kawai_db::set_approval_decision(&ctx.user_id, session_id, &plan_key, &step_id, approved)
+        .await
+        .map_err(|e| e.to_string())?;
+    let decided = kawai_db::list_decided_approvals(&ctx.user_id, session_id, &plan_key)
+        .await
+        .map_err(|e| e.to_string())?;
+    let record = kawai_db::pending_approval_for_plan(&ctx.user_id, session_id, &plan_key)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no parked run for plan {plan_key}"))?;
+    let mut plan: kawai_router::TaskPlan =
+        serde_json::from_str(&record.plan_json).map_err(|e| e.to_string())?;
+
+    // Same edge rebinding as execute_supervisor_plan: a stored deep-audit plan
+    // carries shared-root placeholders only if it was parked before binding.
+    #[cfg(all(feature = "litert", feature = "neurosploit"))]
+    crate::supervisor::bind_neurosploit_plan_state(&ctx.user_id, &mut plan)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let tool_registry = crate::supervisor::build_registry_for_plan(&ctx.user_id, session_id, &plan)
+        .await
+        .map_err(|e| e.to_string())?;
+    let preapproved: Arc<HashMap<String, bool>> = Arc::new(decided.into_iter().collect());
+    ctx.run(
+        plan,
+        tool_registry,
+        record.user_goal,
+        record.video_id,
+        stream_id,
+        on_event,
+        &pending,
+        record.allow_model_revision,
+        preapproved,
+    )
+    .await
 }
 
 /// Authenticated RPC: list the user's stored office files.
@@ -2749,6 +2845,9 @@ impl SupervisorStreamCtx {
         // Fixed pipelines never let the model rebuild the plan; only the
         // planner-driven execute_supervisor_plan revises.
         allow_model_revision: bool,
+        // Steps the user already decided (resume): those gates never park
+        // again. Empty for every fresh run.
+        preapproved: Arc<HashMap<String, bool>>,
     ) -> Result<(), String> {
         let token = CancellationToken::new();
         let stream = crate::supervisor::execute_plan_stream_with_cancel(
@@ -2763,6 +2862,7 @@ impl SupervisorStreamCtx {
             video_id,
             Some(&self.bearer),
             allow_model_revision,
+            preapproved,
         );
         run_streaming(stream_id, on_event, &self.registry, stream, Some(token), "indexing the workspace").await
     }
@@ -2787,6 +2887,7 @@ impl SupervisorStreamCtx {
             on_event,
             pending,
             run.allow_model_revision,
+            Arc::new(HashMap::new()),
         )
         .await
     }
@@ -2835,8 +2936,18 @@ pub async fn execute_supervisor_plan(
         language.as_deref(),
     ));
     tracing::info!(component = "supervisor", steps = plan.steps.len(), user = %ctx.user_id, session = session_id, "executing plan");
-    ctx.run(plan, tool_registry, user_goal, None, stream_id, on_event, &pending, true)
-        .await
+    ctx.run(
+        plan,
+        tool_registry,
+        user_goal,
+        None,
+        stream_id,
+        on_event,
+        &pending,
+        true,
+        Arc::new(HashMap::new()),
+    )
+    .await
 }
 
 /// Stock Research: run the fixed stock-research pipeline

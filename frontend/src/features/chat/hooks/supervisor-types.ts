@@ -156,6 +156,10 @@ export interface SupervisorPlanState {
      *  for code_edit, a size summary for code_write). null when the tool has
      *  no preview or it cannot be computed. */
     preview: string | null;
+    /** The run's plan key — present ONLY on a restored gate (a run the
+     *  process lost): approve/reject resumes the stored plan through
+     *  resume_supervisor_run instead of answering an in-memory sender. */
+    planKey?: string | null;
   } | null;
   /** Workspace files the run's code_edit/code_write steps touched — parsed
    *  from each stepCompleted output (dedup, first-appearance order, capped).

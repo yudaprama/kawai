@@ -5,9 +5,11 @@ import {
   errText,
   call,
   callWithEvents,
+  listPendingApprovals,
   type ChatMessage,
   type ChatSession,
   type KnowledgeFileInfo,
+  type PendingApproval,
   type TopupBalance,
 } from "@/lib/api";
 import { isTabularExt } from "@/lib/extensions";
@@ -485,7 +487,21 @@ export function useWorkbench() {
         }
         if (found.length === 0) return;
         const newest = found[found.length - 1];
-        supervisor.restorePersisted(newest.record, sessionId);
+        // A run parked at a confirmation gate survives the restart as a
+        // pending-approval row. Restore it INTO the supervisor state so the
+        // reopen offers the decision instead of only an interrupted run —
+        // and the card answers it through the resume op, because the gate's
+        // sender died with the process. A parked row is always the session's
+        // newest run: any later fresh run supersedes (clears) it server-side.
+        let parked: PendingApproval | undefined;
+        try {
+          const approvals = await listPendingApprovals(sessionId);
+          if (cancelled) return;
+          parked = approvals[0];
+        } catch (err) {
+          console.error("[workbench] pending approvals restore:", errText(err));
+        }
+        supervisor.restorePersisted(newest.record, sessionId, parked);
         pickDeck(newest.record.artifacts);
         // The canvas only mounts the deliverable viewer when runs is
         // non-empty — seed one completed run per record so a reopened
