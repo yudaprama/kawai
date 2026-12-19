@@ -132,7 +132,7 @@ jobs:
       # Recursive: the litert feature runs bindgen over the NESTED
       # cognee-litert-lm/vendor/LiteRT-LM headers.
       - name: Init submodules
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # Mounted after the submodule init so the WORKSPACE hash in the key
       # resolves (pre-init it hashed an empty tree → constant key).

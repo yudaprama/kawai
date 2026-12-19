@@ -843,7 +843,7 @@ jobs:
       # and NeuroSploit (neurosploit-tools → neurosploit-harness).
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault, manifest only)
         run: |
-          git submodule update --init local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+          git submodule update --init local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
           git -C crates submodule update --init vendor/binance-connector-rust lonkero NeuroSploit
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

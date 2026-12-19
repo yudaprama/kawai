@@ -71,7 +71,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # Cached LiteRT-LM dylib set — same key + path as ci.yml macos-smoke,
       # so repo-wide actions/cache shares one entry and the ~15-30 min bazel

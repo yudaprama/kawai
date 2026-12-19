@@ -107,7 +107,7 @@ jobs:
       # vendored checkout, and the web feature implies office (→ pdf_oxide).
       - name: Init submodules (manifest only)
         run: |
-          git submodule update --init local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+          git submodule update --init local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
           git -C crates submodule update --init vendor/binance-connector-rust lonkero NeuroSploit
 
       - uses: dtolnay/rust-toolchain@stable
@@ -405,7 +405,7 @@ jobs:
       # also initialises crates/vendor/binance-connector-rust (a real path dep
       # for the binance feature). Full rust-paddle-ocr sources for the tts chain.
       - name: Init submodules
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -533,7 +533,7 @@ jobs:
           key: tool-catalog-replica-v1
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # ── Cached LiteRT-LM dylib set (the expensive bazel artifact) ─────────
       # Keyed on the LiteRT-LM commit actually checked out (the fork branch —
@@ -735,7 +735,7 @@ jobs:
           cache-on-failure: true
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # ── Cached LiteRT-LM shared-object set (the expensive bazel artifact) ─
       # Same scheme as macos-smoke: keyed on the LiteRT-LM commit, no
@@ -880,7 +880,7 @@ jobs:
           cache-on-failure: true
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
-        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
@@ -1047,7 +1047,7 @@ jobs:
       # is optional, so a missing local-llm path fails the resolve outright
       # ("no matching package named local-llm found").
       - name: Init submodules
-        run: git submodule update --init --recursive crates kawai-embedding kawai-vault office_oxide pdf_oxide rust-paddle-ocr local-llm cognee-litert-lm
+        run: git submodule update --init --recursive crates kawai-embedding kawai-vault office_oxide pdf_oxide rust-paddle-ocr local-llm cognee-litert-lm agent-desktop
 
       # Same set as linux-smokes — the `desktop` default feature compiles the
       # tauri crate, which needs the webkit2gtk stack; libclang for the
