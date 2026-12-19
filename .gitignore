@@ -58,3 +58,8 @@ jscpd-report/jscpd-report.json
 # local reference clone of upstream oh-my-pi (the vendored crates/omp-* engines'
 # source of truth; resync procedure in PLAN-code-tools.md)
 /oh-my-pi/
+
+# local reference clones of the Concat engine and rs-graph-llm upstreams (NOT
+# submodules); keep ignored so their gitlinks can never be re-added
+/concat/
+/rs-graph-llm/
