@@ -9,6 +9,14 @@ import { Icon } from "@/components/shared/icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isAndroid } from "@/platform/shared-media";
+import { getLocale } from "@/lib/i18n";
+
+/** App locale → BCP-47 tag for SpeechRecognition.lang. Bare "id"/"en" are
+ *  accepted, but region-qualified tags pick the right voice model more
+ *  reliably on Android's speech service. Unknown tags pass through. */
+const localeToSpeechTag = (locale: string): string =>
+  locale === "id" ? "id-ID" : locale === "en" ? "en-US" : locale;
+
 
 interface SpeechRecognition extends EventTarget {
   continuous: boolean;
@@ -105,7 +113,7 @@ export const SpeechInput = ({
   className,
   onTranscriptionChange,
   onAudioRecorded,
-  lang = "en-US",
+  lang,
   ...props
 }: SpeechInputProps) => {
   const [isListening, setIsListening] = useState(false);
@@ -138,7 +146,9 @@ export const SpeechInput = ({
 
     speechRecognition.continuous = true;
     speechRecognition.interimResults = true;
-    speechRecognition.lang = lang;
+    // An explicit prop wins; otherwise follow the app locale — the in-app
+    // language setting is what the user can actually change.
+    speechRecognition.lang = lang ?? localeToSpeechTag(getLocale());
 
     const handleStart = () => {
       setIsListening(true);
@@ -329,6 +339,9 @@ export const SpeechInput = ({
         if (isListening) {
           recognitionRef.current.stop();
         } else {
+          // Re-resolve per session: a locale switch after mount must apply on
+          // the next dictation without recreating the recognition object.
+          recognitionRef.current.lang = lang ?? localeToSpeechTag(getLocale());
           recognitionRef.current.start();
         }
       } catch (err) {

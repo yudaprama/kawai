@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- WKWebView getUserMedia audio: without this key macOS denies the request
+         silently (no TCC prompt) and the app never appears under
+         System Settings → Privacy & Security → Microphone. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Kawai uses the microphone for voice input and speech transcription.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Kawai uses the camera to capture photos.</string>
+  </dict>
+</plist>
