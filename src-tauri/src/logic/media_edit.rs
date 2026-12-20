@@ -5,8 +5,12 @@
 //! crates). A clip is either a still image held for a number of seconds or a
 //! trimmed stretch of a stored video; zero or more audio overlays (each with
 //! its own source trim, in-clip start, speed/pitch, gain and fades) are mixed
-//! over the timeline. Nothing here spawns a process: both the edit lane and
-//! the desktop storyboard/video lane encode through this same in-process seam.
+//! over the timeline, and zero or more sound layers ([`EditBus`], a filter
+//! chain treating the mixed sum over a span) can shape that mix. An
+//! `audioOnly` request skips the video encode and lands just the mixed WAV —
+//! a soundtrack audition. Nothing here spawns a process: both the edit lane
+//! and the desktop storyboard/video lane encode through this same in-process
+//! seam.
 //!
 //! Two contracts worth stating:
 //!
@@ -24,7 +28,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use kawai_office::store::{self, ArtifactKind};
-use media_codec::{AudioOverlay, RenderSpec, Segment};
+use media_codec::{AudioBus, AudioOverlay, RenderSpec, Segment};
 use serde::{Deserialize, Serialize};
 
 /// Returned instead of editing when the process cannot run the FFmpeg seam.
@@ -90,6 +94,30 @@ pub struct EditAudio {
     pub fade_out: Option<f64>,
 }
 
+/// One sound layer over the mixed sum (camelCase on the wire): a filter chain
+/// that hears only what plays inside its span and, by `strength`, replaces the
+/// untreated mix there — the reading a picture layer gets over the tracks
+/// beneath it, given to sound. A bus over the sum is not the same chain copied
+/// onto every clip under it: a compressor or limiter over the sum is a
+/// different sound from one on each part, and a reverb over the sum is one room
+/// rather than several.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EditBus {
+    /// Timeline second where the span starts (default 0).
+    pub start: Option<f64>,
+    /// How long the span runs (default the rest of the timeline).
+    pub duration: Option<f64>,
+    /// The FFmpeg audio filter chain run over the mix; required and non-empty.
+    pub chain: Option<String>,
+    /// How much of the treated sound replaces the untreated, `0..=1` (default 1).
+    pub strength: Option<f64>,
+    /// Seconds over which the treatment comes in from the span's start (default 0).
+    pub fade_in: Option<f64>,
+    /// Seconds over which it goes out into the span's end (default 0).
+    pub fade_out: Option<f64>,
+}
+
 /// An edit request (camelCase on the wire).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -102,6 +130,11 @@ pub struct EditRequest {
     pub resolution: Option<String>,
     /// Output frame rate (default 24).
     pub fps: Option<u32>,
+    /// Sound layers treating the mixed sum over their spans; several layer.
+    pub buses: Vec<EditBus>,
+    /// When true, mix only the audio to a WAV and skip the video encode — a
+    /// soundtrack audition (the same overlays and buses, heard alone).
+    pub audio_only: Option<bool>,
 }
 
 /// Everything the tool needs to build its flat envelope.
@@ -117,6 +150,8 @@ pub struct EditOutcome {
     pub duration_secs: f64,
     pub clips: usize,
     pub audio_clips: usize,
+    pub audio_buses: usize,
+    pub audio_only: bool,
     pub resolution: String,
     pub elapsed_ms: u64,
     pub note: Option<String>,
@@ -161,6 +196,14 @@ fn output_name(name: Option<&str>) -> String {
     }
 }
 
+/// The rendered MP4's name with its extension swapped for `.wav` — the
+/// audition's output.
+fn preview_name(name: &str) -> String {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = if stem.is_empty() { "media-edit" } else { stem };
+    format!("{stem}.wav")
+}
+
 /// A per-run scratch directory. Its drop sweeps the render's intermediates;
 /// a process killed mid-run leaves one directory that a later run removes.
 struct Scratch {
@@ -176,10 +219,10 @@ impl Scratch {
         }
     }
 
-    fn prepare(&self) -> Result<PathBuf, String> {
+    fn prepare(&self, file_name: &str) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.dir)
             .map_err(|e| format!("create scratch {}: {e}", self.dir.display()))?;
-        Ok(self.dir.join("output.mp4"))
+        Ok(self.dir.join(file_name))
     }
 }
 
@@ -409,6 +452,64 @@ fn plan_audio(
     })
 }
 
+/// Resolves the requested sound layers against the timeline: each needs a
+/// non-empty chain, a span inside the timeline (clamped like an overlay, never
+/// silently dropped), a strength in `0..=1` and non-negative fades. The chain
+/// is validated by the seam (`media_codec::AudioBus`), so a filter that would
+/// escape its slot is refused there with the bus index.
+fn plan_buses(buses: &[EditBus], duration_secs: f64) -> Result<Vec<AudioBus>, String> {
+    let mut planned = Vec::with_capacity(buses.len());
+    for (index, bus) in buses.iter().enumerate() {
+        let chain = bus.chain.as_deref().map(str::trim).unwrap_or("");
+        if chain.is_empty() {
+            return Err(format!(
+                "bus {index}: chain is required (an FFmpeg audio filter chain, e.g. acompressor)"
+            ));
+        }
+        let start = bus.start.unwrap_or(0.0);
+        if !start.is_finite() || start < 0.0 {
+            return Err(format!("bus {index}: start must be >= 0 (got {start})"));
+        }
+        if start >= duration_secs {
+            return Err(format!(
+                "bus {index}: start {start:.3}s is not inside the {duration_secs:.3}s timeline"
+            ));
+        }
+        let left = duration_secs - start;
+        let duration = bus.duration.unwrap_or(left);
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(format!(
+                "bus {index}: duration must be a positive number (got {duration})"
+            ));
+        }
+        let duration = duration.min(left);
+        let strength = bus.strength.unwrap_or(1.0);
+        if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+            return Err(format!(
+                "bus {index}: strength must be between 0 and 1 (got {strength})"
+            ));
+        }
+        let mut fade_in = bus.fade_in.unwrap_or(0.0);
+        let mut fade_out = bus.fade_out.unwrap_or(0.0);
+        for (name, value) in [("fadeIn", fade_in), ("fadeOut", fade_out)] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!("bus {index}: {name} must be >= 0 (got {value})"));
+            }
+        }
+        fade_in = fade_in.min(duration);
+        fade_out = fade_out.min(duration);
+        planned.push(AudioBus {
+            start,
+            duration,
+            filter_chain: chain.to_string(),
+            strength,
+            fade_in,
+            fade_out,
+        });
+    }
+    Ok(planned)
+}
+
 /// Edits the requested clips into one MP4 in the Library.
 pub async fn edit(user_id: &str, request: EditRequest) -> Result<EditOutcome, String> {
     if !supported() {
@@ -461,10 +562,59 @@ fn run(
     }
     overlays.retain(|overlay| overlay.seconds > 0.0);
 
-    // 2. render into a scratch dir, then land the bytes in the Library
+    // Sound layers treat the mixed sum over their spans, clamped into the
+    // same timeline the overlays were.
+    let buses = plan_buses(&request.buses, duration_secs)?;
+
+    let audio_only = request.audio_only.unwrap_or(false);
+    if audio_only && overlays.is_empty() {
+        return Err("audioOnly needs at least one audio overlay to mix".to_string());
+    }
+
+    // 2. render (or mix) into a scratch dir, then land the bytes in the Library
     let scratch = Scratch::new();
-    let rendered = scratch.prepare()?;
-    media_codec::render(&spec, &segments, &overlays, &rendered)?;
+
+    if audio_only {
+        let preview = scratch.prepare("preview.wav")?;
+        media_codec::mix_audio(&overlays, &buses, duration_secs, &preview, &|| false)?;
+        let bytes =
+            std::fs::read(&preview).map_err(|e| format!("read mix {}: {e}", preview.display()))?;
+        drop(scratch);
+        let size_bytes = bytes.len() as u64;
+        let file = store::import_as(
+            user_id,
+            &preview_name(&name),
+            &bytes,
+            ArtifactKind::for_ext("wav"),
+            "media_edit",
+            None,
+        )?;
+        let file_link = file.id.clone();
+        let audio_clips = overlays.len();
+        return Ok(EditOutcome {
+            file_id: file.id,
+            file_name: file.original_name,
+            size_bytes,
+            width: 0,
+            height: 0,
+            fps: spec.fps,
+            duration_secs,
+            clips: planned.len(),
+            audio_clips,
+            audio_buses: buses.len(),
+            audio_only: true,
+            resolution: format!("{}x{}", spec.width, spec.height),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            note: Some(format!(
+                "Pratinjau audio {duration_secs:.1} detik ({audio_clips} klip audio, {} bus) \
+                 tersimpan di Library — kawai-file://{file_link}",
+                buses.len()
+            )),
+        });
+    }
+
+    let rendered = scratch.prepare("output.mp4")?;
+    media_codec::render(&spec, &segments, &overlays, &buses, &rendered)?;
     let bytes =
         std::fs::read(&rendered).map_err(|e| format!("read render {}: {e}", rendered.display()))?;
     drop(scratch);
@@ -480,6 +630,7 @@ fn run(
     )?;
 
     let audio_clips = overlays.len();
+    let audio_buses = buses.len();
     let clips = segments.len();
     let resolution = format!("{}x{}", spec.width, spec.height);
     let file_link = file.id.clone();
@@ -493,6 +644,8 @@ fn run(
         duration_secs,
         clips,
         audio_clips,
+        audio_buses,
+        audio_only: false,
         resolution,
         elapsed_ms: started.elapsed().as_millis() as u64,
         note: Some(format!(
@@ -552,6 +705,111 @@ mod tests {
         assert_eq!(audio.fade_out, Some(0.2));
         assert_eq!(request.fps, Some(30));
         assert!(request.name.is_none());
+    }
+
+    #[test]
+    fn buses_and_audio_only_deserialize_camel_case() {
+        let request: EditRequest = serde_json::from_str(
+            r#"{"clips":[{"fileId":"a","seconds":3}],
+                "buses":[{"start":0.5,"duration":2,"chain":"acompressor","strength":0.7,
+                          "fadeIn":0.1,"fadeOut":0.2}],
+                "audioOnly":true}"#,
+        )
+        .unwrap();
+        assert_eq!(request.buses.len(), 1);
+        let bus = &request.buses[0];
+        assert_eq!(bus.start, Some(0.5));
+        assert_eq!(bus.duration, Some(2.0));
+        assert_eq!(bus.chain.as_deref(), Some("acompressor"));
+        assert_eq!(bus.strength, Some(0.7));
+        assert_eq!(bus.fade_in, Some(0.1));
+        assert_eq!(bus.fade_out, Some(0.2));
+        assert_eq!(request.audio_only, Some(true));
+        // The default request carries neither.
+        assert!(EditRequest::default().buses.is_empty());
+        assert_eq!(EditRequest::default().audio_only, None);
+    }
+
+    #[test]
+    fn bus_planning_validates_and_clamps() {
+        let bus = |patch: EditBus| patch;
+
+        // Defaults: start 0, duration = the rest of the timeline, strength 1.
+        let planned = plan_buses(
+            &[bus(EditBus {
+                chain: Some("acompressor".into()),
+                ..EditBus::default()
+            })],
+            4.0,
+        )
+        .unwrap();
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].start, 0.0);
+        assert_eq!(planned[0].duration, 4.0);
+        assert_eq!(planned[0].strength, 1.0);
+        assert_eq!(planned[0].filter_chain, "acompressor");
+
+        // An explicit span and fades are clamped into the timeline.
+        let planned = plan_buses(
+            &[bus(EditBus {
+                start: Some(1.0),
+                duration: Some(99.0),
+                chain: Some("volume=2".into()),
+                fade_in: Some(99.0),
+                fade_out: Some(0.25),
+                ..EditBus::default()
+            })],
+            4.0,
+        )
+        .unwrap();
+        assert_eq!(planned[0].duration, 3.0);
+        assert_eq!(planned[0].fade_in, 3.0);
+        assert_eq!(planned[0].fade_out, 0.25);
+
+        // A bus with no chain is refused (never a silent no-op).
+        let err = plan_buses(&[EditBus::default()], 4.0).unwrap_err();
+        assert!(err.contains("chain"), "{err}");
+
+        // A start outside the timeline is named.
+        let err = plan_buses(
+            &[bus(EditBus {
+                start: Some(9.0),
+                chain: Some("acompressor".into()),
+                ..EditBus::default()
+            })],
+            4.0,
+        )
+        .unwrap_err();
+        assert!(err.contains("not inside"), "{err}");
+
+        // Strength out of range and a negative fade are refused.
+        let err = plan_buses(
+            &[bus(EditBus {
+                chain: Some("acompressor".into()),
+                strength: Some(2.0),
+                ..EditBus::default()
+            })],
+            4.0,
+        )
+        .unwrap_err();
+        assert!(err.contains("strength"), "{err}");
+        let err = plan_buses(
+            &[bus(EditBus {
+                chain: Some("acompressor".into()),
+                fade_out: Some(-1.0),
+                ..EditBus::default()
+            })],
+            4.0,
+        )
+        .unwrap_err();
+        assert!(err.contains("fadeOut"), "{err}");
+    }
+
+    #[test]
+    fn preview_names_swap_the_extension_for_wav() {
+        assert_eq!(preview_name("cut.mp4"), "cut.wav");
+        assert_eq!(preview_name("my edit"), "my edit.wav");
+        assert_eq!(preview_name(""), "media-edit.wav");
     }
 
     #[tokio::test]

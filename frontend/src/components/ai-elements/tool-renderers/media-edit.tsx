@@ -1,18 +1,34 @@
 //! Editing renderer: the Generator agent's flat `media_edit` envelope — the
-//! edited MP4 inline (controls + Library open), the timeline facts (clip
-//! count, audio overlays, duration, fps, resolution, size) and the note. A
+//! edited MP4 inline (controls + Library open), or the mixed WAV inline when
+//! the run was an `audioOnly` audition; the timeline facts (clip count, audio
+//! overlays, sound layers, duration, fps, resolution, size) and the note. A
 //! foreign payload is refused (null), never half-rendered.
 
 import { type ReactNode } from "react";
 
+import { useFilePreview } from "@/lib/preview-file";
 import { emitOpenPreview } from "@/lib/preview-bridge";
 
 import { VideoPlayer } from "./media-video";
 import { fmtNum, isRecord, num, parse, str, TextCard } from "./shared";
 
+/** Stored WAV → inline `<audio>`; the bytes are fetched once per session. */
+function InlineAudio({ fileId, name }: { fileId: string; name: string }) {
+  const { data, isLoading, error } = useFilePreview({ id: fileId, name });
+  if (isLoading) {
+    return <p className="text-muted-foreground font-mono text-[0.6875rem]">Loading audio…</p>;
+  }
+  if (error != null || !data?.dataUrl) return null;
+  return (
+    <audio aria-label={name} className="w-full rounded-lg" controls preload="metadata" src={data.dataUrl}>
+      <track kind="captions" />
+    </audio>
+  );
+}
+
 /** `media_edit` → {kind:"media_edit", lane:"video", engine:"media-codec",
  *  fileId, fileName, sizeBytes, width, height, fps, durationSecs, clips,
- *  audioClips, resolution, elapsedMs, note}. */
+ *  audioClips, audioBuses, audioOnly, resolution, elapsedMs, note}. */
 export function renderMediaEdit(output: unknown): ReactNode {
   const d = parse(output);
   if (!isRecord(d) || d.kind !== "media_edit") return null;
@@ -25,6 +41,8 @@ export function renderMediaEdit(output: unknown): ReactNode {
   const size = num(d.sizeBytes);
   const clips = num(d.clips);
   const audioClips = num(d.audioClips);
+  const audioBuses = num(d.audioBuses);
+  const audioOnly = d.audioOnly === true;
   const elapsed = num(d.elapsedMs);
   const note = str(d.note);
 
@@ -36,8 +54,10 @@ export function renderMediaEdit(output: unknown): ReactNode {
   if (elapsed != null) meta.push(`${fmtNum(elapsed)} ms`);
 
   const counts: string[] = [];
+  if (audioOnly) counts.push("Pratinjau audio");
   if (clips != null) counts.push(`${fmtNum(clips)} klip`);
   if (audioClips != null && audioClips > 0) counts.push(`${fmtNum(audioClips)} audio`);
+  if (audioBuses != null && audioBuses > 0) counts.push(`${fmtNum(audioBuses)} sound layer`);
 
   return (
     <TextCard>
@@ -49,7 +69,11 @@ export function renderMediaEdit(output: unknown): ReactNode {
         </span>
       </div>
       <div className="mt-2">
-        <VideoPlayer fileId={fileId} name={fileName} />
+        {audioOnly ? (
+          <InlineAudio fileId={fileId} name={fileName} />
+        ) : (
+          <VideoPlayer fileId={fileId} name={fileName} />
+        )}
       </div>
       <button
         className="bg-card hover:bg-accent/40 mt-2 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left"

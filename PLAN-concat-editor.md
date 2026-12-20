@@ -177,8 +177,9 @@ berbasis file Library.
   `supported()` = desktop-only (`!cfg!(feature = "web") && !cfg!(target_os =
   "android")`).
 - `logic/media_edit.rs` memanggil `media-codec` (probe, decode, filter graph
-  trim/split/concat/volume/speed, re-encode) — **in-process, tanpa spawn
-  proses**. Lane storyboard/video desktop memakai seam yang sama lewat
+  trim/split/concat/volume/speed + sound layer di atas campuran (`AudioBus`),
+  re-encode, atau mix audio-only ke WAV lewat `mix_audio`) — **in-process,
+  tanpa spawn proses**. Lane storyboard/video desktop memakai seam yang sama lewat
   `logic/video_encode.rs` (stills, `Segment::Frames` untuk shot bergerak,
   narration WAV sebagai `AudioOverlay`, progress per frame + pembatalan);
   Android tetap memakai bridge MediaCodec (`logic/video_encoder.rs`) sampai
@@ -720,15 +721,19 @@ release.
 
 ### 8.3 Urutan setelah slice hijau
 
-1. **Perdalam Fase 1** (speed/preserve-pitch `concat-stretch`, audio
-   gain/fade, mixer audio multi-bus) + form UI. Form edit ada di
+1. **Fase 1 diperdalam** (speed/preserve-pitch `concat-stretch`, audio
+   gain/fade, mixer audio multi-bus, preview audio) + form UI. Form edit ada di
    `frontend/src/features/generator/edit-generator.tsx` (seksi collapsible di
    lane video) dan mengirim `media_edit` langsung — klip berurutan (still:
    durasi; video: trim), daftar overlay audio per klip (`audios[]`: `fileId`,
    `trimStart`/`trimEnd`, `at`, `speed`, `preservePitch`, `volume`,
-   `fadeIn`/`fadeOut`, multi-overlay yang di-mix bersama), resolusi/fps, lalu
-   menampilkan hasil lewat view registry yang sama. Berikutnya: mixer audio
-   multi-bus dan preview timeline.
+   `fadeIn`/`fadeOut`, multi-overlay yang di-mix bersama), daftar sound layer
+   di atas campuran (`buses[]`: `chain` filter FFmpeg, `start`/`duration`,
+   `strength`, `fadeIn`/`fadeOut`, beberapa lapis), resolusi/fps, tombol Render
+   dan tombol Preview audio (`audioOnly` → campuran saja ke WAV, lewat
+   `media_codec::mix_audio`), lalu menampilkan hasil lewat view registry yang
+   sama (`media-edit.tsx` memilih `<video>` atau `<audio>` menurut
+   `audioOnly`). Berikutnya: spike Omni (item 2) sebagai pembuka Fase 2.
 2. **Spike Omni (sebelum menulis seam STT).** `bazel build //omni:omni_runner`
    (macOS), jalankan `qwen3_asr_0.6b_5s_i8.litertlm` pada satu klip Bahasa
    Indonesia nyata; ukur RAM puncak, RTF, dan kualitas (termasuk audio >5 s

@@ -56,9 +56,19 @@ impl AgentTool for MediaEditTool {
          • `name` — output file name (always stored as `.mp4`; default `media-edit-<timestamp>`).\n\
          • `resolution` — `WIDTHxHEIGHT` (default `1280x720`; both sides even, max 8192).\n\
          • `fps` — output frame rate (default 24, 1–240).\n\
+         • `buses` — optional sound layers over the MIXED sum (not per clip): each is \
+           `{start?, duration?, chain, strength?, fadeIn?, fadeOut?}`, an FFmpeg audio filter \
+           `chain` (e.g. `acompressor`, `volume=2`) that hears only what plays inside its span \
+           (start default 0, duration default the rest of the timeline, both clamped) and, by \
+           `strength` (0..1, default 1), replaces the untreated mix there — a compressor/limiter \
+           over the sum sounds different from one on each clip. Fades ramp it in/out. Several \
+           layer. A bus needs audio overlays to hear; with none it is inert.\n\
+         • `audioOnly` — when true, mix only the audio (overlays + buses) to a WAV and skip the \
+           video encode: a soundtrack audition. Needs at least one audio overlay.\n\
          \n\
-         Output is a flat envelope with `fileId` (the stored MP4), its size, geometry, measured \
-         duration and clip/audio-overlay counts. Every clip is re-encoded to the one output \
+         Output is a flat envelope with `fileId` (the stored MP4, or the WAV when `audioOnly`), \
+         its size, geometry, measured duration and clip/audio-overlay/bus counts, plus \
+         `audioOnly`. Every clip is re-encoded to the one output \
          geometry, so mixed sources compose cleanly; still images are scaled to fill the frame."
             .to_string()
     }
@@ -103,7 +113,24 @@ impl AgentTool for MediaEditTool {
                 },
                 "name": { "type": "string", "description": "Output file name; always stored as .mp4. Default media-edit-<timestamp>." },
                 "resolution": { "type": "string", "description": "WIDTHxHEIGHT, both even, max 8192. Default 1280x720." },
-                "fps": { "type": "integer", "description": "Output frame rate, 1-240. Default 24." }
+                "fps": { "type": "integer", "description": "Output frame rate, 1-240. Default 24." },
+                "buses": {
+                    "type": "array",
+                    "description": "Optional sound layers over the mixed sum (not per clip). Several layer.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "start": { "type": "number", "description": "Timeline second where the span starts. Default 0." },
+                            "duration": { "type": "number", "description": "How long the span runs. Default the rest of the timeline." },
+                            "chain": { "type": "string", "description": "FFmpeg audio filter chain run over the mix, e.g. acompressor or volume=2. Required." },
+                            "strength": { "type": "number", "description": "How much of the treated sound replaces the untreated, 0..1. Default 1." },
+                            "fadeIn": { "type": "number", "description": "Fade-in seconds from the span's start. Default 0." },
+                            "fadeOut": { "type": "number", "description": "Fade-out seconds into the span's end. Default 0." }
+                        },
+                        "required": ["chain"]
+                    }
+                },
+                "audioOnly": { "type": "boolean", "description": "Mix only the audio (overlays + buses) to a WAV and skip the video encode — a soundtrack audition. Needs at least one audio overlay. Default false." }
             },
             "required": ["clips"]
         })
@@ -173,6 +200,8 @@ mod tests {
             duration_secs: 3.5,
             clips: 2,
             audio_clips: 1,
+            audio_buses: 1,
+            audio_only: false,
             resolution: "1280x720".to_string(),
             elapsed_ms: 512,
             note: Some("Video 2 klip tersimpan di Library.".to_string()),
@@ -207,6 +236,18 @@ mod tests {
         assert!(audio["fadeOut"].is_object());
         assert!(clip.get("audioFileId").is_none());
         assert_eq!(params["required"][0], "clips");
+
+        // Sound layers and the audio-only preview are on the surface.
+        assert!(description.contains("buses"), "{description}");
+        assert!(description.contains("audioOnly"), "{description}");
+        let bus = &params["properties"]["buses"]["items"]["properties"];
+        assert!(bus["chain"].is_object());
+        assert!(bus["strength"].is_object());
+        assert_eq!(
+            params["properties"]["buses"]["items"]["required"][0],
+            "chain"
+        );
+        assert!(params["properties"]["audioOnly"].is_object());
     }
 
     #[test]
@@ -219,6 +260,8 @@ mod tests {
         assert_eq!(body["durationSecs"], 3.5);
         assert_eq!(body["clips"], 2);
         assert_eq!(body["audioClips"], 1);
+        assert_eq!(body["audioBuses"], 1);
+        assert_eq!(body["audioOnly"], false);
         assert_eq!(body["resolution"], "1280x720");
         // No wrapper: the envelope's fields are the outcome's own.
         assert!(body.get("outcome").is_none());

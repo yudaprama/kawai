@@ -8,11 +8,12 @@
 //!
 //! The form is deliberately small: an ordered clip list (still = duration,
 //! video = trim range), zero or more audio overlays per clip (source range,
-//! offset, speed/pitch, gain, fades), one output geometry, and one Render
-//! button. Anything the backend validates better than the UI does (clamping
-//! trims into the real source duration, checking that an audio file has
-//! sound, clamping an overlay to its clip) is left to the backend and shown
-//! verbatim on failure.
+//! offset, speed/pitch, gain, fades), zero or more sound layers over the mix
+//! (a filter chain + span + strength + fades), one output geometry, a Render
+//! button and an audio-only Preview button. Anything the backend validates
+//! better than the UI does (clamping trims into the real source duration,
+//! checking that an audio file has sound, clamping an overlay or a bus to the
+//! timeline) is left to the backend and shown verbatim on failure.
 
 import { useState } from "react";
 
@@ -103,6 +104,29 @@ function newClip(): ClipDraft {
   };
 }
 
+/** One sound layer's raw text inputs (numbers stay strings while typing). */
+interface BusDraft {
+  key: string;
+  start: string;
+  duration: string;
+  chain: string;
+  strength: string;
+  fadeIn: string;
+  fadeOut: string;
+}
+
+function newBus(): BusDraft {
+  return {
+    key: crypto.randomUUID(),
+    start: "",
+    duration: "",
+    chain: "",
+    strength: "",
+    fadeIn: "",
+    fadeOut: "",
+  };
+}
+
 /** The `media_edit` op's outcome (the Rust `EditOutcome`). */
 interface EditOutcome {
   fileId: string;
@@ -114,6 +138,8 @@ interface EditOutcome {
   durationSecs: number;
   clips: number;
   audioClips: number;
+  audioBuses: number;
+  audioOnly: boolean;
   resolution: string;
   elapsedMs: number;
   note: string | null;
@@ -136,6 +162,7 @@ export function EditSection() {
   const { files } = useKnowledgeFiles(true);
   const [open, setOpen] = useState(false);
   const [clips, setClips] = useState<ClipDraft[]>([newClip()]);
+  const [buses, setBuses] = useState<BusDraft[]>([]);
   const [name, setName] = useState("");
   const [resolution, setResolution] = useState("1280x720");
   const [fps, setFps] = useState("24");
@@ -174,6 +201,12 @@ export function EditSection() {
   const setAudioField = (clipKey: string, audioKey: string, field: keyof AudioDraft, value: string) =>
     updateAudio(clipKey, audioKey, { [field]: value } as Partial<AudioDraft>);
 
+  const updateBus = (key: string, patch: Partial<BusDraft>) =>
+    setBuses((prev) => prev.map((bus) => (bus.key === key ? { ...bus, ...patch } : bus)));
+
+  const setBusField = (key: string, field: keyof BusDraft, value: string) =>
+    updateBus(key, { [field]: value } as Partial<BusDraft>);
+
   const move = (index: number, delta: number) =>
     setClips((prev) => {
       const next = [...prev];
@@ -192,8 +225,10 @@ export function EditSection() {
       if (kind == null) return false;
       return kind !== "image" || (numOrUndefined(clip.seconds) ?? 0) > 0;
     });
+  // The audition needs something to hear; the video render does not.
+  const hasAudio = clips.some((clip) => clip.audios.some((audio) => audio.fileId));
 
-  const render = async () => {
+  const render = async (audioOnly: boolean) => {
     setBusy(true);
     setError(null);
     try {
@@ -218,9 +253,20 @@ export function EditSection() {
                 fadeOut: numOrUndefined(audio.fadeOut),
               })),
           })),
+          buses: buses
+            .filter((bus) => bus.chain.trim())
+            .map((bus) => ({
+              start: numOrUndefined(bus.start),
+              duration: numOrUndefined(bus.duration),
+              chain: bus.chain.trim(),
+              strength: numOrUndefined(bus.strength),
+              fadeIn: numOrUndefined(bus.fadeIn),
+              fadeOut: numOrUndefined(bus.fadeOut),
+            })),
           name: name.trim() || undefined,
           resolution: resolution.trim() || undefined,
           fps: numOrUndefined(fps),
+          audioOnly: audioOnly || undefined,
         },
       });
       setResult(outcome);
@@ -472,6 +518,72 @@ export function EditSection() {
           </Button>
         </div>
 
+        {/* ── sound layers over the mix ── */}
+        <div className="flex flex-col gap-2 border-t pt-2">
+          <p className="text-muted-foreground text-xs">{t("editGenerator.busesHint")}</p>
+          {buses.map((bus, index) => (
+            <div className="flex flex-col gap-2 rounded-[8px] border p-2" key={bus.key}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground text-[0.6875rem] font-medium uppercase">
+                  {t("editGenerator.bus", { n: index + 1 })}
+                </span>
+                <Button
+                  aria-label={t("editGenerator.removeBus")}
+                  onClick={() => setBuses((prev) => prev.filter((entry) => entry.key !== bus.key))}
+                  size="icon"
+                  title={t("editGenerator.removeBus")}
+                  type="button"
+                  variant="ghost"
+                >
+                  <Icon name="trash-2" className="size-3.5" />
+                </Button>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-muted-foreground text-[0.6875rem]" htmlFor={`edit-chain-${bus.key}`}>
+                  {t("editGenerator.chain")}
+                </Label>
+                <Input
+                  className="h-8 rounded-[8px] max-md:h-11"
+                  id={`edit-chain-${bus.key}`}
+                  onChange={(event) => updateBus(bus.key, { chain: event.target.value })}
+                  placeholder="acompressor"
+                  value={bus.chain}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ["start", t("editGenerator.trimStart")],
+                    ["duration", t("editGenerator.busDuration")],
+                    ["strength", t("editGenerator.strength")],
+                    ["fadeIn", t("editGenerator.fadeIn")],
+                    ["fadeOut", t("editGenerator.fadeOut")],
+                  ] as const
+                ).map(([field, label]) => (
+                  <div className="flex flex-col gap-1" key={field}>
+                    <Label className="text-muted-foreground text-[0.6875rem]" htmlFor={`edit-${field}-${bus.key}`}>
+                      {label}
+                    </Label>
+                    <Input
+                      className="h-8 rounded-[8px] max-md:h-11"
+                      id={`edit-${field}-${bus.key}`}
+                      min={0}
+                      onChange={(event) => setBusField(bus.key, field, event.target.value)}
+                      step={0.1}
+                      type="number"
+                      value={bus[field]}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          <Button onClick={() => setBuses((prev) => [...prev, newBus()])} type="button" variant="outline">
+            <Icon name="plus" className="size-4" />
+            {t("editGenerator.addBus")}
+          </Button>
+        </div>
+
         {/* ── output ── */}
         <div className="grid grid-cols-2 gap-2">
           <div className="flex flex-col gap-1">
@@ -514,15 +626,28 @@ export function EditSection() {
           </div>
         </div>
 
-        <Button disabled={!ready} onClick={() => void render()} type="button">
-          {busy ? <Spinner /> : <Icon name="clapperboard" className="size-4" />}
-          {busy ? t("editGenerator.rendering") : t("editGenerator.render")}
-        </Button>
+        <div className="flex gap-2">
+          <Button className="flex-1" disabled={!ready} onClick={() => void render(false)} type="button">
+            {busy ? <Spinner /> : <Icon name="clapperboard" className="size-4" />}
+            {busy ? t("editGenerator.rendering") : t("editGenerator.render")}
+          </Button>
+          <Button
+            disabled={!ready || !hasAudio}
+            onClick={() => void render(true)}
+            title={t("editGenerator.previewHint")}
+            type="button"
+            variant="outline"
+          >
+            {busy ? <Spinner /> : <Icon name="play" className="size-4" />}
+            {t("editGenerator.preview")}
+          </Button>
+        </div>
         {!ready && !busy && (
           <p className="text-muted-foreground text-xs">
             {clips.some((clip) => !clip.fileId) ? t("editGenerator.needFile") : t("editGenerator.needSeconds")}
           </p>
         )}
+        {ready && !hasAudio && <p className="text-muted-foreground text-xs">{t("editGenerator.previewNeedsAudio")}</p>}
 
         {error != null && (
           <div className="rounded-[8px] border border-red-500/40 p-2 text-xs">

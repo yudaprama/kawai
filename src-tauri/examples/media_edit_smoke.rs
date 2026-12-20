@@ -3,12 +3,14 @@
 // Exercises the REAL chain end-to-end: the generator toolset merge →
 // `media_edit` over Library clips → one H.264 MP4. A generated PNG still plus a
 // generated WAV are imported into the office store, then edited with two
-// audio overlays (speed + pitch preservation + gain + fades, mixed together);
-// the stored MP4 is probed back (video AND audio streams, duration). A second
-// pass trims two stretches of that MP4 and joins them. Then the contracts: no
-// clips, a bogus file id, a trim on a still, an odd resolution and bad audio
-// overlay fields (rate, gain, fade, non-audio) are all refused with a message
-// naming the problem.
+// audio overlays (speed + pitch preservation + gain + fades, mixed together)
+// and a sound layer over the mix; the stored MP4 is probed back (video AND
+// audio streams, duration). A second pass trims two stretches of that MP4 and
+// joins them. A third pass is an audio-only preview: the same mix rendered to
+// a WAV with no video. Then the contracts: no clips, a bogus file id, a trim on
+// a still, an odd resolution, bad audio overlay fields (rate, gain, fade,
+// non-audio), a bus with no chain and an audio-only request with nothing to mix
+// are all refused with a message naming the problem.
 //
 // Usage (from src-tauri/):
 //   cargo run --example media_edit_smoke --features media-edit
@@ -121,7 +123,8 @@ async fn main() {
     );
     println!("[media_edit_smoke] toolset carries media_edit");
 
-    // 1. still + two audio overlays (speed/preservePitch/volume/fades) → MP4
+    // 1. still + two audio overlays (speed/preservePitch/volume/fades) and a
+    //    sound layer over the mix → MP4
     let envelope = dispatch(
         &toolset,
         "media_edit",
@@ -154,6 +157,7 @@ async fn main() {
                     }
                 ]
             }],
+            "buses": [{ "chain": "volume=1.2", "strength": 0.5, "fadeIn": 0.1 }],
             "name": "edit-still",
             "resolution": "320x180",
             "fps": 12
@@ -168,6 +172,8 @@ async fn main() {
     assert_eq!(envelope["fps"], 12, "{envelope}");
     assert_eq!(envelope["clips"], 1, "{envelope}");
     assert_eq!(envelope["audioClips"], 2, "{envelope}");
+    assert_eq!(envelope["audioBuses"], 1, "{envelope}");
+    assert_eq!(envelope["audioOnly"], false, "{envelope}");
     assert_eq!(number(&envelope, "durationSecs"), 1.0);
     let first_id = envelope["fileId"].as_str().expect("fileId").to_string();
     let (first_path, _) = store::resolve(user, &first_id).expect("resolve first");
@@ -224,7 +230,55 @@ async fn main() {
         bytes.len()
     );
 
-    // 3. contracts: each refusal names what is wrong
+    // 3. audio-only preview: the same overlays + a bus mixed to a WAV, no video
+    let envelope = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{
+                "fileId": still.id,
+                "seconds": 1.0,
+                "audios": [{
+                    "fileId": sound.id,
+                    "trimStart": 0.0,
+                    "trimEnd": 1.0,
+                    "volume": 0.5,
+                    "fadeIn": 0.1,
+                    "fadeOut": 0.1
+                }]
+            }],
+            "buses": [{ "chain": "volume=1.5" }],
+            "audioOnly": true,
+            "name": "edit-preview"
+        }),
+    )
+    .await
+    .expect("audio preview");
+    assert_eq!(envelope["audioOnly"], true, "{envelope}");
+    assert_eq!(envelope["audioBuses"], 1, "{envelope}");
+    assert_eq!(envelope["audioClips"], 1, "{envelope}");
+    let preview_id = envelope["fileId"].as_str().expect("fileId").to_string();
+    let (preview_path, preview_file) = store::resolve(user, &preview_id).expect("resolve preview");
+    assert!(
+        preview_file.ext.eq_ignore_ascii_case("wav"),
+        "the preview must be a WAV (got .{})",
+        preview_file.ext
+    );
+    let summary = media_codec::probe(&preview_path).expect("probe preview");
+    assert!(
+        summary.has_audio,
+        "the preview must carry audio: {summary:?}"
+    );
+    assert!(
+        !summary.has_video,
+        "the preview must carry no video: {summary:?}"
+    );
+    println!(
+        "[media_edit_smoke] audio-only preview → {} ({:.2}s, {})",
+        preview_id, summary.duration_secs, preview_file.ext
+    );
+
+    // 4. contracts: each refusal names what is wrong
     let err = dispatch(&toolset, "media_edit", serde_json::json!({ "clips": [] }))
         .await
         .unwrap_err();
@@ -316,6 +370,30 @@ async fn main() {
     .await
     .unwrap_err();
     assert!(err.contains("inside the clip"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0 }],
+            "buses": [{ "chain": "" }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("chain"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0 }],
+            "audioOnly": true
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("audioOnly"), "{err}");
     println!("[media_edit_smoke] refusals name their cause");
 
     let _ = std::fs::remove_dir_all(&root);

@@ -257,6 +257,7 @@ fn encode_blocking(
         &render_spec,
         &segments,
         &overlays,
+        &[],
         &out_path,
         &progress,
         &cancelled,
