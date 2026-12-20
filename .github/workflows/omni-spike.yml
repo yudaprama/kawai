@@ -35,8 +35,12 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
-      - name: Init submodule (cognee-litert-lm)
-        run: git submodule update --init --recursive cognee-litert-lm
+      # The canonical set every src-tauri-compiling workflow inits — cargo
+      # metadata resolves the office_oxide/pdf_oxide patches even when the
+      # captions proof compiles only the captions graph, and rust-cache's
+      # save step runs cargo metadata too.
+      - name: Init submodules (src-tauri compile set + omni)
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
       # Repo-wide bazel cache — same paths + key family as ci.yml macos-smoke
       # (and release.yml build-macos), so this job starts warm from the
