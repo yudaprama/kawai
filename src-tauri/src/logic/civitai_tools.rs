@@ -1052,6 +1052,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut captions) = crate::logic::media_caption_tools::toolset(user_id) {
         set.merge(&mut captions);
     }
+    #[cfg(feature = "vision-ai")]
+    if let Some(mut cutout) = crate::logic::media_cutout_tools::toolset(user_id) {
+        set.merge(&mut cutout);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1158,6 +1162,11 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut captions = crate::logic::media_caption_tools::catalog_toolset();
         set.merge(&mut captions);
+    }
+    #[cfg(feature = "vision-ai")]
+    {
+        let mut cutout = crate::logic::media_cutout_tools::catalog_toolset();
+        set.merge(&mut cutout);
     }
     set
 }

@@ -86,6 +86,7 @@ import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/m
 import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
 import { renderMediaCaptions } from "@/components/ai-elements/tool-renderers/media-captions";
 import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
+import { renderMediaCutout } from "@/components/ai-elements/tool-renderers/media-cutout";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -402,6 +403,7 @@ const registry: Record<string, StepView> = {
   media_video_render: (p) => renderMediaVideo(p),
   media_edit: (p) => renderMediaEdit(p),
   media_caption: (p) => renderMediaCaptions(p),
+  media_cutout: (p) => renderMediaCutout(p),
   // computer use — the builtin.computer lane (same implementation as the
   // chat registry; one view file, two registrations)
   computer_snapshot: (p) => renderComputerSnapshot(p),

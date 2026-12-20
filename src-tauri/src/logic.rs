@@ -806,6 +806,16 @@ pub mod media_edit_tools;
 pub mod media_caption;
 #[cfg(feature = "captions")]
 pub mod media_caption_tools;
+// The still-image cutout lane of the Generator panel: a Library still
+// (png/jpg/jpeg/webp) becomes a transparent PNG through on-device MNN
+// inference (the ocr-rs seam, MediaPipe selfie segmentation) — no ONNX
+// Runtime, no subprocess. Desktop-only at RUNTIME (`supported()`); the feature
+// is what LINKS ocr-rs, and the segmentation model is a pinned model-store
+// artifact the lane refuses without, never a surprise download.
+#[cfg(feature = "vision-ai")]
+pub mod media_cutout;
+#[cfg(feature = "vision-ai")]
+pub mod media_cutout_tools;
 // The computer-use lane of the agent tier: the vendored agent-desktop
 // accessibility engines in-process — desktop apps read as JSON snapshots with
 // actionable refs, clicked/typed/verified by the agent. Desktop-only at

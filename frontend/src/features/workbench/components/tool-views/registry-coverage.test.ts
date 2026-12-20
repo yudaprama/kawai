@@ -32,6 +32,7 @@ import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/m
 import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
 import { renderMediaCaptions } from "@/components/ai-elements/tool-renderers/media-captions";
 import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
+import { renderMediaCutout } from "@/components/ai-elements/tool-renderers/media-cutout";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -1005,6 +1006,48 @@ describe("dispatch gate: media_edit claims its edited clip", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaEdit({ kind: "media_video", fileId: "doc_x" })).toBeNull();
     expect(renderMediaEdit({ kind: "media_edit" })).toBeNull();
+  });
+});
+
+/** `media_cutout` envelope, verbatim from
+ * `src-tauri/examples/media_cutout_smoke.rs` (the still-image cutout lane: a
+ * Library still becomes a transparent PNG through on-device MNN segmentation;
+ * dimensions match the source, `foregroundFrac` is the subject's share at the
+ * half-alpha cut). */
+const MEDIA_CUTOUT_OK = {
+  kind: "media_cutout",
+  lane: "vision",
+  engine: "mnn",
+  fileId: "f97775757223923000-0001",
+  fileName: "cutout-portrait-cutout.png",
+  sizeBytes: 638261,
+  width: 500,
+  height: 656,
+  foregroundFrac: 0.594359756097561,
+  elapsedMs: 566,
+  note: "Latar dihapus (500×656, 59% subjek) tersimpan di Library — kawai-file://f97775757223923000-0001",
+};
+
+describe("dispatch gate: media_cutout claims its transparent PNG", () => {
+  it("renders the cutout card with its facts", () => {
+    const node = renderStepReport("media_cutout", JSON.stringify(MEDIA_CUTOUT_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("cutout-portrait-cutout.png");
+    expect(markup).toContain("500×656");
+    expect(markup).toContain("623 KB");
+    expect(markup).toContain("59% subjek");
+    expect(markup).toContain("566 ms");
+    expect(markup).toContain("Latar dihapus");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_cutout", MEDIA_CUTOUT_OK)).not.toBeNull();
+    expect(renderMediaCutout(MEDIA_CUTOUT_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaCutout({ kind: "media_edit", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaCutout({ kind: "media_cutout" })).toBeNull();
   });
 });
 

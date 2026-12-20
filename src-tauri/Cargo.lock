@@ -7079,6 +7079,7 @@ dependencies = [
  "neurosploit-harness",
  "neurosploit-tools",
  "news_media",
+ "ocr-rs",
  "office_oxide",
  "onboarding",
  "parking_lot",

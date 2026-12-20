@@ -1718,6 +1718,24 @@ pub async fn media_edit(
     let user_id = session_user_id(&session)?;
     logic::media_edit::edit(&user_id, request).await
 }
+
+/// Auth RPC: the still-image cutout lane — a Library still becomes a
+/// transparent PNG through on-device MNN segmentation (ocr-rs seam).
+///
+/// No web route on purpose: the shipped `kawai-web` shape compiles no MNN
+/// vision graph (`vision-ai` is absent from its feature set), so a route
+/// would be dead code — the same deliberate two-wrappers break as
+/// `media_edit`.
+#[cfg(feature = "vision-ai")]
+#[tauri::command]
+pub async fn media_cutout(
+    session: State<'_, Session>,
+    request: logic::media_cutout::CutoutRequest,
+) -> Result<logic::media_cutout::CutoutOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_cutout::cutout(&user_id, request).await
+}
+
 /// Auth streaming op: the captions lane — a Library audio/video file decoded
 /// to 16 kHz mono by the media-edit seam and transcribed on-device by
 /// LiteRT-LM Omni (qwen3-asr) through the `liblitert-omni` C shim. Streams

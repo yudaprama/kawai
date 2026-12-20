@@ -220,6 +220,10 @@ bonedry-core = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17
 # FFmpeg shared libraries, so the feature stays out of every Android and web
 # build until the mobile FFmpeg prefix exists (see PLAN-concat-editor.md §8.4).
 media-codec = { path = "../crates/engines/media-codec", optional = true }
+# On-device image segmentation for the cutout lane (vision-ai): the MNN
+# inference seam the OCR/TTS stack already links, reused for
+# `logic/media_cutout.rs`. Optional so the web/android shapes never compile it.
+ocr-rs = { path = "../rust-paddle-ocr", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -395,6 +399,12 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
 # answers at runtime on top of the feature.
 media-edit = ["dep:media-codec"]
+# Still-image cutout (`logic/media_cutout.rs` + the `media_cutout` agent
+# tool): a Library still becomes a transparent PNG through on-device MNN
+# inference (ocr-rs seam, MediaPipe selfie segmentation — no ONNX Runtime, no
+# subprocess). Desktop-only at runtime (`supported()`); the selfie-segmentation
+# model is a pinned artifact in the model store, never a surprise download.
+vision-ai = ["dep:ocr-rs"]
 # Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
 # liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
 # Desktop-only at runtime (`logic::media_caption::supported`); the litert-omni
@@ -428,7 +438,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go

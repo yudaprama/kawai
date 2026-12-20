@@ -239,6 +239,10 @@ pub fn run() {
         commands::media_caption,
         #[cfg(feature = "captions")]
         commands::media_caption_model_status,
+        // The still-image cutout lane — desktop-only at RUNTIME (see
+        // logic/media_cutout.rs); the feature is what links ocr-rs.
+        #[cfg(feature = "vision-ai")]
+        commands::media_cutout,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

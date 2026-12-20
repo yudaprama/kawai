@@ -2303,6 +2303,10 @@ fn plan_core_tools() -> Vec<&'static str> {
     // no FFmpeg), so the planner learns it from this always-visible schema.
     #[cfg(feature = "media-edit")]
     tools.push(crate::logic::media_edit_tools::EDIT_TOOL);
+    // The cutout lane rides the same rule: no catalog row (the catalog-seed
+    // build need not link the MNN vision graph), the planner learns it here.
+    #[cfg(feature = "vision-ai")]
+    tools.push(crate::logic::media_cutout_tools::CUTOUT_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry
