@@ -587,14 +587,17 @@ jobs:
           bash ../../../scripts/bundle-litert-dylibs.sh
 
       # ── Unit tests (41: fence parsing, transcript compaction, draft JSON,
-      #    ooxml round-trips, rag FTS mirror …) ──
-      - name: cargo test (litert + office)
+      #    ooxml round-trips, rag FTS mirror, code_run loop + code_subagent …)
+      #    `code` rides along so the coding loop's tests (isolated subagent
+      #    clone, fence batches, persistence) run with the litert graph they
+      #    are gated on. ──
+      - name: cargo test (litert + code + office)
         working-directory: src-tauri
         env:
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
-        run: cargo test --features litert --lib
+        run: cargo test --features litert,code --lib
 
       # ── Unit tests (local-llm: generation gate, FIFO queue, stateless
       #    reset, tool-call parsing, message builder) ──

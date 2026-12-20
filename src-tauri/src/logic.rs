@@ -639,6 +639,8 @@ pub mod code_git;
 // toolset. Needs the shared fence parser (`kawai-agent/litert`).
 #[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_run;
+#[cfg(all(feature = "code", feature = "litert"))]
+pub mod code_subagent;
 pub mod binance_trade;
 pub mod mexc_trade;
 // In-process futures risk guard (feature `binance`): 15-minute timer over

@@ -265,11 +265,20 @@ Keadaan per-surface:
   unborn HEAD, chain + dedup tree identik, restore edit+file baru+balik via
   safety point, tolak sha di luar chain, gitignored tak tersentuh,
   checkpoint turn label + skip non-repo).
-- **Isolasi worktree (`omp-iso`)** — ✅ divendor 2026-12-20 (v19.8.6, tiga
-  patch stable-Rust). Backend isolasi APFS/btrfs/ZFS/reflink/overlayfs/
-  ProjFS/block-clone dengan fallback `git worktree`/recursive copy tersedia
-  di `crates/vendor/omp-iso`; konsumen pertamanya (subagent terisolasi
-  per-worktree) belum dibangun.
+- **Isolasi worktree (`omp-iso`)** — ✅ (2026-12-20). `crates/vendor/omp-iso`
+  divendor dari v19.8.6 (tiga patch stable-Rust) dan menyediakan backend
+  isolasi APFS/btrfs/ZFS/reflink/overlayfs/ProjFS/block-clone dengan fallback
+  `git worktree`/recursive copy. Seam-nya
+  `code_tools::isolate::IsolatedWorkspace` (start → merged view → diff →
+  close; backend yang menolak pasangan lower/scratch dilewati ke kandidat
+  berikutnya). Konsumen pertamanya `code_subagent`
+  (`src-tauri/src/logic/code_subagent.rs`): tool `code_subagent` di loop
+  `code_run` menjalankan child loop (model sama, toolset code yang sama,
+  TANPA rekursi) di klon terisolasi dengan `EditStore` segar, lalu
+  mengembalikan envelope `code_subagent` (answer, files[], diff unified,
+  backend, rounds, tools) ke parent. Workspace asli tidak pernah tersentuh;
+  diff adalah usulan yang diputar ulang lewat `code_edit`/`code_write`.
+  Batas child: 8 round / 5 menit (slice dari limit parent).
 
 ## Open loop agent (`code_run`) — ✅ (2026-12-15, loop-parity batch 1)
 

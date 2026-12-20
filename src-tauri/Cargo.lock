@@ -2918,6 +2918,7 @@ dependencies = [
  "kawai-tools",
  "omp-ast",
  "omp-edit",
+ "omp-iso",
  "omp-vfs",
  "omp-xfs",
  "serde",
@@ -9340,6 +9341,19 @@ dependencies = [
  "uuid",
  "xutf",
  "xxhash-rust",
+]
+
+[[package]]
+name = "omp-iso"
+version = "19.8.6"
+dependencies = [
+ "async-trait",
+ "libc",
+ "omp-diff",
+ "parking_lot",
+ "tokio",
+ "windows-sys 0.61.2",
+ "xutf",
 ]
 
 [[package]]

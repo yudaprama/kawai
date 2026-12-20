@@ -713,6 +713,66 @@ export function CodeWriteView({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+// ── code_subagent ───────────────────────────────────────────────────────────
+
+/** code_subagent → the child run's answer, the files it changed and the
+ *  isolated diff. The real workspace was never touched; the diff is a
+ *  proposal the parent replays through the normal edit tools. */
+export function CodeSubagentView({ data }: { data: Record<string, unknown> }) {
+  const answer = typeof data.answer === "string" ? data.answer : null;
+  const diff = typeof data.diff === "string" ? data.diff : "";
+  const truncated = data.diffTruncated === true;
+  const backend = typeof data.backend === "string" ? data.backend : null;
+  const rounds = toNum(data.rounds);
+  const elapsed = toNum(data.elapsedMs);
+  const error = typeof data.error === "string" ? data.error : null;
+  const note = typeof data.note === "string" ? data.note : null;
+  const ok = data.ok === true;
+  const files = (Array.isArray(data.files) ? data.files : [])
+    .filter(isRecord)
+    .map((f) => ({
+      path: typeof f.path === "string" ? f.path : "",
+      op: typeof f.op === "string" ? f.op : "",
+    }))
+    .filter((f) => f.path !== "");
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon className={ok ? "text-success size-4 shrink-0" : "text-destructive size-4 shrink-0"} name="bot" />
+        <span className="text-foreground text-sm font-medium">Subagent</span>
+        {backend && <Pill>{backend}</Pill>}
+        {rounds != null && <Pill>{rounds} rounds</Pill>}
+        {elapsed != null && (
+          <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[0.625rem]">
+            {(elapsed / 1000).toFixed(1)}s
+          </span>
+        )}
+      </div>
+      {answer && <div className="text-foreground text-sm whitespace-pre-wrap">{answer}</div>}
+      {error && <div className="text-destructive text-xs">{error}</div>}
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {files.map((f) => (
+            <Pill key={`${f.path}:${f.op}`} tone={f.op === "removed" ? "down" : f.op === "added" ? "up" : "neutral"}>
+              {f.path} · {f.op}
+            </Pill>
+          ))}
+        </div>
+      )}
+      {diff !== "" && (
+        <div className={`${CODE_BLOCK} px-3 py-2`}>
+          {diff.split("\n").map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a diff repeats identical text lines verbatim
+            <DiffLine key={`${i}:${line.slice(0, 40)}`} text={line} />
+          ))}
+        </div>
+      )}
+      {truncated && <SectionLabel>diff dipotong</SectionLabel>}
+      {note && <SectionLabel>{note}</SectionLabel>}
+    </div>
+  );
+}
+
 // ── registry guards ─────────────────────────────────────────────────────────
 
 /** Kind-checking wrappers for both view registries: foreign payloads return
@@ -743,4 +803,8 @@ export function renderCodeEdit(parsed: unknown): ReactNode {
 
 export function renderCodeWrite(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_write" ? <CodeWriteView data={parsed} /> : null;
+}
+
+export function renderCodeSubagent(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_subagent" ? <CodeSubagentView data={parsed} /> : null;
 }

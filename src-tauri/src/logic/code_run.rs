@@ -37,9 +37,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::Stream;
@@ -52,6 +52,12 @@ use crate::logic::code;
 
 /// Agent Observability role for every loop round (the grouping key in the UI).
 pub const AGENT_ROLE: &str = "kawai-coder";
+
+/// Rounds a `code_subagent` child run may take, regardless of tier.
+pub const SUBAGENT_MAX_ROUNDS: usize = 8;
+
+/// Wall-clock budget of one `code_subagent` child run.
+pub const SUBAGENT_BUDGET: Duration = Duration::from_secs(5 * 60);
 
 /// Cap on the tool output carried by a `toolResult` event (the UI card). The
 /// model-facing cap is per-limit (`result_chars`); this one only bounds the
@@ -372,15 +378,15 @@ impl StepRecord {
 /// What one run leaves behind. `answer` is the model's closing prose;
 /// `error` is set only when the run failed (no `Finished` follows an `Error`).
 #[derive(Debug, Default)]
-struct LoopOutcome {
-    stop_reason: &'static str,
-    rounds: usize,
-    tool_calls: usize,
-    files: Vec<String>,
-    changed: Vec<ChangedFileInfo>,
-    tools: Vec<CodeRunToolRecord>,
-    answer: Option<String>,
-    error: Option<String>,
+pub(crate) struct LoopOutcome {
+    pub(crate) stop_reason: &'static str,
+    pub(crate) rounds: usize,
+    pub(crate) tool_calls: usize,
+    pub(crate) files: Vec<String>,
+    pub(crate) changed: Vec<ChangedFileInfo>,
+    pub(crate) tools: Vec<CodeRunToolRecord>,
+    pub(crate) answer: Option<String>,
+    pub(crate) error: Option<String>,
     /// The last round's reasoning preview (cloud tier) — persisted on the
     /// turn so replay shows what the model was thinking. `None` when the
     /// model produced no reasoning (or the provider has no reasoning
@@ -635,7 +641,7 @@ fn byte_of_char(s: &str, n: usize) -> usize {
 /// The stable system prompt for one run: the coder persona, the workspace
 /// fact, the tool-call protocol and the tool manifest. Stable across every
 /// round of the run, so the prompt prefix is cache-friendly.
-fn render_system(root: &Path, definitions: &[ToolDefinition]) -> String {
+pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> String {
     let persona = code_tools::agent::definition().persona.trim();
     let mut out = String::new();
     out.push_str(persona);
@@ -674,7 +680,7 @@ async fn timed_execute(
 /// the caller emits `Finished`/`Error` from it. `history` (possibly empty)
 /// is rendered ahead of the goal each round.
 #[allow(clippy::too_many_arguments)]
-async fn run_loop<M: CodeModel>(
+pub(crate) async fn run_loop<M: CodeModel>(
     model: &M,
     toolset: &ToolSet,
     system: &str,
@@ -1102,7 +1108,7 @@ async fn run_stream_inner(
             return;
         }
     };
-    let toolset = code_tools::code_toolset(workspace);
+    let mut toolset = code_tools::code_toolset(workspace);
     let remote = remote_llm::RemoteLlm::from_env().is_some();
     let mut limits = LoopLimits::for_tier(remote);
     if let Some(cap) = max_rounds {
@@ -1131,10 +1137,22 @@ async fn run_stream_inner(
         max_rounds: limits.max_rounds,
         tier: if remote { "cloud" } else { "device" }.to_string(),
     });
-    let model = RemoteCodeModel::new(user_id, None);
+    let model = Arc::new(RemoteCodeModel::new(user_id, None));
+    // The child run: same model, same tools, an isolated clone per call. Its
+    // limits are a slice of the parent's, so a delegated task can never
+    // outlive the run that asked for it.
+    let mut subagent_limits = limits;
+    subagent_limits.max_rounds = subagent_limits.max_rounds.min(SUBAGENT_MAX_ROUNDS);
+    subagent_limits.budget = subagent_limits.budget.min(SUBAGENT_BUDGET);
+    toolset.add_tool(crate::logic::code_subagent::SubagentTool::new(
+        Arc::clone(&model),
+        PathBuf::from(&root),
+        kawai_paths::user_data_dir(user_id).join("code-isolation"),
+        subagent_limits,
+    ));
     let started = Instant::now();
     let mut outcome = run_loop(
-        &model,
+        &*model,
         &toolset,
         &system,
         &history_text,

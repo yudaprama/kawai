@@ -122,6 +122,7 @@ import {
   renderCodeGrep,
   renderCodeOutline,
   renderCodeRead,
+  renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
 import { FileCreatedView, FileListView } from "./file-views";
@@ -329,6 +330,7 @@ const registry: Record<string, StepView> = {
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,
+  code_subagent: renderCodeSubagent,
 
   // composio (tool discovery + execute) — execute/authorize carry the
   // "Connect X to continue" banner for not-yet-connected toolkits the step

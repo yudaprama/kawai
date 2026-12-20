@@ -9,6 +9,7 @@ import {
   renderCodeGrep,
   renderCodeOutline,
   renderCodeRead,
+  renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
 import { MemoryForgottenView, MemorySavedView } from "./memory-views";
@@ -2292,6 +2293,25 @@ const CODE_AST_EDIT = {
   ],
 };
 
+/** The isolated child run's envelope, verbatim from
+ *  `src-tauri/src/logic/code_subagent.rs`'s `json!` construction. */
+const CODE_SUBAGENT = {
+  kind: "code_subagent",
+  ok: true,
+  task: "add a helper",
+  backend: "apfs",
+  answer: "Added src/helper.rs.",
+  stopReason: "answered",
+  rounds: 3,
+  tools: [{ tool: "code_write", ok: true, elapsedMs: 12 }],
+  files: [{ path: "src/helper.rs", op: "added" }],
+  diff: "@@ -0,0 +1,1 @@\n+pub fn helper() {}",
+  diffTruncated: false,
+  elapsedMs: 1234,
+  error: null,
+  note: "Subagent berjalan di salinan terisolasi; workspace asli tidak tersentuh. Diff di atas adalah usulan — terapkan lewat code_edit/code_write bila mau.",
+};
+
 describe("dispatch gate: code tools claim their output", () => {
   it.each([
     ["code_read", CODE_READ_FILE],
@@ -2304,6 +2324,7 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_glob", CODE_GLOB],
     ["code_edit", CODE_EDIT],
     ["code_write", CODE_WRITE],
+    ["code_subagent", CODE_SUBAGENT],
   ])("%s renders a card, never the fallback", (tool, payload) => {
     const node = renderStepReport(tool, JSON.stringify(payload));
     expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
@@ -2376,6 +2397,17 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(html).toContain("farewell");
   });
 
+  it("the subagent card shows its answer, backend, changed files and diff", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_subagent", JSON.stringify(CODE_SUBAGENT)) as React.ReactElement,
+    );
+    expect(html).toContain("Subagent");
+    expect(html).toContain("apfs");
+    expect(html).toContain("Added src/helper.rs.");
+    expect(html).toContain("src/helper.rs · added");
+    expect(html).toContain("pub fn helper() {}");
+  });
+
   it("renders through the chat registry too", () => {
     expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
@@ -2386,6 +2418,7 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderToolOutput("code_glob", CODE_GLOB)).not.toBeNull();
     expect(renderToolOutput("code_edit", CODE_EDIT)).not.toBeNull();
     expect(renderToolOutput("code_write", CODE_WRITE)).not.toBeNull();
+    expect(renderToolOutput("code_subagent", CODE_SUBAGENT)).not.toBeNull();
   });
 
   it("refuses a foreign payload instead of half-rendering it", () => {
@@ -2396,6 +2429,7 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeGlob({ kind: "code_grep", matches: [] })).toBeNull();
     expect(renderCodeEdit({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();
+    expect(renderCodeSubagent({ kind: "code_write", path: "x" })).toBeNull();
   });
 });
 
