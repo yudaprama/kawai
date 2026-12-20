@@ -247,8 +247,8 @@ graph bazel LiteRT-LM yang sama.
   system context**. Bias istilah proyek/kode alfanumerik = post-processing di
   sisi kawai (collapse pengulangan beruntun; seam antar jendela sudah
   ditangani engine).
-- **Spike sebelum coding (§8.3 #2):** `bazel build //omni:omni_runner`, jalankan
-  pada klip Bahasa Indonesia nyata, ukur RAM puncak + RTF + kualitas.
+- **Spike sebelum coding (§8.3 #2):** build + run + pengukuran terdokumentasi
+  di [PLAN-omni-spike.md](PLAN-omni-spike.md) (fixture dan klip uji sudah siap).
 
 ### Fase 3 — Vision AI (MNN, tanpa ONNX Runtime)
 
@@ -734,12 +734,15 @@ release.
    `media_codec::mix_audio`), lalu menampilkan hasil lewat view registry yang
    sama (`media-edit.tsx` memilih `<video>` atau `<audio>` menurut
    `audioOnly`). Berikutnya: spike Omni (item 2) sebagai pembuka Fase 2.
-2. **Spike Omni (sebelum menulis seam STT).** `bazel build //omni:omni_runner`
-   (macOS), jalankan `qwen3_asr_0.6b_5s_i8.litertlm` pada satu klip Bahasa
-   Indonesia nyata; ukur RAM puncak, RTF, dan kualitas (termasuk audio >5 s
-   untuk memastikan sliding-window + `LEVENSHTEIN`). Hasilnya menentukan
-   bentuk shim C/`cc_shared_library` dan apakah `moonshine-tiny` perlu
-   disiapkan sebagai fallback.
+2. **Spike Omni (sebelum menulis seam STT).** Siap dan terdokumentasi di
+   [PLAN-omni-spike.md](PLAN-omni-spike.md): fixture
+   `qwen3_asr_0.6b_5s_i8.litertlm` (915 MB) sudah di `models/`, klip uji
+   Bahasa Indonesia (7,4 s dan 17,8 s, 16 kHz mono + ground truth) siap di
+   `models/omni-spike/`, perintah build/run/pengukuran (RAM puncak lewat
+   `/usr/bin/time -l`, RTF eksternal — runner tidak mencetak waktu) sudah
+   disematkan. Menunggu OK untuk `bazel build //omni:omni_runner` (cache bazel
+   hangat). Hasilnya menentukan bentuk shim C/`cc_shared_library` dan apakah
+   `moonshine-tiny` perlu disiapkan sebagai fallback.
 3. **Konsolidasi** `model-store` + `heavy` job helper + `FrameSource` — baru
    saat consumer kedua (Omni + OCR/TTS) ada.
 4. **Fase 2** (STT via Omni: `media_caption`, SRT/VTT) → **Fase 3**

@@ -1,0 +1,121 @@
+# PLAN-omni-spike.md — Omni ASR spike (Fase 2 gate)
+
+Spike `PLAN-concat-editor.md` §8.3 #2: run the vendored LiteRT-LM Omni runner
+(`//omni:omni_runner`) on a real Indonesian clip with `qwen3-asr-0.6b`, measure
+RAM / RTF / quality, and let the numbers decide the STT seam shape
+(`media_caption`, SRT/VTT) before any coding.
+
+**Decision it feeds** (§8.3 #2): the C-shim surface in `cognee-litert-lm`
+(`cc_shared_library` vs linking into the existing dylib) and whether
+`moonshine-tiny` must be prepared as a fallback model.
+
+## Assets (all under gitignored `models/omni-spike/` + `models/`)
+
+| Asset | Path | Notes |
+|---|---|---|
+| Model | `models/qwen3_asr_0.6b_5s_i8.litertlm` | HF `litert-community/Qwen3-ASR-0.6B`, 915 MB, i8, **5 s window**, `id` in the language tags, ungated |
+| Clip short | `models/omni-spike/short.wav` | 7.4 s, 16 kHz mono s16 — just past one window |
+| Clip long | `models/omni-spike/long.wav` | 17.8 s, 16 kHz mono s16 — forces sliding windows + merger |
+| Ground truth | below | exactly what macOS `say -v Damayanti` (id_ID) was told |
+
+Clips were synthesized with `say` (Damayanti) and normalized:
+`ffmpeg -i in.aiff -ar 16000 -ac 1 -sample_fmt s16 out.wav` (ASR default is
+16 kHz; metadata carries `sample_rate_hz`/`num_channels`).
+
+Ground truth **short**:
+`Halo, nama saya Damayanti. Saya sedang menguji pengenalan suara bahasa Indonesia di perangkat ini.`
+
+Ground truth **long**:
+`Cuaca hari ini sangat cerah di Jakarta. Banyak orang keluar untuk berolahraga di pagi hari sebelum kerja. Saya berencana menulis laporan keuangan bulan ini, lalu mengatur jadwal rapat dengan tim pengembangan aplikasi agar proyek selesai tepat waktu.`
+
+## Build (HEAVY — only with explicit OK)
+
+Bazel cache on this machine is warm (18 GB from the LiteRT dylib builds), so
+this should be incremental, not the 15–30 min cold — still an all-core build:
+
+```sh
+cd cognee-litert-lm/vendor/LiteRT-LM && bazel build //omni:omni_runner
+# binary: bazel-bin/omni/omni_runner (+ prebuilt/*.so companions on its rpath)
+```
+
+## Run + measure
+
+The runner has NO built-in timing output — measure externally. On macOS,
+`/usr/bin/time -l` gives peak RSS (`maximum resident set size`, bytes).
+
+```sh
+cd cognee-litert-lm/vendor/LiteRT-LM
+R=/Users/yuda/kawai/models/omni-spike
+
+# 1. short clip, default flags (timestamp merger), 4 threads
+/usr/bin/time -l bazel-bin/omni/omni_runner \
+  --model_path=$R/../../qwen3_asr_0.6b_5s_i8.litertlm \
+  --audio_path=$R/short.wav --output_path=$R/short-ts.txt 2>&1 | tee $R/short-ts.log
+
+# 2. long clip — the sliding-window case; both merger strategies
+/usr/bin/time -l bazel-bin/omni/omni_runner \
+  --model_path=$R/../../qwen3_asr_0.6b_5s_i8.litertlm \
+  --audio_path=$R/long.wav --output_path=$R/long-ts.txt 2>&1 | tee $R/long-ts.log
+/usr/bin/time -l bazel-bin/omni/omni_runner \
+  --model_path=$R/../../qwen3_asr_0.6b_5s_i8.litertlm \
+  --audio_path=$R/long.wav --text_merger_type=levenshtein \
+  --output_path=$R/long-lev.txt 2>&1 | tee $R/long-lev.log
+
+# 3. thread scaling probe (4 vs 8) on the long clip — desktop CPUs differ
+```
+
+Metrics to record per run:
+
+| Run | Wall s | Audio s | RTF (wall/audio) | Peak RSS MB | Transcript | WER vs ground truth |
+|---|---|---|---|---|---|---|
+| short / ts | | 7.4 | | | | |
+| long / ts | | 17.8 | | | | |
+| long / lev | | 17.8 | | | | |
+
+WER by eye against the ground truth first (both clips have unambiguous
+wording); a real Levenshtein scorer only if the eyeball verdict is borderline.
+
+## What the run must answer
+
+1. **Quality on `id`.** Does the transcript match ground truth (accents,
+   word order)? TTS-synthesized speech is easier than natural speech — treat a
+   clean result as necessary, not sufficient.
+2. **Sliding-window seams (the >5 s case).** Duplicated or dropped words at
+   window boundaries? Does `--text_merger_type=levenshtein` beat the default
+   `timestamp` merger? Does `--overlap_ratio` matter?
+3. **RTF on this M-series CPU.** Real-time factor at `--num_threads 4/8`.
+   The bar: comfortably ≤ 1.0 (faster than real time) so captioning a clip
+   never feels slower than playing it.
+4. **Peak RSS.** The mobile target matters: a 0.6 B i8 model should sit well
+   under the on-device LLM's footprint; record the number against the phone
+   budget before promising Fase 2 on Android.
+5. **First-load cost.** XNNPack cache serivation on run 1 vs run 2 (the
+   `--cache_dir` default `/tmp/omni_cache`): warm-start latency is what a
+   user feels on the second clip.
+
+## Shim scoping (learned during prep — current facts)
+
+- The existing C API (`c/`) does NOT expose Omni — it binds only the
+  Conversation API. A kawai seam needs a new C shim over the C++ surface,
+  shipped through `cognee-litert-lm` (its own `cc_shared_library`/dylib or an
+  extension of the existing liblitert-lm build).
+- The session pipeline a shim wraps:
+  `AudioSource` → `AudioPreprocessor` → `LiteRtSpeechRecognizer` →
+  `TokenizerDetokenizer` → `TextMerger`, assembled by
+  `asr::AsrSessionFactory` into a `MultiStagedSession`
+  (`omni/speech2text/asr_session.h`). The runner proves the whole chain works
+  from a WAV file + flags — the shim's job is exactly that, minus argv.
+- Runner flags the shim must cover: `--backend`, `--num_threads`,
+  `--overlap_ratio` (default 0.4), `--text_merger_type`
+  (`timestamp`|`levenshtein`), `--cache_dir`; input `--audio_path`, output
+  `--output_path` (`.txt` for ASR).
+- ASR defaults to 16 kHz input; kawai's side already normalizes
+  (`knowledge/src/media.rs` shells to OS ffmpeg for this today — Fase 2 should
+  reuse or replace that seam per §5.3).
+
+## Next after the numbers
+
+- RTF/RAM/quality all green → shape the C shim + `media_caption` (Fase 2).
+- Quality short on `id` → try `moonshine-tiny` (tiny, multilingual? check its
+  HF card) or `parakeet-tdt-0.6b-v3` before committing the seam.
+- RTF > 1 on CPU → decide GPU rung (`--backend gpu`) or park Fase 2.
