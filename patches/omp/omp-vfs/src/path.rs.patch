@@ -1,5 +1,5 @@
 diff --git a/src/path.rs b/src/path.rs
-index 0134fe5..6c85082 100644
+index f764988..a5c0230 100644
 --- a/src/path.rs
 +++ b/src/path.rs
 @@ -173,7 +173,10 @@ fn os_from_bytes(bytes: Vec<u8>) -> OsString {

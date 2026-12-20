@@ -1,0 +1,19 @@
+diff --git a/src/diff.rs b/src/diff.rs
+index 956c0a4..cc09e88 100644
+--- a/src/diff.rs
++++ b/src/diff.rs
+@@ -575,7 +575,13 @@ mod tests {
+ 				Entry::File(contents) => {
+ 					let path = root.join(name);
+ 					fs::write(&path, contents).expect("write test file");
+-					fs::set_times(&path, fs::FileTimes::new().set_modified(modified))
++					// kawai vendor diff: the path-based `fs::set_times` is
++					// nightly-only; the handle-based `File::set_times` is stable.
++					let file = fs::File::options()
++						.write(true)
++						.open(&path)
++						.expect("open test file");
++					file.set_times(fs::FileTimes::new().set_modified(modified))
+ 						.expect("set test file mtime");
+ 				},
+ 				Entry::Link(target) => {

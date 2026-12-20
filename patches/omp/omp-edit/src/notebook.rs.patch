@@ -1,5 +1,5 @@
 diff --git a/src/notebook.rs b/src/notebook.rs
-index 899723d..a6ec068 100644
+index 2b19518..ff5bd14 100644
 --- a/src/notebook.rs
 +++ b/src/notebook.rs
 @@ -6,7 +6,7 @@
@@ -11,7 +11,7 @@ index 899723d..a6ec068 100644
  	path::Path,
  };
  
-@@ -439,7 +439,9 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
+@@ -446,7 +446,9 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
  		if scientific_exponent >= 0 {
  			output.push('+');
  		}

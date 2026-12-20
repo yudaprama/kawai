@@ -46,6 +46,7 @@ tiap perubahan:
 | `vendor/omp-xfs` | Walker ignore-aware, grep engine (dialect agent), glob, watch | `pcre2` jadi **cargo feature** (default on); Android drop feature → pure-Rust `grep-regex` (kehilangan lookaround/backreference) |
 | `vendor/omp-ast` | ast-grep + 17 grammar tree-sitter linked | `wasm` feature OFF default (tanpa wasmtime/cmake; grammar di luar set linked → `GrammarError::Invalid`) |
 | `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
+| `vendor/omp-iso` | Isolasi workspace (PAL): APFS clonefile, btrfs snapshot, ZFS, Linux reflink, overlayfs, ProjFS/block-clone Windows, fallback `git worktree`/recursive copy; `cow` untuk clone file | tiga panggilan API nightly → padanan stable (`utimensat` + `AT_SYMLINK_NOFOLLOW` di rcopy/linux_reflink, `File::set_times` di tes diff) |
 | `vendor/tree-sitter-go` | Grammar Go + fix `new(expr)` Go 1.26 | patch crates-io (pola vendor upstream sendiri) |
 
 Bedah source kecil (semua bertanda komentar `kawai vendor diff` di dalam
@@ -60,7 +61,7 @@ level dalam stack 256 KiB; frame debug tanpa opt overflow (resep yang sama
 untuk `omp-shell` di workspace upstream).
 
 Verifikasi vendor (semua hijau): `cargo test -p omp-diff -p omp-vfs -p
-omp-xfs -p omp-ast -p omp-edit` — 910 tes, 25 suite (+ semua suite integrasi
+omp-xfs -p omp-ast -p omp-edit -p omp-iso` — 940 tes, 27 suite (+ semua suite integrasi
 patch/apply_patch/parity) — suite upstream, bukan tes kawai; gate
 `cargo check -p omp-xfs --no-default-features` (bentuk Android) dan cek
 silang windows `cargo check -p omp-vfs --target aarch64-pc-windows-msvc`.
@@ -264,7 +265,11 @@ Keadaan per-surface:
   unborn HEAD, chain + dedup tree identik, restore edit+file baru+balik via
   safety point, tolak sha di luar chain, gitignored tak tersentuh,
   checkpoint turn label + skip non-repo).
-- `omp-iso` untuk subagent terisolasi per-worktree (APFS clonefile/reflink).
+- **Isolasi worktree (`omp-iso`)** — ✅ divendor 2026-12-20 (v19.8.6, tiga
+  patch stable-Rust). Backend isolasi APFS/btrfs/ZFS/reflink/overlayfs/
+  ProjFS/block-clone dengan fallback `git worktree`/recursive copy tersedia
+  di `crates/vendor/omp-iso`; konsumen pertamanya (subagent terisolasi
+  per-worktree) belum dibangun.
 
 ## Open loop agent (`code_run`) — ✅ (2026-12-15, loop-parity batch 1)
 

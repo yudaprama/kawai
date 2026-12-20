@@ -1,0 +1,36 @@
+diff --git a/src/linux_reflink.rs b/src/linux_reflink.rs
+index d95b982..ad18f9a 100644
+--- a/src/linux_reflink.rs
++++ b/src/linux_reflink.rs
+@@ -191,9 +191,27 @@ mod imp {
+ 	/// Not following preserves symlink timestamps instead of mutating the link
+ 	/// target.
+ 	fn set_times_nofollow(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+-		let times = FileTimes::new()
+-			.set_accessed(meta.accessed()?)
+-			.set_modified(meta.modified()?);
+-		fs::set_times_nofollow(path, times)
++		// kawai vendor diff: `std::fs::set_times_nofollow` is nightly-only
++		// (`fs_set_times`); `utimensat` with `AT_SYMLINK_NOFOLLOW` is the stable
++		// equivalent.
++		fn timespec(time: std::time::SystemTime) -> std::io::Result<libc::timespec> {
++			let time = time
++				.duration_since(std::time::UNIX_EPOCH)
++				.map_err(std::io::Error::other)?;
++			Ok(libc::timespec {
++				tv_sec: time.as_secs() as libc::time_t,
++				tv_nsec: time.subsec_nanos() as _,
++			})
++		}
++		use std::os::unix::ffi::OsStrExt as _;
++		let times = [timespec(meta.accessed()?)?, timespec(meta.modified()?)?];
++		let path = std::ffi::CString::new(path.as_os_str().as_bytes())
++			.map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
++		// SAFETY: `path` is NUL-terminated and `times` is a two-element array;
++		// both outlive the call.
++		let rc = unsafe {
++			libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
++		};
++		if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+ 	}
+ }

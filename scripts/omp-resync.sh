@@ -44,7 +44,7 @@ cd "$root"
 . scripts/omp-vendor.lock
 
 # crate:upstream-dir. Order matters only for output; every crate is independent.
-CRATES="omp-edit:edit omp-xfs:xfs omp-ast:ast omp-vfs:vfs omp-diff:diff"
+CRATES="omp-edit:edit omp-xfs:xfs omp-ast:ast omp-vfs:vfs omp-diff:diff omp-iso:iso"
 
 mode="check"
 target_ref=""

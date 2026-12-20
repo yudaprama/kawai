@@ -1,0 +1,43 @@
+diff --git a/src/rcopy.rs b/src/rcopy.rs
+index b354574..9b31d15 100644
+--- a/src/rcopy.rs
++++ b/src/rcopy.rs
+@@ -440,10 +440,36 @@ fn copy_mtime(src: &Path, dst: &Path) {
+ /// times are not mirrored.
+ #[cfg(unix)]
+ fn set_mtime(path: &Path, mtime: std::time::SystemTime) -> std::io::Result<()> {
+-	mtime
++	let mtime = mtime
+ 		.duration_since(std::time::UNIX_EPOCH)
+ 		.map_err(std::io::Error::other)?;
+-	std::fs::set_times_nofollow(path, std::fs::FileTimes::new().set_modified(mtime))
++	// kawai vendor diff: `std::fs::set_times_nofollow` is nightly-only
++	// (`fs_set_times`); `utimensat` with `AT_SYMLINK_NOFOLLOW` is the stable
++	// equivalent. The atime slot is `UTIME_OMIT`, matching the old
++	// `FileTimes` default of leaving it untouched.
++	let times = [
++		libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT as _ },
++		libc::timespec {
++			tv_sec: mtime.as_secs() as libc::time_t,
++			tv_nsec: mtime.subsec_nanos() as _,
++		},
++	];
++	utimensat_nofollow(path, &times)
++}
++
++/// kawai vendor diff: one `utimensat` per path needs no handle, and the
++/// symlink itself is stamped instead of its target.
++#[cfg(unix)]
++fn utimensat_nofollow(path: &Path, times: &[libc::timespec; 2]) -> std::io::Result<()> {
++	use std::os::unix::ffi::OsStrExt as _;
++	let path = std::ffi::CString::new(path.as_os_str().as_bytes())
++		.map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
++	// SAFETY: `path` is NUL-terminated and `times` is a two-element array;
++	// both outlive the call.
++	let rc = unsafe {
++		libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
++	};
++	if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+ }
+ 
+ /// `fs::set_times` opens `path` with just write-attributes access and backup
