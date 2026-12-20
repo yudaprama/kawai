@@ -6020,7 +6020,12 @@ fn ta_value_text(v: &serde_json::Value) -> String {
         return ta_fmt_num(n);
     }
     if let Some(o) = v.as_object() {
-        let parts: Vec<String> = o
+        // Sorted keys make the cell identical whether serde_json runs with its
+        // default BTreeMap or `preserve_order` (which another crate in the
+        // desktop graph enables) — the table must not vary by feature set.
+        let mut entries: Vec<(&String, &serde_json::Value)> = o.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        let parts: Vec<String> = entries
             .iter()
             .map(|(k, x)| format!("{k} {}", x.as_f64().map(ta_fmt_num).unwrap_or_else(|| "—".into())))
             .collect();
@@ -9778,8 +9783,9 @@ mod indicator_summary_tests {
         let table = super::indicator_summary_block(&summaries);
         assert!(table.contains("## Ringkasan Indikator Teknikal"));
         assert!(table.contains("| RSI (14) | 62.31 | Netral |"));
-        // serde_json object iteration is alphabetical (BTreeMap), so the
-        // MACD fields render histogram → macd → signal.
+        // Object fields render in sorted-key order (the renderer sorts), so
+        // MACD reads histogram → macd → signal regardless of serde_json's
+        // feature set.
         assert!(table.contains("| MACD (12,26,9) | histogram 0.6, macd 1.5, signal 0.9 | Bullish |"));
         // lastClose 103.2 above EMA9 101.5 → Bullish; inside the BB bands → Netral.
         assert!(table.contains("| EMA (9) | 101.5 | Bullish |"));
