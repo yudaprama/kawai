@@ -9,14 +9,17 @@ RAM / RTF / quality, and let the numbers decide the STT seam shape
 (`cc_shared_library` vs linking into the existing dylib) and whether
 `moonshine-tiny` must be prepared as a fallback model.
 
-## Assets (all under gitignored `models/omni-spike/` + `models/`)
+## Assets
 
 | Asset | Path | Notes |
 |---|---|---|
-| Model | `models/qwen3_asr_0.6b_5s_i8.litertlm` | HF `litert-community/Qwen3-ASR-0.6B`, 915 MB, i8, **5 s window**, `id` in the language tags, ungated |
-| Clip short | `models/omni-spike/short.wav` | 7.4 s, 16 kHz mono s16 — just past one window |
-| Clip long | `models/omni-spike/long.wav` | 17.8 s, 16 kHz mono s16 — forces sliding windows + merger |
+| Model | downloaded by the workflow | HF `litert-community/Qwen3-ASR-0.6B`, 915 MB, i8, **5 s window**, `id` in the language tags, ungated |
+| Clip short (committed) | `src-tauri/tests/fixtures/omni-spike-short.wav` | 7.4 s, 16 kHz mono s16 — just past one window |
+| Clip long (committed) | `src-tauri/tests/fixtures/omni-spike-long.wav` | 17.8 s, 16 kHz mono s16 — forces sliding windows + merger |
 | Ground truth | below | exactly what macOS `say -v Damayanti` (id_ID) was told |
+
+Local copies of the model + clips stay under gitignored `models/` +
+`models/omni-spike/` for any manual probe with an externally obtained binary.
 
 Clips were synthesized with `say` (Damayanti) and normalized:
 `ffmpeg -i in.aiff -ar 16000 -ac 1 -sample_fmt s16 out.wav` (ASR default is
@@ -28,20 +31,38 @@ Ground truth **short**:
 Ground truth **long**:
 `Cuaca hari ini sangat cerah di Jakarta. Banyak orang keluar untuk berolahraga di pagi hari sebelum kerja. Saya berencana menulis laporan keuangan bulan ini, lalu mengatur jadwal rapat dengan tim pengembangan aplikasi agar proyek selesai tepat waktu.`
 
-## Build (HEAVY — only with explicit OK)
+## Build + run: `.github/workflows/omni-spike.yml` (CI only)
 
-Bazel cache on this machine is warm (18 GB from the LiteRT dylib builds), so
-this should be incremental, not the 15–30 min cold — still an all-core build:
+AGENTS.md's "NEVER run locally" list covers **any bazel build** — no local OK
+overrides it (learned 2026-12-20: a capped local build still pushed load to 20
+and was aborted mid-run). The spike therefore runs ENTIRELY on the runner:
+`omni-spike.yml` (manual `workflow_dispatch` — the `android-smoke.yml`
+precedent for heavy one-off work) bazel-builds `//omni:omni_runner` on
+macos-26 against the repo-wide bazel cache (same key family as `macos-smoke`,
+so only the omni targets compile on top of the cached litert graph), downloads
+the ungated model, runs the measurement matrix, and prints RTF / peak RSS /
+transcripts in the step summary plus a results artifact; `otool -L` of the
+runner is logged for the C-shim design. Nothing local: no build, no model
+download, no run.
+
+Dispatch: `gh workflow run omni-spike.yml` once the commit is on the default
+branch, or from the Actions page. The first dispatch compiles the omni graph
+on the runner — the only heavy step, and it is not this machine's.
+
+Reference build command (what the workflow runs):
 
 ```sh
-cd cognee-litert-lm/vendor/LiteRT-LM && bazel build //omni:omni_runner
+cd cognee-litert-lm/vendor/LiteRT-LM && bazel build //omni:omni_runner --config=macos_arm64 --jobs=6
 # binary: bazel-bin/omni/omni_runner (+ prebuilt/*.so companions on its rpath)
 ```
 
 ## Run + measure
 
-The runner has NO built-in timing output — measure externally. On macOS,
-`/usr/bin/time -l` gives peak RSS (`maximum resident set size`, bytes).
+`omni-spike.yml` executes the matrix below on the runner; the commands are
+kept as the reference (and for any manual re-run against an externally
+obtained binary). The runner has NO built-in timing output — measure
+externally. On macOS, `/usr/bin/time -l` gives peak RSS (`maximum resident
+set size`, bytes).
 
 ```sh
 cd cognee-litert-lm/vendor/LiteRT-LM

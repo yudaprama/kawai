@@ -1,0 +1,132 @@
+# Omni ASR spike (PLAN-omni-spike.md — the Fase 2 gate for `media_caption`).
+#
+# MANUAL DISPATCH ONLY (the android-smoke.yml precedent): a one-off
+# measurement run, never on push. The whole spike executes on the runner —
+# AGENTS.md forbids local bazel builds, so nothing here ever runs on a dev
+# machine. Per dispatch it:
+#   1. bazel-builds //omni:omni_runner on macos-26 against the repo-wide
+#      bazel cache (same key family as ci.yml macos-smoke, so only the omni
+#      targets compile on top of the cached litert graph),
+#   2. downloads the ungated HF model (915 MB),
+#   3. runs the measurement matrix (short/long clip × timestamp|levenshtein
+#      merger × 4|8 threads) with /usr/bin/time -l,
+#   4. writes RTF + peak RSS + transcripts to the step summary and uploads
+#      the raw logs as a run artifact.
+# The numbers decide the STT seam shape (C shim surface) and whether
+# moonshine-tiny must be prepared as the small-RAM fallback.
+name: omni-spike
+
+on:
+  workflow_dispatch:
+
+jobs:
+  spike:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Init submodule (cognee-litert-lm)
+        run: git submodule update --init --recursive cognee-litert-lm
+
+      # Repo-wide bazel cache — same paths + key family as ci.yml macos-smoke
+      # (and release.yml build-macos), so this job starts warm from the
+      # every-push litert build and only compiles the omni targets. NO
+      # restore-keys beyond the family prefix: objects must come from the
+      # same WORKSPACE/.bazelrc generation (same rule as macos-smoke).
+      - name: Mount bazel cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            /private/var/tmp/_bazel_runner
+          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-macos26-arm64-
+
+      - name: Build omni_runner (CI-only bazel build)
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //omni:omni_runner --config=macos_arm64 --jobs=6
+          ls -lh bazel-bin/omni/omni_runner
+          # Dependency layout for the future C-shim design (which dylibs the
+          # runner drags on its rpath — the seam must ship the same set).
+          otool -L bazel-bin/omni/omni_runner | tee "$GITHUB_WORKSPACE/omni_runner.otool.txt"
+
+      - name: Download qwen3-asr model (ungated, ~915 MB)
+        run: |
+          mkdir -p model
+          curl -fL --retry 3 --retry-all-errors --continue-at - -o model/qwen3_asr_0.6b_5s_i8.litertlm \
+            https://huggingface.co/litert-community/Qwen3-ASR-0.6B/resolve/main/qwen3_asr_0.6b_5s_i8.litertlm
+
+      - name: Run measurement matrix
+        run: |
+          set -euo pipefail
+          R="$GITHUB_WORKSPACE/results"; mkdir -p "$R"
+          BIN=cognee-litert-lm/vendor/LiteRT-LM/bazel-bin/omni/omni_runner
+          M="$GITHUB_WORKSPACE/model/qwen3_asr_0.6b_5s_i8.litertlm"
+          F=src-tauri/tests/fixtures
+          run_case() { # name audio threads merger
+            local name="$1" audio="$2" threads="$3" merger="$4"
+            local extra=()
+            [ "$merger" != "timestamp" ] && extra+=(--text_merger_type="$merger")
+            echo "::group::$name (threads=$threads merger=$merger)"
+            /usr/bin/time -l "$BIN" \
+              --model_path="$M" \
+              --audio_path="$audio" \
+              --num_threads="$threads" \
+              --output_path="$R/$name.txt" \
+              "${extra[@]:+${extra[@]}}" 2>&1 | tee "$R/$name.log"
+            echo "::endgroup::"
+          }
+          # First run pays the cold XNNPack compile cache; later runs read it
+          # (cache_dir default /tmp/omni_cache) — that delta is the
+          # first-load cost a user feels on clip #2.
+          run_case short-ts-4t "$F/omni-spike-short.wav" 4 timestamp
+          run_case long-ts-4t  "$F/omni-spike-long.wav"  4 timestamp
+          run_case long-lev-4t "$F/omni-spike-long.wav"  4 levenshtein
+          run_case long-ts-8t  "$F/omni-spike-long.wav"  8 timestamp
+
+      - name: Summarize (wall / RTF / peak RSS / transcripts)
+        if: always()
+        run: |
+          set -euo pipefail
+          R="$GITHUB_WORKSPACE/results"; S="$GITHUB_STEP_SUMMARY"
+          audio_secs() { afinfo "$1" | awk '/estimated duration/ {print $3}'; }
+          SHORT=$(audio_secs src-tauri/tests/fixtures/omni-spike-short.wav)
+          LONG=$(audio_secs src-tauri/tests/fixtures/omni-spike-long.wav)
+          echo "## Omni ASR spike — qwen3-asr-0.6b, macos-26 runner" > "$S"
+          echo >> "$S"
+          echo "| Run | Wall s | Audio s | RTF | Peak RSS MB |" >> "$S"
+          echo "|---|---:|---:|---:|---:|" >> "$S"
+          for spec in "short-ts-4t $SHORT" "long-ts-4t $LONG" "long-lev-4t $LONG" "long-ts-8t $LONG"; do
+            set -- $spec; name="$1"; a="$2"
+            log="$R/$name.log"
+            wall=$(awk '/ real /{print $1; exit}' "$log"); wall=${wall:-NA}
+            rss=$(awk '/maximum resident set size/ {print $1; exit}' "$log"); rss=${rss:-0}
+            rtf=NA
+            if [ "$wall" != "NA" ] && awk "BEGIN{exit !($a > 0)}"; then
+              rtf=$(awk "BEGIN{printf \"%.2f\", $wall/$a}")
+            fi
+            echo "| $name | $wall | $a | $rtf | $((rss/1048576)) |" >> "$S"
+          done
+          echo >> "$S"; echo "### Transcripts" >> "$S"; echo >> "$S"
+          gt_short='Halo, nama saya Damayanti. Saya sedang menguji pengenalan suara bahasa Indonesia di perangkat ini.'
+          gt_long='Cuaca hari ini sangat cerah di Jakarta. Banyak orang keluar untuk berolahraga di pagi hari sebelum kerja. Saya berencana menulis laporan keuangan bulan ini, lalu mengatur jadwal rapat dengan tim pengembangan aplikasi agar proyek selesai tepat waktu.'
+          for spec in "short-ts-4t short" "long-ts-4t long" "long-lev-4t long" "long-ts-8t long"; do
+            set -- $spec; name="$1"; clip="$2"
+            echo "**$name** (ground truth: \`$([ "$clip" = short ] && echo "$gt_short" || echo "$gt_long")\`)" >> "$S"
+            echo '```' >> "$S"; cat "$R/$name.txt" >> "$S" || true; echo '```' >> "$S"; echo >> "$S"
+          done
+          cat "$S"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omni-spike-results
+          path: |
+            results/
+            omni_runner.otool.txt
+          if-no-files-found: warn

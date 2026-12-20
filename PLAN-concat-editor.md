@@ -740,9 +740,11 @@ release.
    Bahasa Indonesia (7,4 s dan 17,8 s, 16 kHz mono + ground truth) siap di
    `models/omni-spike/`, perintah build/run/pengukuran (RAM puncak lewat
    `/usr/bin/time -l`, RTF eksternal — runner tidak mencetak waktu) sudah
-   disematkan. Menunggu OK untuk `bazel build //omni:omni_runner` (cache bazel
-   hangat). Hasilnya menentukan bentuk shim C/`cc_shared_library` dan apakah
-   `moonshine-tiny` perlu disiapkan sebagai fallback.
+   disematkan. Dieksekusi lewat `.github/workflows/omni-spike.yml` (manual
+   dispatch; build bazel hanya di CI — aturan mesin AGENTS.md; fixture klip
+   ter-commit di `src-tauri/tests/fixtures/omni-spike-*.wav`). Hasilnya
+   menentukan bentuk shim C/`cc_shared_library` dan apakah `moonshine-tiny`
+   perlu disiapkan sebagai fallback.
 3. **Konsolidasi** `model-store` + `heavy` job helper + `FrameSource` — baru
    saat consumer kedua (Omni + OCR/TTS) ada.
 4. **Fase 2** (STT via Omni: `media_caption`, SRT/VTT) → **Fase 3**
