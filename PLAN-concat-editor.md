@@ -498,6 +498,15 @@ menunggu consumer kedua agar refactor tidak mendahului fitur:
    `concat-stretch`) — `ffmpeg-the-third` transitif, tanpa subprocess (§5.5).
    Satukan `rgba_to_i420`, WAV stitcher, probe/durasi. Satu dependency
    membayar tiga jalur sekaligus.
+   *Catatan migrasi (dipetakan 2026-12-20, belum dieksekusi):*
+   `knowledge/src/media.rs` BUKAN audio-decode saja — ia juga menyampling
+   frame video (MP4 → JPEG per 5 s) dan segmentasi audio 20 s untuk embedder;
+   `media_codec::decode_audio` hanya menutup jalur audio. Fitur `media`-nya
+   pun independen dari `office` dan BISA di-enable build web, jadi migrasi
+   harus lewat fitur baru pada `knowledge` yang **tidak** di-enable oleh
+   shape web (shell-out tetap fallback di sana) — kalau tidak, FFmpeg bocor
+   ke `kawai-web` dan melanggar aturan lean. Dieksekusi bersama ketika
+   `media-codec` mendapat API sampling frame (kebutuhan shared berikutnya).
 2. **`model-store`** — satu manifest (id, file, bytes, sha256, upstream,
    family) + cache `<data_root>/models` + tulis atomik `.part` → rename.
    Sekarang ada empat pola terpisah: `supertonic::models::ensure_models`,
