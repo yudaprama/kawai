@@ -1,23 +1,32 @@
 # Omni ASR spike (PLAN-omni-spike.md — the Fase 2 gate for `media_caption`).
 #
-# MANUAL DISPATCH ONLY (the android-smoke.yml precedent): a one-off
-# measurement run, never on push. The whole spike executes on the runner —
-# AGENTS.md forbids local bazel builds, so nothing here ever runs on a dev
-# machine. Per dispatch it:
-#   1. bazel-builds //omni:omni_runner on macos-26 against the repo-wide
-#      bazel cache (same key family as ci.yml macos-smoke, so only the omni
-#      targets compile on top of the cached litert graph),
-#   2. downloads the ungated HF model (915 MB),
-#   3. runs the measurement matrix (short/long clip × timestamp|levenshtein
-#      merger × 4|8 threads) with /usr/bin/time -l,
-#   4. writes RTF + peak RSS + transcripts to the step summary and uploads
-#      the raw logs as a run artifact.
-# The numbers decide the STT seam shape (C shim surface) and whether
-# moonshine-tiny must be prepared as the small-RAM fallback.
+# MANUAL DISPATCH ONLY (the android-smoke.yml precedent): never on push, and
+# nothing here ever runs on a dev machine (the AGENTS.md machine-load rule).
+# TWO MODES:
+#   • default — the shim/seam/lane regression gate: bazel-builds //c:litert-lm
+#     + //omni/c:litert-omni on macos-26 (output-base cache, omni-scoped key →
+#     re-runs are a no-op unless the sources moved), then the Rust proof: the
+#     dlopen loader test + media_caption_smoke end-to-end (fixture →
+#     transcript → SRT) with the 915 MB model cached on the runner.
+#   • with_runner=true — ALSO builds //omni:omni_runner and runs the
+#     measurement matrix (short/long × timestamp|levenshtein × 4|8 threads)
+#     with /usr/bin/time -l, summarizing RTF + peak RSS + transcripts. The
+#     engine-numbers mode: run it when the engine surface moves or the model
+#     changes.
 name: omni-spike
 
 on:
   workflow_dispatch:
+    inputs:
+      # The measurement matrix (omni_runner + the merger/thread variants) has
+      # decided Fase 2 and is only needed again when the ENGINE surface moves
+      # (numbers re-baselined). Routine re-runs — a shim/seam/lane regression
+      # gate — skip it: the shim build + media_caption_smoke are the proof.
+      with_runner:
+        default: false
+        description: Also build omni_runner and run the RTF/RSS measurement matrix
+        required: false
+        type: boolean
 
 jobs:
   spike:
@@ -42,19 +51,26 @@ jobs:
       - name: Init submodules (src-tauri compile set + omni)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
-      # Repo-wide bazel cache — same paths + key family as ci.yml macos-smoke
-      # (and release.yml build-macos), so this job starts warm from the
-      # every-push litert build and only compiles the omni targets. NO
-      # restore-keys beyond the family prefix: objects must come from the
-      # same WORKSPACE/.bazelrc generation (same rule as macos-smoke).
-      - name: Mount bazel cache
+      # Bazel output-base cache — paths match ci.yml macos-smoke, but the key
+      # carries an `-omni-` segment ON PURPOSE: actions/cache@v4 skips its
+      # post-job save on an EXACT-key hit, so sharing ci.yml's key verbatim
+      # would restore the litert-only graph and then THROW AWAY every omni
+      # object this job compiles — each dispatch recompiling omni from zero
+      # (that exact trap made the first dispatches slow). The omni segment
+      # makes this job own its entry: first run restores from the ci family
+      # (restore-keys prefix) and saves omni objects; later runs exact-hit on
+      # the omni entry and bazel replays its action cache — the build is
+      # then a no-op unless the shim/engine source moved.
+      - name: Mount bazel cache (omni-scoped entry)
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/bazel
             /private/var/tmp/_bazel_runner
-          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
-          restore-keys: bazel-macos26-arm64-
+          key: bazel-macos26-arm64-omni-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: |
+            bazel-macos26-arm64-omni-
+            bazel-macos26-arm64-
 
       # Rust artifact cache for the seam-proof step (the smoke compiles the
       # src-tauri graph in DEBUG — the inference cost lives in the bazel-built
@@ -63,25 +79,26 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
-      - name: Build omni_runner (CI-only bazel build)
+      # ONE bazel invocation for everything: separate calls restart the
+      # server and repeat the analysis phase (minutes on this graph). The
+      # omni_runner target is only built when the measurement matrix was
+      # requested — the regression gate (shim + smoke) never needs it.
+      - name: Build + stage litert-lm, the litert-omni C shim (and omni_runner with it)
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_arm64"
           cd cognee-litert-lm/vendor/LiteRT-LM
-          bazel build //omni:omni_runner --config=macos_arm64 --jobs=6
-          ls -lh bazel-bin/omni/omni_runner
-          # Dependency layout for the future C-shim design (which dylibs the
-          # runner drags on its rpath — the seam must ship the same set).
-          otool -L bazel-bin/omni/omni_runner | tee "$GITHUB_WORKSPACE/omni_runner.otool.txt"
-
-      # The C-shim seam (omni/c/) — the same target the desktop release stages.
-      # Built here so a shim regression fails THIS run instead of a release.
-      - name: Build + stage the litert-omni C shim
-        run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_17_arm64"
-          cd cognee-litert-lm/vendor/LiteRT-LM
-          bazel build //c:litert-lm //omni/c:litert-omni --config=macos_arm64 --jobs=6
+          TARGETS="//c:litert-lm //omni/c:litert-omni"
+          if [ "${{ inputs.with_runner }}" = "true" ]; then
+            TARGETS="$TARGETS //omni:omni_runner"
+          fi
+          bazel build $TARGETS --config=macos_arm64 --jobs=6
+          if [ "${{ inputs.with_runner }}" = "true" ]; then
+            ls -lh bazel-bin/omni/omni_runner
+            # Dependency layout for the seam design (which dylibs the runner
+            # drags on its rpath — the shim must ship the same set).
+            otool -L bazel-bin/omni/omni_runner | tee "$GITHUB_WORKSPACE/omni_runner.otool.txt"
+          fi
           cd ../..  # cognee-litert-lm/
           mkdir -p native
           cp vendor/LiteRT-LM/bazel-bin/c/liblitert-lm.dylib native/
@@ -118,6 +135,7 @@ jobs:
           cp model/qwen3_asr_0.6b_5s_i8.litertlm ~/.kawai/models/
 
       - name: Run measurement matrix
+        if: inputs.with_runner
         run: |
           set -euo pipefail
           R="$GITHUB_WORKSPACE/results"; mkdir -p "$R"
@@ -158,7 +176,7 @@ jobs:
           cargo run --example media_caption_smoke --features captions
 
       - name: Summarize (wall / RTF / peak RSS / transcripts)
-        if: always()
+        if: always() && inputs.with_runner
         run: |
           set -euo pipefail
           R="$GITHUB_WORKSPACE/results"; S="$GITHUB_STEP_SUMMARY"
