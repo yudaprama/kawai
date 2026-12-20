@@ -1770,6 +1770,22 @@ pub async fn media_isolate(
     logic::media_isolate::isolate(&user_id, request).await
 }
 
+/// Auth RPC: the title lane — words become a transparent PNG through the
+/// vendored concat-text engine (pure-Rust shaping and rasterising).
+///
+/// No web route on purpose: the shipped `kawai-web` shape links no Generator
+/// media lane (`title` is absent from its feature set), so a route would be
+/// dead code — the same deliberate two-wrappers break as `media_edit`.
+#[cfg(feature = "title")]
+#[tauri::command]
+pub async fn media_title(
+    session: State<'_, Session>,
+    request: logic::media_title::TitleOpRequest,
+) -> Result<logic::media_title::TitleOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_title::title(&user_id, request).await
+}
+
 /// Auth streaming op: the captions lane — a Library audio/video file decoded
 /// to 16 kHz mono by the media-edit seam and transcribed on-device by
 /// LiteRT-LM Omni (qwen3-asr) through the `liblitert-omni` C shim. Streams

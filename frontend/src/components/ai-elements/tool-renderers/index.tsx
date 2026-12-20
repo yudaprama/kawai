@@ -49,6 +49,7 @@ import { renderMediaEdit } from "./media-edit";
 import { renderMediaCutout } from "./media-cutout";
 import { renderMediaEnhance } from "./media-enhance";
 import { renderMediaIsolate } from "./media-isolate";
+import { renderMediaTitle } from "./media-title";
 import { renderMediaStoryboard } from "./media-storyboard";
 import {
   renderComputerAction,
@@ -200,6 +201,7 @@ const registry: Record<string, ToolRenderer> = {
   media_cutout: renderMediaCutout,
   media_enhance: renderMediaEnhance,
   media_isolate: renderMediaIsolate,
+  media_title: renderMediaTitle,
   // computer use — the builtin.computer lane (agent-desktop accessibility
   // engines; one view file, two registrations)
   computer_snapshot: renderComputerSnapshot,

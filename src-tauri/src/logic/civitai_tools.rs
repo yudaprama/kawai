@@ -1064,6 +1064,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut isolate) = crate::logic::media_isolate_tools::toolset(user_id) {
         set.merge(&mut isolate);
     }
+    #[cfg(feature = "title")]
+    if let Some(mut title) = crate::logic::media_title_tools::toolset(user_id) {
+        set.merge(&mut title);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1185,6 +1189,11 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut isolate = crate::logic::media_isolate_tools::catalog_toolset();
         set.merge(&mut isolate);
+    }
+    #[cfg(feature = "title")]
+    {
+        let mut title = crate::logic::media_title_tools::catalog_toolset();
+        set.merge(&mut title);
     }
     set
 }

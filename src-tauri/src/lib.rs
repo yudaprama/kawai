@@ -248,6 +248,10 @@ pub fn run() {
         commands::media_enhance,
         #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
         commands::media_isolate,
+        // The title lane — words to a transparent PNG, pure Rust; the
+        // feature is what links the engine.
+        #[cfg(feature = "title")]
+        commands::media_title,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

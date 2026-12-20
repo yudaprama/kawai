@@ -35,6 +35,7 @@ import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-e
 import { renderMediaCutout } from "@/components/ai-elements/tool-renderers/media-cutout";
 import { renderMediaEnhance } from "@/components/ai-elements/tool-renderers/media-enhance";
 import { renderMediaIsolate } from "@/components/ai-elements/tool-renderers/media-isolate";
+import { renderMediaTitle } from "@/components/ai-elements/tool-renderers/media-title";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -1140,6 +1141,49 @@ describe("dispatch gate: media_isolate claims its stems", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaIsolate({ kind: "media_cutout", fileId: "doc_x" })).toBeNull();
     expect(renderMediaIsolate({ kind: "media_isolate" })).toBeNull();
+  });
+});
+
+/** `media_title` envelope, verbatim from
+ * `src-tauri/examples/media_title_smoke.rs` (the title lane: words painted by
+ * the vendored concat-text engine into a transparent PNG in the Library; the
+ * canvas is the frame unless ink grows it, which `overscan` reports). */
+const MEDIA_TITLE_OK = {
+  kind: "media_title",
+  lane: "text",
+  engine: "concat-text",
+  fileId: "f97791903339900000-0000",
+  fileName: "Judul Besar.png",
+  sizeBytes: 39085,
+  width: 1280,
+  height: 720,
+  overscan: 1,
+  blockWidth: 388,
+  blockHeight: 94,
+  elapsedMs: 267,
+  note: "Judul “Judul Besar” tersimpan di Library — kawai-file://f97791903339900000-0000",
+};
+
+describe("dispatch gate: media_title claims its painted words", () => {
+  it("renders the title card with its facts", () => {
+    const node = renderStepReport("media_title", JSON.stringify(MEDIA_TITLE_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Judul Besar.png");
+    expect(markup).toContain("1,280×720");
+    expect(markup).toContain("blok 388×94");
+    expect(markup).toContain("38 KB");
+    expect(markup).toContain("267 ms");
+    expect(markup).toContain("tersimpan di Library");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_title", MEDIA_TITLE_OK)).not.toBeNull();
+    expect(renderMediaTitle(MEDIA_TITLE_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaTitle({ kind: "media_cutout", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaTitle({ kind: "media_title" })).toBeNull();
   });
 });
 

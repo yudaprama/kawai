@@ -227,6 +227,9 @@ ocr-rs = { path = "../rust-paddle-ocr", optional = true }
 # STFT/iSTFT for the isolate lane (`logic/media_isolate.rs`): Spleeter's
 # overlap-add around the two MNN U-Nets. Pure Rust (rustfft under the hood).
 realfft = { version = "3", optional = true }
+# Title rasterisation (`logic/media_title.rs`): the vendored concat-text
+# engine (shaping, UAX#14 wrap, bidi, tiny-skia) — pure Rust, no model.
+media-title = { path = "../crates/engines/media-title", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -411,6 +414,12 @@ media-edit = ["dep:media-codec"]
 # download. `media_isolate` (Spleeter) rides this feature AND `media-edit`
 # (it decodes audio through the media-codec FFmpeg seam).
 vision-ai = ["dep:ocr-rs", "dep:realfft"]
+# The title lane (`logic/media_title.rs` + the `media_title` agent tool):
+# words become a transparent PNG through the vendored concat-text engine —
+# shaping, wrapping, bidi, rasterising, all on-device, no model, no network.
+# Desktop-only at runtime (`supported()` answers false in a web-bearing
+# process); embedded display faces ride the binary.
+title = ["dep:media-title"]
 # Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
 # liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
 # Desktop-only at runtime (`logic::media_caption::supported`); the litert-omni
@@ -444,7 +453,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go

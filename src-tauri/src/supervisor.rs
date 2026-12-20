@@ -2312,6 +2312,8 @@ fn plan_core_tools() -> Vec<&'static str> {
     tools.push(crate::logic::media_enhance_tools::ENHANCE_TOOL);
     #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
     tools.push(crate::logic::media_isolate_tools::ISOLATE_TOOL);
+    #[cfg(feature = "title")]
+    tools.push(crate::logic::media_title_tools::TITLE_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry

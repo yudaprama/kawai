@@ -833,6 +833,16 @@ pub mod media_enhance_tools;
 pub mod media_isolate;
 #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
 pub mod media_isolate_tools;
+// The title lane: words become a transparent PNG through the vendored
+// concat-text engine (rustybuzz shaping, UAX#14 wrapping, bidi runs,
+// tiny-skia rasterising) — pure Rust, no model, no network, the display faces
+// ride the binary. Desktop-only at RUNTIME (`supported()`); the `title`
+// feature is what links the engine, and a web-bearing process never offers
+// the lane.
+#[cfg(feature = "title")]
+pub mod media_title;
+#[cfg(feature = "title")]
+pub mod media_title_tools;
 // The computer-use lane of the agent tier: the vendored agent-desktop
 // accessibility engines in-process — desktop apps read as JSON snapshots with
 // actionable refs, clicked/typed/verified by the agent. Desktop-only at
