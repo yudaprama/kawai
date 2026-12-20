@@ -1534,5 +1534,18 @@
       "unreadable": "Balance couldn't be read — try again ({{error}})",
       "exhausted": "Out of tokens — top up via Top Up"
     }
+  },
+  "captionsGenerator": {
+    "title": "Transcription (captions)",
+    "hint": "Turn speech in a Library clip into a transcript + SRT subtitles with the on-device engine (qwen3-asr). No cloud. First model download ~915 MB.",
+    "pickFile": "Pick an audio/video file",
+    "language": "Language (BCP-47)",
+    "none": "None",
+    "run": "Transcribe",
+    "stop": "Stop",
+    "downloading": "Downloading model…",
+    "partial": "partial transcript",
+    "modelMissing": "The qwen3-asr model is not on disk yet (~915 MB) — press Transcribe to download it once; it persists after that.",
+    "modelBadge": "~915 MB model"
   }
 }

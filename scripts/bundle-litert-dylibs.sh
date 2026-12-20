@@ -42,6 +42,15 @@ if [ ! -d "$PREBUILT_DIR" ]; then
   exit 1
 fi
 
+# The captions-seam dylib (//omni/c:litert-omni) is OPTIONAL here: the app
+# dlopens it at runtime and turns the lane off when it is absent. When it is
+# staged (CI does; a dev machine can), fix its bazel-relative install name so
+# bundling and rpath resolution behave like the main library's.
+if [ -f "$NATIVE_DIR/liblitert-omni.dylib" ]; then
+  echo "→ Fixing install name for liblitert-omni.dylib (captions seam)..."
+  install_name_tool -id @rpath/liblitert-omni.dylib "$NATIVE_DIR/liblitert-omni.dylib"
+fi
+
 echo "→ Copying companion dylibs from prebuilt/ into native/..."
 shopt -s nullglob
 companions=("$PREBUILT_DIR"/*.dylib)

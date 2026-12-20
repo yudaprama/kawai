@@ -148,7 +148,7 @@ wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
 | Multi-track timeline, undo, project file | ❌ (hanya storyboard JSON/manifest) | 5 |
 | Trim/split/merge/ripple, speed ramp | ❌ | 1 |
 | Transisi/efek (100+ shader) | ❌ | 5 |
-| Auto-caption (Qwen3-ASR via LiteRT-LM Omni) | ❌ | 2 |
+| Auto-caption (Qwen3-ASR via LiteRT-LM Omni) | ✅ (`media_caption`, desktop release) | 2 |
 | Voice isolation, enhance/upscale, denoise | ❌ | 3 |
 | Background removal / chroma key / mask | ❌ | 3 |
 | TTS multi-voice | ✅ (`speech_synthesize`, Supertonic MNN) | — |
@@ -247,6 +247,22 @@ graph bazel LiteRT-LM yang sama.
   system context**. Bias istilah proyek/kode alfanumerik = post-processing di
   sisi kawai (collapse pengulangan beruntun; seam antar jendela sudah
   ditangani engine).
+
+**Status: ✅ selesai (2026-12-20, slice desktop).** Shim C ada di fork
+(`omni/c/`, target `//omni/c:litert-omni`, ABI `litert_omni_asr_run` dengan
+progress callback yang sekaligus jadi jalur batal); Rust mem-*dlopen* dylib
+saat runtime (`local_llm::omni`, fitur `omni` di `cognee-litert-lm`, tanpa
+dependency link-time — dylib yang tidak ter-staging hanya mematikan lane,
+bukan mematikan app). Op `media_caption` (streaming, Tauri-only) mengunduh
+bundel 915 MB saat pemakaian pertama, mengalirkan partial per jendela, dan
+membawa `timingsEstimated: true` — seam mengembalikan teks polos, jadi segmen
+SRT dialokasikan proporsional terhadap durasi. SRT (+ VTT opsional) masuk
+office Library (`srt`/`vtt`). Tool + view di kedua registry (coverage-gated);
+section Captions di panel Generator. `captions` masuk `release-desktop`
+saja — TIDAK di set dev (dylib butuh bazel) dan TIDAK di `release-android`
+sampai port FFmpeg statis (§7.1). Bukti: `omni-spike.yml` (dispatch manual)
+membangun shim, menjalankan matriks ukur, lalu `media_caption_smoke`
+(fixture → transkrip → SRT) end-to-end.
 - **Spike sebelum coding (§8.3 #2):** build + run + pengukuran terdokumentasi
   di [PLAN-omni-spike.md](PLAN-omni-spike.md) (fixture dan klip uji sudah siap).
 
@@ -721,7 +737,7 @@ release.
 
 ### 8.3 Urutan setelah slice hijau
 
-1. **Fase 1 diperdalam** (speed/preserve-pitch `concat-stretch`, audio
+1. **Fase 1 diperdalam — ✅ selesai.** (speed/preserve-pitch `concat-stretch`, audio
    gain/fade, mixer audio multi-bus, preview audio) + form UI. Form edit ada di
    `frontend/src/features/generator/edit-generator.tsx` (seksi collapsible di
    lane video) dan mengirim `media_edit` langsung — klip berurutan (still:
@@ -733,23 +749,25 @@ release.
    dan tombol Preview audio (`audioOnly` → campuran saja ke WAV, lewat
    `media_codec::mix_audio`), lalu menampilkan hasil lewat view registry yang
    sama (`media-edit.tsx` memilih `<video>` atau `<audio>` menurut
-   `audioOnly`). Berikutnya: spike Omni (item 2) sebagai pembuka Fase 2.
-2. **Spike Omni (sebelum menulis seam STT).** Siap dan terdokumentasi di
-   [PLAN-omni-spike.md](PLAN-omni-spike.md): fixture
-   `qwen3_asr_0.6b_5s_i8.litertlm` (915 MB) sudah di `models/`, klip uji
-   Bahasa Indonesia (7,4 s dan 17,8 s, 16 kHz mono + ground truth) siap di
-   `models/omni-spike/`, perintah build/run/pengukuran (RAM puncak lewat
-   `/usr/bin/time -l`, RTF eksternal — runner tidak mencetak waktu) sudah
-   disematkan. Dieksekusi lewat `.github/workflows/omni-spike.yml` (manual
-   dispatch; build bazel hanya di CI — aturan mesin AGENTS.md; fixture klip
-   ter-commit di `src-tauri/tests/fixtures/omni-spike-*.wav`). Hasilnya
-   menentukan bentuk shim C/`cc_shared_library` dan apakah `moonshine-tiny`
-   perlu disiapkan sebagai fallback.
+    `audioOnly`). Berikutnya: spike Omni (item 2) sebagai pembuka Fase 2.
+2. **Spike Omni — ✅ dieksekusi; Fase 2 ikut mendarat di dispatch yang sama.**
+   Matriks ukur berjalan di `omni-spike.yml` (dispatch manual; build bazel
+   hanya di CI — aturan mesin AGENTS.md; fixture klip ter-commit di
+   `src-tauri/tests/fixtures/omni-spike-*.wav`): bazel-build
+   `//omni:omni_runner` + `//omni/c:litert-omni`, unduh model 915 MB
+   (ter-cache antar dispatch), jalankan matriks short/long ×
+   timestamp/levenshtein × 4/8 thread, lalu bukti seam Rust — uji loader
+   dlopen + `media_caption_smoke` (fixture → transkrip → SRT) end-to-end.
+   Run pertama gagal di init submodule (fork LiteRT-LM privat butuh
+   `RELEASE_TOKEN` + `insteadOf` — diperbaiki di workflow). Angka
+   RTF/RAM/WER + pilihan merger dianotasi di
+   [PLAN-omni-spike.md](PLAN-omni-spike.md). Seam + lane: lihat status
+   Fase 2 (§3) — shim `omni/c/`, binding dlopen, op `media_caption`, tool,
+   view, section panel, staging release per platform.
 3. **Konsolidasi** `model-store` + `heavy` job helper + `FrameSource` — baru
    saat consumer kedua (Omni + OCR/TTS) ada.
-4. **Fase 2** (STT via Omni: `media_caption`, SRT/VTT) → **Fase 3**
-   (`concat-vision` tanpa `infer` + model `.mnn` lewat MNN; spike konversi
-   model di awal fase) → **Fase 4** (`concat-text`).
+4. **Fase 3** (`concat-vision` tanpa `infer` + model `.mnn` lewat MNN; spike
+   konversi model di awal fase) → **Fase 4** (`concat-text`).
 5. **Fase 5** (timeline + GPU) hanya bila user meminta eksplisit; Fase 6
    opsional.
 

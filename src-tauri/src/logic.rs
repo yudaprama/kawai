@@ -796,6 +796,14 @@ pub mod rootcause_tools;
 pub mod media_edit;
 #[cfg(feature = "media-edit")]
 pub mod media_edit_tools;
+// The captions lane of the Generator panel: Library audio/video decoded to
+// 16 kHz mono by the media-edit seam, transcribed on-device by LiteRT-LM Omni
+// (qwen3-asr) through the liblitert-omni C shim. Desktop-only at RUNTIME
+// (`supported()`); the feature is what LINKS the omni dylib.
+#[cfg(feature = "captions")]
+pub mod media_caption;
+#[cfg(feature = "captions")]
+pub mod media_caption_tools;
 // The computer-use lane of the agent tier: the vendored agent-desktop
 // accessibility engines in-process — desktop apps read as JSON snapshots with
 // actionable refs, clicked/typed/verified by the agent. Desktop-only at

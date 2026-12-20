@@ -235,6 +235,10 @@ pub fn run() {
         commands::bonedry_animate,
         #[cfg(feature = "media-edit")]
         commands::media_edit,
+        #[cfg(feature = "captions")]
+        commands::media_caption,
+        #[cfg(feature = "captions")]
+        commands::media_caption_model_status,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

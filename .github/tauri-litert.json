@@ -4,6 +4,7 @@
     "macOS": {
       "files": {
         "Frameworks/liblitert-lm.dylib": "../cognee-litert-lm/native/liblitert-lm.dylib",
+        "Frameworks/liblitert-omni.dylib": "../cognee-litert-lm/native/liblitert-omni.dylib",
         "Frameworks/libGemmaModelConstraintProvider.dylib": "../cognee-litert-lm/native/libGemmaModelConstraintProvider.dylib",
         "Frameworks/libwebgpu_dawn.dylib": "../cognee-litert-lm/native/libwebgpu_dawn.dylib"
       }
@@ -12,6 +13,7 @@
       "deb": {
         "files": {
           "/usr/lib/liblitert-lm.so": "../cognee-litert-lm/native/liblitert-lm.so",
+          "/usr/lib/liblitert-omni.so": "../cognee-litert-lm/native/liblitert-omni.so",
           "/usr/lib/libGemmaModelConstraintProvider.so": "../cognee-litert-lm/native/libGemmaModelConstraintProvider.so",
           "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so"
         }
@@ -19,6 +21,7 @@
       "appimage": {
         "files": {
           "/usr/lib/liblitert-lm.so": "../cognee-litert-lm/native/liblitert-lm.so",
+          "/usr/lib/liblitert-omni.so": "../cognee-litert-lm/native/liblitert-omni.so",
           "/usr/lib/libGemmaModelConstraintProvider.so": "../cognee-litert-lm/native/libGemmaModelConstraintProvider.so",
           "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so"
         }

@@ -57,6 +57,7 @@ import {
   ToggleRow,
 } from "./generator-shell";
 import { EcoFormLead, ModelChoiceChips, ResultsGrid, ResultsPaneHeader, useGeneratorResultsPane } from "./shared";
+import { CaptionsSection } from "./captions-generator";
 import { EditSection } from "./edit-generator";
 import type { VideoGenParams } from "@/generated/api-types";
 import type { SavedVideo, VideoStatusView, VideoTemplatePreset } from "@/lib/api";
@@ -664,6 +665,8 @@ export function VideoGenerator() {
     <div className="flex flex-col gap-3 p-3">
       {/* Local trim/join over Library clips (the in-process FFmpeg lane). */}
       <EditSection />
+      {/* Local captions over Library audio/video (the on-device Omni lane). */}
+      <CaptionsSection />
       <EcoFormLead
         configured={configured}
         ecoGroups={ecoGroups}

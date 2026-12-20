@@ -29,6 +29,7 @@ import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speec
 import { renderMedia3d } from "@/components/ai-elements/tool-renderers/media-3d";
 import { renderMediaStoryboard } from "@/components/ai-elements/tool-renderers/media-storyboard";
 import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-video";
+import { renderMediaCaptions } from "@/components/ai-elements/tool-renderers/media-captions";
 import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
@@ -1003,6 +1004,51 @@ describe("dispatch gate: media_edit claims its edited clip", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaEdit({ kind: "media_video", fileId: "doc_x" })).toBeNull();
     expect(renderMediaEdit({ kind: "media_edit" })).toBeNull();
+  });
+});
+
+/** `media_captions` envelope, verbatim from
+ * `src-tauri/src/logic/media_caption_tools.rs` (the captions lane: a Library
+ * clip transcribed on-device by LiteRT-LM Omni, the SRT landed in the
+ * Library; segment times are proportional estimates). */
+const MEDIA_CAPTIONS_OK = {
+  kind: "media_captions",
+  engine: "litert-omni",
+  text: "Halo, nama saya Damayanti. Saya sedang menguji pengenalan suara bahasa Indonesia di perangkat ini.",
+  segments: [
+    { start: 0, end: 4.1, text: "Halo, nama saya Damayanti." },
+    { start: 4.1, end: 7.4, text: "Saya sedang menguji pengenalan suara bahasa Indonesia di perangkat ini." },
+  ],
+  durationSecs: 7.4,
+  language: "id",
+  srtFileId: "doc_srt",
+  vttFileId: null,
+  timingsEstimated: true,
+  elapsedMs: 2345,
+  note: "Transkrip 7.4 detik dalam 2 segmen — penanda waktu SRT/VTT diestimasi proporsional.",
+};
+
+describe("dispatch gate: media_caption claims its transcript", () => {
+  it("renders the transcript card with its segments and run facts", () => {
+    const node = renderStepReport("media_caption", JSON.stringify(MEDIA_CAPTIONS_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("Damayanti");
+    expect(markup).toContain("menguji pengenalan suara");
+    expect(markup).toContain("7.4s");
+    expect(markup).toContain("2 segmen");
+    expect(markup).toContain("taksiran waktu");
+    expect(markup).toContain("0s–4.1s");
+    expect(markup).toContain("Subtitel SRT di Library");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_caption", MEDIA_CAPTIONS_OK)).not.toBeNull();
+    expect(renderMediaCaptions(MEDIA_CAPTIONS_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaCaptions({ kind: "media_edit", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaCaptions({ kind: "media_captions" })).toBeNull();
   });
 });
 /** `media_3d_model` envelope, verbatim from `src-tauri/src/logic/sculta_tools.rs`

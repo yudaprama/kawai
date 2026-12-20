@@ -1718,6 +1718,37 @@ pub async fn media_edit(
     let user_id = session_user_id(&session)?;
     logic::media_edit::edit(&user_id, request).await
 }
+/// Auth streaming op: the captions lane — a Library audio/video file decoded
+/// to 16 kHz mono by the media-edit seam and transcribed on-device by
+/// LiteRT-LM Omni (qwen3-asr) through the `liblitert-omni` C shim. Streams
+/// model-download progress and live partials; `cancel_stream` stops it at the
+/// next window boundary (the engine has no mid-window interrupt).
+///
+/// No web route on purpose: the shipped `kawai-web` shape compiles no
+/// captions (the feature is absent from its feature set), so a route would be
+/// dead code — the same deliberate two-wrappers break as `media_edit`.
+#[cfg(feature = "captions")]
+#[tauri::command]
+pub async fn media_caption(
+    stream_id: String,
+    session: State<'_, Session>,
+    request: logic::media_caption::CaptionRequest,
+    on_event: Channel<logic::media_caption::MediaCaptionEvent>,
+    registry: State<'_, StreamRegistry>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let token = CancellationToken::new();
+    let stream = logic::media_caption::caption_stream(&user_id, request, token.clone());
+    run_streaming(stream_id, on_event, &registry, stream, Some(token), "captioning audio").await
+}
+
+/// Auth RPC: captions-lane gates in one answer — whether this build captions
+/// at all and whether the ASR model bundle is already on disk.
+#[cfg(feature = "captions")]
+#[tauri::command]
+pub fn media_caption_model_status() -> logic::media_caption::ModelStatus {
+    logic::media_caption::model_status()
+}
 
 /// ── App self-update (Android builds; sideload + Play channels) ─────────────
 /// Public ops — the check runs at launch, possibly before sign-in (same as

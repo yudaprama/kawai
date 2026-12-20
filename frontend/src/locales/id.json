@@ -1532,5 +1532,18 @@
       "unreadable": "Saldo tidak terbaca — coba lagi ({{error}})",
       "exhausted": "Token habis — isi ulang lewat Top Up"
     }
+  },
+  "captionsGenerator": {
+    "title": "Transkripsi (captions)",
+    "hint": "Ubah suara di klip Library jadi transkrip + subtitel SRT dengan engine lokal (qwen3-asr). Tanpa cloud. Unduhan model pertama ±915 MB.",
+    "pickFile": "Pilih file audio/video",
+    "language": "Bahasa (BCP-47)",
+    "none": "Tidak ada",
+    "run": "Transkripsi",
+    "stop": "Berhenti",
+    "downloading": "Mengunduh model…",
+    "partial": "transkrip sementara",
+    "modelMissing": "Model qwen3-asr belum ada (~915 MB) — tekan Transkripsi untuk mengunduhnya sekali, lalu tersimpan.",
+    "modelBadge": "model ±915 MB"
   }
 }

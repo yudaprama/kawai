@@ -114,25 +114,30 @@ wording); a real Levenshtein scorer only if the eyeball verdict is borderline.
    `--cache_dir` default `/tmp/omni_cache`): warm-start latency is what a
    user feels on the second clip.
 
-## Shim scoping (learned during prep — current facts)
+## Shim scoping — LANDED (`omni/c/`, 2026-12-20)
 
-- The existing C API (`c/`) does NOT expose Omni — it binds only the
-  Conversation API. A kawai seam needs a new C shim over the C++ surface,
-  shipped through `cognee-litert-lm` (its own `cc_shared_library`/dylib or an
-  extension of the existing liblitert-lm build).
-- The session pipeline a shim wraps:
-  `AudioSource` → `AudioPreprocessor` → `LiteRtSpeechRecognizer` →
-  `TokenizerDetokenizer` → `TextMerger`, assembled by
-  `asr::AsrSessionFactory` into a `MultiStagedSession`
-  (`omni/speech2text/asr_session.h`). The runner proves the whole chain works
-  from a WAV file + flags — the shim's job is exactly that, minus argv.
-- Runner flags the shim must cover: `--backend`, `--num_threads`,
+- The seam EXISTS: `omni/c/` in the LiteRT-LM fork, bazel target
+  `//omni/c:litert-omni` — a `cc_binary(linkshared)` beside `//c:litert-lm`
+  that links `//omni:omni_engine` + the alwayslinked qwen3-asr registration
+  and exports ONLY the `litert_omni_*` C ABI
+  (`litert_omni_asr_run` — whole-clip PCM in, transcript out, with a progress
+  callback that doubles as the cancel path — plus `litert_omni_free`,
+  `litert_omni_last_error`, `litert_omni_version_string`). Export control
+  mirrors `c/BUILD`: `-exported_symbol` on Apple, `LITERT_OMNI_C_API_1.0`
+  version script + `-soname=liblitert-omni.so` on Linux/Android.
+- The Rust side (`cognee-litert-lm` feature `omni` → `local_llm::omni`)
+  dlopens the dylib at runtime — NO load-time dependency anywhere, so an
+  unstaged dylib only turns the captions lane off (`LITERT_OMNI_LIB_DIR` is
+  the dev search hint; the release bundles stage it beside liblitert-lm).
+- The shim drives the same pipeline the runner proves
+  (`AudioSource` → `AudioPreprocessor` → `LiteRtSpeechRecognizer` →
+  `TokenizerDetokenizer` → `TextMerger`): metadata + 1-second PCM chunks →
+  drain → flush, the runner's semantics minus argv.
+- Runner flags the shim covers as struct fields: `--backend`, `--num_threads`,
   `--overlap_ratio` (default 0.4), `--text_merger_type`
-  (`timestamp`|`levenshtein`), `--cache_dir`; input `--audio_path`, output
-  `--output_path` (`.txt` for ASR).
-- ASR defaults to 16 kHz input; kawai's side already normalizes
-  (`knowledge/src/media.rs` shells to OS ffmpeg for this today — Fase 2 should
-  reuse or replace that seam per §5.3).
+  (`timestamp`|`levenshtein`), `--cache_dir`, `language`.
+- 16 kHz input: kawai's side normalizes through the media-edit FFmpeg seam
+  (`media_codec::decode_audio(path, 16000, 1)` — in-process, no shell-out).
 
 ## Next after the numbers
 

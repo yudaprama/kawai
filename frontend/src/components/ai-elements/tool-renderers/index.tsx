@@ -44,6 +44,7 @@ import { renderMediaVector } from "./media-vector";
 import { renderMediaWorld } from "./media-world";
 import { renderMediaRig } from "./media-rig";
 import { renderMediaVideo } from "./media-video";
+import { renderMediaCaptions } from "./media-captions";
 import { renderMediaEdit } from "./media-edit";
 import { renderMediaStoryboard } from "./media-storyboard";
 import {
@@ -191,6 +192,7 @@ const registry: Record<string, ToolRenderer> = {
   media_storyboard: renderMediaStoryboard,
   media_video_render: renderMediaVideo,
   media_edit: renderMediaEdit,
+  media_caption: renderMediaCaptions,
   // computer use — the builtin.computer lane (agent-desktop accessibility
   // engines; one view file, two registrations)
   computer_snapshot: renderComputerSnapshot,

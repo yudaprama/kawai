@@ -22,9 +22,18 @@ on:
 jobs:
   spike:
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
+      # RELEASE_TOKEN + insteadOf: the nested LiteRT-LM submodule is the
+      # PRIVATE fork — the default GITHUB_TOKEN cannot clone it (this exact
+      # gap failed the first dispatch).
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Init submodule (cognee-litert-lm)
         run: git submodule update --init --recursive cognee-litert-lm
@@ -43,6 +52,13 @@ jobs:
           key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
           restore-keys: bazel-macos26-arm64-
 
+      # Rust artifact cache for the seam-proof step (the smoke compiles the
+      # src-tauri graph in DEBUG — the inference cost lives in the bazel-built
+      # C dylib, so the debug glue is enough and much cheaper to build).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
       - name: Build omni_runner (CI-only bazel build)
         run: |
           set -euo pipefail
@@ -54,11 +70,48 @@ jobs:
           # runner drags on its rpath — the seam must ship the same set).
           otool -L bazel-bin/omni/omni_runner | tee "$GITHUB_WORKSPACE/omni_runner.otool.txt"
 
+      # The C-shim seam (omni/c/) — the same target the desktop release stages.
+      # Built here so a shim regression fails THIS run instead of a release.
+      - name: Build + stage the litert-omni C shim
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm //omni/c:litert-omni --config=macos_arm64 --jobs=6
+          cd ../..  # cognee-litert-lm/
+          mkdir -p native
+          cp vendor/LiteRT-LM/bazel-bin/c/liblitert-lm.dylib native/
+          cp vendor/LiteRT-LM/bazel-bin/omni/c/liblitert-omni.dylib native/
+          install_name_tool -id @rpath/liblitert-lm.dylib native/liblitert-lm.dylib
+          install_name_tool -id @rpath/liblitert-omni.dylib native/liblitert-omni.dylib
+          # Companions + rpath + ad-hoc codesign for everything in native/.
+          bash ../scripts/bundle-litert-dylibs.sh
+          # The shim must export ONLY the C ABI (the version script contract).
+          echo "::group::litert-omni exports"
+          nm -gU native/liblitert-omni.dylib
+          echo "::endgroup::"
+          otool -L native/liblitert-omni.dylib | tee "$GITHUB_WORKSPACE/litert-omni.otool.txt"
+
+      # The Rust side end-to-end: the dlopen loader resolves the shim, and the
+      # captions lane transcribes the committed Indonesian fixture through
+      # tool → decode → engine → SRT. Downloads the model if the cache missed.
+
+      # The 915 MB bundle is immutable upstream — cache it across dispatches.
+      - name: Mount model cache
+        uses: actions/cache@v4
+        with:
+          path: model
+          key: omni-model-qwen3-asr-0.6b-i8
+
       - name: Download qwen3-asr model (ungated, ~915 MB)
         run: |
           mkdir -p model
           curl -fL --retry 3 --retry-all-errors --continue-at - -o model/qwen3_asr_0.6b_5s_i8.litertlm \
             https://huggingface.co/litert-community/Qwen3-ASR-0.6B/resolve/main/qwen3_asr_0.6b_5s_i8.litertlm
+          # The smoke resolves models through kawai_paths::find_model — put
+          # the bundle where the app's own store lives.
+          mkdir -p ~/.kawai/models
+          cp model/qwen3_asr_0.6b_5s_i8.litertlm ~/.kawai/models/
 
       - name: Run measurement matrix
         run: |
@@ -87,6 +140,18 @@ jobs:
           run_case long-ts-4t  "$F/omni-spike-long.wav"  4 timestamp
           run_case long-lev-4t "$F/omni-spike-long.wav"  4 levenshtein
           run_case long-ts-8t  "$F/omni-spike-long.wav"  8 timestamp
+
+      - name: Rust seam proof (loader + media_caption_smoke)
+        run: |
+          set -euo pipefail
+          NATIVE="$PWD/cognee-litert-lm/native"
+          export LITERT_LM_LIB_DIR="$NATIVE"
+          export LITERT_OMNI_LIB_DIR="$NATIVE"
+          export RUSTFLAGS="-C link-arg=-Wl,-rpath,$NATIVE"
+          cd cognee-litert-lm
+          cargo test --features omni --lib
+          cd ../src-tauri
+          cargo run --example media_caption_smoke --features captions
 
       - name: Summarize (wall / RTF / peak RSS / transcripts)
         if: always()

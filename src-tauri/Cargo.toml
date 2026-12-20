@@ -395,6 +395,11 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
 # answers at runtime on top of the feature.
 media-edit = ["dep:media-codec"]
+# Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
+# liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
+# Desktop-only at runtime (`logic::media_caption::supported`); the litert-omni
+# dylib must be staged beside liblitert-lm (bundle-litert-dylibs.sh / CI).
+captions = ["media-edit", "litert", "local-llm/omni"]
 # Computer use (`logic/computer.rs` + the `computer_*` agent tools): the
 # vendored agent-desktop accessibility engines, in-process on a dedicated
 # adapter thread. Desktop-only — the adapter crates exist only for
@@ -423,7 +428,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "computer"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -593,6 +598,15 @@ name = "media_edit_smoke"
 # overlay → MP4 (video AND audio probed back), then trim + concat of it, then
 # the refusal contracts. Links FFmpeg through media-codec (no sidecar).
 required-features = ["media-edit"]
+
+[[example]]
+name = "media_caption_smoke"
+# Real path for the captions tool: toolset merge → media_caption → 16 kHz mono
+# decode through the FFmpeg seam → LiteRT-LM Omni (qwen3-asr) → transcript +
+# SRT in the Library, checked against the fixture's ground truth. Needs the
+# liblitert-omni dylib staged (CI's omni-spike builds it) and the model bundle
+# (downloaded on first use).
+required-features = ["captions"]
 
 [[example]]
 name = "turn_log_report"
