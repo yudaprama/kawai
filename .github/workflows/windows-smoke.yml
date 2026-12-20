@@ -132,8 +132,8 @@ jobs:
             cp "$BZ_BIN/c/litert-lm.lib" ../../native/litert-lm.lib
           fi
           # Companion DLLs are load-time dependencies of litert-lm.dll (e.g.
-          # libGemmaModelConstraintProvider.dll); stage them next to the main
-          # DLL so PATH-based loading resolves them.
+          # webgpu_dawn.dll); stage them next to the main DLL so PATH-based
+          # loading resolves them.
           cp prebuilt/windows_x86_64/*.dll ../../native/
 
       # tauri_build validates bundle.resources at compile time, and

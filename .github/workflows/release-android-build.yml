@@ -106,7 +106,7 @@ jobs:
       - name: Verify LiteRT-LM Android library
         run: |
           set -euo pipefail
-          library=cognee-litert-lm/vendor/LiteRT-LM/prebuilt/android_arm64/libGemmaModelConstraintProvider.so
+          library=cognee-litert-lm/vendor/LiteRT-LM/prebuilt/android_arm64/libwebgpu_dawn.so
           test -s "$library"
           if [ "$(wc -c < "$library")" -le 1000000 ]; then
             echo "::error::$library is unexpectedly small; Git LFS content was not fetched."

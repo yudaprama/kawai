@@ -796,9 +796,9 @@ jobs:
           bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
           mkdir -p ../../native
           cp bazel-bin/c/liblitert-lm.so ../../native/
-          # Companion libraries are loaded at engine creation (dlopen of e.g.
-          # libGemmaModelConstraintProvider.so); stage them next to the main
-          # .so so LD_LIBRARY_PATH=<native> resolves them.
+          # Companion libraries are load-time dependencies of the engine
+          # (libwebgpu_dawn.so); stage them next to the main .so so
+          # LD_LIBRARY_PATH=<native> resolves them.
           cp prebuilt/linux_x86_64/*.so ../../native/
 
       # ── Unit tests ──
@@ -940,9 +940,9 @@ jobs:
           bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
           mkdir -p ../../native
           cp bazel-bin/c/liblitert-lm.so ../../native/
-          # Companion libraries are loaded at engine creation (dlopen of e.g.
-          # libGemmaModelConstraintProvider.so); stage them next to the main
-          # .so so LD_LIBRARY_PATH=<native> resolves them.
+          # Companion libraries are load-time dependencies of the engine
+          # (libwebgpu_dawn.so); stage them next to the main .so so
+          # LD_LIBRARY_PATH=<native> resolves them.
           cp prebuilt/linux_x86_64/*.so ../../native/
 
       # ── Smoke 1: on-device streaming ──

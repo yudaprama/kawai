@@ -9,10 +9,9 @@ set -euo pipefail
 # dev (before tauri build).
 #
 # The prebuilt directory is the source of truth for the companion set: the
-# engine hard-links some of them (libGemmaModelConstraintProvider,
-# libwebgpu_dawn) and dlopens the rest (GPU accelerators, TopK samplers), so
-# EVERY *.dylib found there is staged — a companion added or dropped upstream
-# needs no edit here.
+# engine hard-links libwebgpu_dawn and dlopens the rest (GPU accelerators,
+# TopK samplers), so EVERY *.dylib found there is staged — a companion added
+# or dropped upstream needs no edit here.
 #
 # Prerequisites:
 #   cognee-litert-lm/native/liblitert-lm.dylib  (the main C API library)

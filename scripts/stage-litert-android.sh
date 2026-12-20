@@ -24,8 +24,8 @@ set -euo pipefail
 # an instant crash at launch. -Wl,-z,max-page-size=16384 keeps the ELF LOAD
 # segments 16 KB aligned (Google Play requirement).
 #
-# liblitert-lm.so hard-requires libGemmaModelConstraintProvider.so AND
-# libwebgpu_dawn.so (both are DT_NEEDED, resolved through RUNPATH $ORIGIN).
+# liblitert-lm.so hard-requires libwebgpu_dawn.so (DT_NEEDED, resolved
+# through RUNPATH $ORIGIN).
 # The GPU/OpenCL accelerator + TopK sampler plugins are dlopen'd
 # opportunistically — without them the engine falls back to CPU; pass
 # STAGE_ALL=1 to pack them too.
@@ -62,7 +62,6 @@ mkdir -p "$JNI_LIBS"
 
 echo "→ Staging required libs into jniLibs/..."
 cp "$LIB_DIR/liblitert-lm.so" "$JNI_LIBS/"
-cp "$COMPANIONS/libGemmaModelConstraintProvider.so" "$JNI_LIBS/"
 cp "$COMPANIONS/libwebgpu_dawn.so" "$JNI_LIBS/"
 
 if [ "${STAGE_ALL:-0}" = "1" ]; then
