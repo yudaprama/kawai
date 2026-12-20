@@ -1056,6 +1056,14 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut cutout) = crate::logic::media_cutout_tools::toolset(user_id) {
         set.merge(&mut cutout);
     }
+    #[cfg(feature = "vision-ai")]
+    if let Some(mut enhance) = crate::logic::media_enhance_tools::toolset(user_id) {
+        set.merge(&mut enhance);
+    }
+    #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+    if let Some(mut isolate) = crate::logic::media_isolate_tools::toolset(user_id) {
+        set.merge(&mut isolate);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1167,6 +1175,16 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut cutout = crate::logic::media_cutout_tools::catalog_toolset();
         set.merge(&mut cutout);
+    }
+    #[cfg(feature = "vision-ai")]
+    {
+        let mut enhance = crate::logic::media_enhance_tools::catalog_toolset();
+        set.merge(&mut enhance);
+    }
+    #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+    {
+        let mut isolate = crate::logic::media_isolate_tools::catalog_toolset();
+        set.merge(&mut isolate);
     }
     set
 }

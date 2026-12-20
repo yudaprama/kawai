@@ -816,6 +816,23 @@ pub mod media_caption_tools;
 pub mod media_cutout;
 #[cfg(feature = "vision-ai")]
 pub mod media_cutout_tools;
+// The still-image enhance lane of the Generator panel: a Library still is
+// restored and enlarged through on-device MNN inference (the ocr-rs seam,
+// Real-ESRGAN tiled windows — no ONNX Runtime, no subprocess). Desktop-only
+// at RUNTIME (`supported()`); the model is a pinned model-store artifact.
+#[cfg(feature = "vision-ai")]
+pub mod media_enhance;
+#[cfg(feature = "vision-ai")]
+pub mod media_enhance_tools;
+// The voice-isolation lane: a Library clip splits into vocals and
+// accompaniment (two WAVs that sum back to the song) through the two Spleeter
+// MNN U-Nets plus a realfft STFT/overlap-add. Rides `vision-ai` AND
+// `media-edit` — the decode goes through the media-codec FFmpeg seam (same
+// pairing as captions). Desktop-only at RUNTIME (`supported()`).
+#[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+pub mod media_isolate;
+#[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+pub mod media_isolate_tools;
 // The computer-use lane of the agent tier: the vendored agent-desktop
 // accessibility engines in-process — desktop apps read as JSON snapshots with
 // actionable refs, clicked/typed/verified by the agent. Desktop-only at

@@ -33,6 +33,8 @@ import { renderMediaVideo } from "@/components/ai-elements/tool-renderers/media-
 import { renderMediaCaptions } from "@/components/ai-elements/tool-renderers/media-captions";
 import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-edit";
 import { renderMediaCutout } from "@/components/ai-elements/tool-renderers/media-cutout";
+import { renderMediaEnhance } from "@/components/ai-elements/tool-renderers/media-enhance";
+import { renderMediaIsolate } from "@/components/ai-elements/tool-renderers/media-isolate";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -1048,6 +1050,96 @@ describe("dispatch gate: media_cutout claims its transparent PNG", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaCutout({ kind: "media_edit", fileId: "doc_x" })).toBeNull();
     expect(renderMediaCutout({ kind: "media_cutout" })).toBeNull();
+  });
+});
+
+/** `media_enhance` envelope, verbatim from
+ * `src-tauri/examples/media_enhance_smoke.rs` (the still-image enhance lane: a
+ * Library still restored and enlarged through on-device MNN Real-ESRGAN,
+ * tiled 256-px windows with a 16-px margin). */
+const MEDIA_ENHANCE_OK = {
+  kind: "media_enhance",
+  lane: "vision",
+  engine: "mnn",
+  fileId: "f97789389428974000-0001",
+  fileName: "cutout-portrait-enhanced.png",
+  sizeBytes: 1754408,
+  width: 1000,
+  height: 1312,
+  sourceWidth: 500,
+  sourceHeight: 656,
+  scale: 2.0,
+  strength: 0.8,
+  tiles: 6,
+  elapsedMs: 5398,
+  note: "Dipulihkan 500×656 → 1000×1312 (2.00×, kekuatan 80%, 6 ubin) tersimpan di Library — kawai-file://f97789389428974000-0001",
+};
+
+describe("dispatch gate: media_enhance claims its restoration", () => {
+  it("renders the enhance card with its facts", () => {
+    const node = renderStepReport("media_enhance", JSON.stringify(MEDIA_ENHANCE_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("cutout-portrait-enhanced.png");
+    expect(markup).toContain("500×656 → 1,000×1,312");
+    expect(markup).toContain("2×");
+    expect(markup).toContain("80%");
+    expect(markup).toContain("1,713 KB");
+    expect(markup).toContain("6 ubin");
+    expect(markup).toContain("Dipulihkan");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_enhance", MEDIA_ENHANCE_OK)).not.toBeNull();
+    expect(renderMediaEnhance(MEDIA_ENHANCE_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaEnhance({ kind: "media_cutout", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaEnhance({ kind: "media_enhance" })).toBeNull();
+  });
+});
+
+/** `media_isolate` envelope, verbatim from
+ * `src-tauri/examples/media_isolate_smoke.rs` (the voice-isolation lane: a
+ * Library clip split into vocals and accompaniment through the two Spleeter
+ * MNN U-Nets; the stems add back up to the song). */
+const MEDIA_ISOLATE_OK = {
+  kind: "media_isolate",
+  lane: "vision",
+  engine: "mnn",
+  vocalsFileId: "f97789704725426000-0001",
+  vocalsFileName: "lagu-smoke-vocals.wav",
+  accompanimentFileId: "f97789704725924000-0002",
+  accompanimentFileName: "lagu-smoke-accompaniment.wav",
+  durationSecs: 5.0,
+  sampleRate: 44100,
+  blocks: 1,
+  elapsedMs: 4131,
+  note: "Vokal dan akompanimen terpisah (5.0 detik, 44100 Hz, 1 blok) tersimpan di Library — kawai-file://f97789704725426000-0001 + kawai-file://f97789704725924000-0002",
+};
+
+describe("dispatch gate: media_isolate claims its stems", () => {
+  it("renders both stems with their facts", () => {
+    const node = renderStepReport("media_isolate", JSON.stringify(MEDIA_ISOLATE_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("lagu-smoke-vocals.wav");
+    expect(markup).toContain("lagu-smoke-accompaniment.wav");
+    expect(markup).toContain("Vokal");
+    expect(markup).toContain("Akompanimen");
+    expect(markup).toContain("5s");
+    expect(markup).toContain("44.1 kHz");
+    expect(markup).toContain("1 blok");
+    expect(markup).toContain("terpisah");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_isolate", MEDIA_ISOLATE_OK)).not.toBeNull();
+    expect(renderMediaIsolate(MEDIA_ISOLATE_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaIsolate({ kind: "media_cutout", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaIsolate({ kind: "media_isolate" })).toBeNull();
   });
 });
 

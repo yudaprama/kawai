@@ -12,8 +12,9 @@ import { emitOpenPreview } from "@/lib/preview-bridge";
 import { VideoPlayer } from "./media-video";
 import { fmtNum, isRecord, num, parse, str, TextCard } from "./shared";
 
-/** Stored WAV → inline `<audio>`; the bytes are fetched once per session. */
-function InlineAudio({ fileId, name }: { fileId: string; name: string }) {
+/** Stored WAV → inline `<audio>`; the bytes are fetched once per session.
+ * Shared with the isolation renderer, whose stems play the same way. */
+export function InlineAudio({ fileId, name }: { fileId: string; name: string }) {
   const { data, isLoading, error } = useFilePreview({ id: fileId, name });
   if (isLoading) {
     return <p className="text-muted-foreground font-mono text-[0.6875rem]">Loading audio…</p>;

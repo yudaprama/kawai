@@ -1736,6 +1736,40 @@ pub async fn media_cutout(
     logic::media_cutout::cutout(&user_id, request).await
 }
 
+/// Auth RPC: the still-image enhance lane — a Library still is restored and
+/// enlarged (Real-ESRGAN tiled windows) through on-device MNN inference.
+///
+/// No web route on purpose: the shipped `kawai-web` shape compiles no MNN
+/// vision graph (`vision-ai` is absent from its feature set), so a route
+/// would be dead code — the same deliberate two-wrappers break as
+/// `media_edit`.
+#[cfg(feature = "vision-ai")]
+#[tauri::command]
+pub async fn media_enhance(
+    session: State<'_, Session>,
+    request: logic::media_enhance::EnhanceRequest,
+) -> Result<logic::media_enhance::EnhanceOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_enhance::enhance(&user_id, request).await
+}
+
+/// Auth RPC: the voice-isolation lane — a Library clip splits into vocals and
+/// accompaniment (two WAVs) through the Spleeter MNN U-Nets. Needs the
+/// media-edit FFmpeg seam for the decode, hence the second feature.
+///
+/// No web route on purpose: the shipped `kawai-web` shape compiles no MNN
+/// vision graph and no FFmpeg, so a route would be dead code — the same
+/// deliberate two-wrappers break as `media_edit`.
+#[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+#[tauri::command]
+pub async fn media_isolate(
+    session: State<'_, Session>,
+    request: logic::media_isolate::IsolateRequest,
+) -> Result<logic::media_isolate::IsolateOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_isolate::isolate(&user_id, request).await
+}
+
 /// Auth streaming op: the captions lane — a Library audio/video file decoded
 /// to 16 kHz mono by the media-edit seam and transcribed on-device by
 /// LiteRT-LM Omni (qwen3-asr) through the `liblitert-omni` C shim. Streams

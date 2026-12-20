@@ -12,8 +12,9 @@ import { emitOpenPreview } from "@/lib/preview-bridge";
 import { fmtNum, isRecord, num, parse, str, TextCard } from "./shared";
 
 /** Stored PNG → inline preview; the bytes are fetched once per session. The
- * checkerboard is the transparency the envelope is about. */
-function InlineImage({ fileId, name }: { fileId: string; name: string }) {
+ * checkerboard is the transparency the envelope is about. Shared with the
+ * enhance renderer, whose output is read the same way. */
+export function InlineImage({ fileId, name }: { fileId: string; name: string }) {
   const { data, isLoading, error } = useFilePreview({ id: fileId, name });
   if (isLoading) {
     return <p className="text-muted-foreground font-mono text-[0.6875rem]">Loading image…</p>;

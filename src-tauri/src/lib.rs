@@ -239,10 +239,15 @@ pub fn run() {
         commands::media_caption,
         #[cfg(feature = "captions")]
         commands::media_caption_model_status,
-        // The still-image cutout lane — desktop-only at RUNTIME (see
-        // logic/media_cutout.rs); the feature is what links ocr-rs.
+        // The vision lanes — desktop-only at RUNTIME (see logic/media_cutout.rs);
+        // the feature is what links ocr-rs. Isolation additionally rides the
+        // media-edit FFmpeg seam for the decode.
         #[cfg(feature = "vision-ai")]
         commands::media_cutout,
+        #[cfg(feature = "vision-ai")]
+        commands::media_enhance,
+        #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+        commands::media_isolate,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

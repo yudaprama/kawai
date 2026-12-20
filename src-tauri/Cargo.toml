@@ -224,6 +224,9 @@ media-codec = { path = "../crates/engines/media-codec", optional = true }
 # inference seam the OCR/TTS stack already links, reused for
 # `logic/media_cutout.rs`. Optional so the web/android shapes never compile it.
 ocr-rs = { path = "../rust-paddle-ocr", optional = true }
+# STFT/iSTFT for the isolate lane (`logic/media_isolate.rs`): Spleeter's
+# overlap-add around the two MNN U-Nets. Pure Rust (rustfft under the hood).
+realfft = { version = "3", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -399,12 +402,15 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
 # answers at runtime on top of the feature.
 media-edit = ["dep:media-codec"]
-# Still-image cutout (`logic/media_cutout.rs` + the `media_cutout` agent
-# tool): a Library still becomes a transparent PNG through on-device MNN
-# inference (ocr-rs seam, MediaPipe selfie segmentation — no ONNX Runtime, no
-# subprocess). Desktop-only at runtime (`supported()`); the selfie-segmentation
-# model is a pinned artifact in the model store, never a surprise download.
-vision-ai = ["dep:ocr-rs"]
+# The vision cluster (`logic/media_cutout.rs` + `media_enhance.rs`, and the
+# agent tools beside them): a Library still becomes a transparent PNG
+# (MediaPipe selfie segmentation) or a restored, enlarged picture
+# (Real-ESRGAN tiled windows) through on-device MNN inference (ocr-rs seam —
+# no ONNX Runtime, no subprocess). Desktop-only at runtime (`supported()`);
+# every model is a pinned artifact in the model store, never a surprise
+# download. `media_isolate` (Spleeter) rides this feature AND `media-edit`
+# (it decodes audio through the media-codec FFmpeg seam).
+vision-ai = ["dep:ocr-rs", "dep:realfft"]
 # Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
 # liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
 # Desktop-only at runtime (`logic::media_caption::supported`); the litert-omni

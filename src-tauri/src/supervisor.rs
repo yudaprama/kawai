@@ -2303,10 +2303,15 @@ fn plan_core_tools() -> Vec<&'static str> {
     // no FFmpeg), so the planner learns it from this always-visible schema.
     #[cfg(feature = "media-edit")]
     tools.push(crate::logic::media_edit_tools::EDIT_TOOL);
-    // The cutout lane rides the same rule: no catalog row (the catalog-seed
-    // build need not link the MNN vision graph), the planner learns it here.
+    // The vision lanes ride the same rule: no catalog row (the catalog-seed
+    // build need not link the MNN vision graph), the planner learns them
+    // here. Isolation additionally needs the media-edit decode seam.
     #[cfg(feature = "vision-ai")]
     tools.push(crate::logic::media_cutout_tools::CUTOUT_TOOL);
+    #[cfg(feature = "vision-ai")]
+    tools.push(crate::logic::media_enhance_tools::ENHANCE_TOOL);
+    #[cfg(all(feature = "vision-ai", feature = "media-edit"))]
+    tools.push(crate::logic::media_isolate_tools::ISOLATE_TOOL);
     tools
 }
 /// Subagent/internal-dispatch tools: excluded from the supervisor registry
