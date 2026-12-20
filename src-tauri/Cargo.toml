@@ -582,10 +582,10 @@ required-features = ["jolteon", "tts"]
 [[example]]
 name = "video_smoke"
 # Real path for the video tool: media_storyboard → manifest →
-# media_video_render → single-pass ffmpeg MP4 → ftyp bytes + the sidecar's
-# own `-i` duration must match the declared shot-second sum. Needs the
-# sidecar binary (scripts/ffmpeg/build-minimal.sh).
-required-features = ["jolteon", "tts"]
+# media_video_render → in-process media_codec MP4 → ftyp bytes + probed
+# duration must match the declared shot-second sum. Links FFmpeg through
+# media-codec (no sidecar).
+required-features = ["jolteon", "tts", "media-edit"]
 
 [[example]]
 name = "media_edit_smoke"

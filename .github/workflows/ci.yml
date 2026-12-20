@@ -1051,13 +1051,12 @@ jobs:
 
       # Same set as linux-smokes — the `desktop` default feature compiles the
       # tauri crate, which needs the webkit2gtk stack; libclang for the
-      # libsql/aws-lc bindgens. nasm: openh264 (x86_64 asm) AND ffmpeg's
-      # configure both require it — the sidecar recipe assumes it only on macOS.
+      # libsql/aws-lc bindgens.
       - name: Install system deps
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config nasm libdigest-sha-perl
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config libdigest-sha-perl
 
       # media-edit links FFmpeg through media-codec: one pinned LGPL shared
       # build gives both the headers to compile against and the .so files the
@@ -1076,29 +1075,6 @@ jobs:
           echo "FFMPEG_DIR=$PWD/ffmpeg-dev" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$PWD/ffmpeg-dev/lib" >> "$GITHUB_ENV"
 
-      # The sidecar is a SUBPROCESS, never a Cargo dep: the lane discovers it
-      # at <src-tauri>/../scripts/ffmpeg/out/ffmpeg (ffmpeg::dev_bin), which
-      # this build writes. Cache keyed on the source pins.
-      - name: Restore ffmpeg sidecar
-        id: ffmpeg-sidecar
-        uses: actions/cache@v4
-        with:
-          path: scripts/ffmpeg/out
-          save-always: true
-          key: ffmpeg-sidecar-${{ hashFiles('scripts/ffmpeg/LOCK', 'scripts/ffmpeg/build-minimal.sh') }}
-
-      - name: Build ffmpeg sidecar (pinned LGPL build)
-        if: steps.ffmpeg-sidecar.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          bash scripts/ffmpeg/build-minimal.sh || {
-            tail -n 60 /tmp/kawai-ffmpeg-build/*.log 2>/dev/null || true
-            exit 1
-          }
-
-      - name: Verify ffmpeg sidecar
-        run: ./scripts/ffmpeg/out/ffmpeg -version
-
       # Supertonic's fp16 models (~191 MB) download on first synth. 191 MB is
       # small enough to cache — the 3.5 GB E4B entry was what thrashed the
       # repo's 10 GB Actions-cache quota, this is not that.
@@ -1110,9 +1086,10 @@ jobs:
           key: tts-supertonic-v3
 
       # Smoke 1 — the speech engine alone (download → load → synth → WAV).
-      # This is also the step that populates the model cache for the other two.
+      # This is also the step that populates the model cache for the other runs.
       # One feature set for all four runs (jolteon,tts,media-edit) so the
-      # kawai lib compiles ONCE; media-edit is inert for the first three.
+      # kawai lib compiles ONCE; media-edit is used by video_smoke and
+      # media_edit_smoke, inert for the first two.
       - name: tts_smoke (supertonic download + synth)
         working-directory: src-tauri
         run: cargo run --example tts_smoke --features jolteon,tts,media-edit
@@ -1123,11 +1100,12 @@ jobs:
         working-directory: src-tauri
         run: cargo run --example storyboard_smoke --features jolteon,tts,media-edit
 
-      # Smoke 3 — the video lane end-to-end, INCLUDING the per-shot motion
-      # pass: the committed cube fixture is one orbit shot whose frames are
-      # rendered at video time; motionShots:1 with an empty issues list is the
-      # proof the frame sweep ran instead of quietly falling back to the still.
-      - name: video_smoke (manifest → single-pass MP4 + orbit motion)
+      # Smoke 3 — the video lane end-to-end through the in-process media_codec
+      # encode, INCLUDING the per-shot motion pass: the committed cube fixture
+      # is one orbit shot whose frames are rendered at video time;
+      # motionShots:1 with an empty issues list is the proof the frame sweep
+      # ran instead of quietly falling back to the still.
+      - name: video_smoke (manifest → in-process MP4 + orbit motion)
         working-directory: src-tauri
         run: cargo run --example video_smoke --features jolteon,tts,media-edit -- --glb tests/fixtures/motion-cube.obj
 

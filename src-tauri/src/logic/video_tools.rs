@@ -7,9 +7,10 @@
 //!
 //! * **No confirmation gate.** Every input already sits in the Library — an
 //!   encode is local, free, and reversible (delete the file).
-//! * **Runtime-gated twice over.** The storyboard lane must run here AND the
-//!   ffmpeg sidecar must be provisioned (`ffmpeg_setup`), else the toolset is
-//!   `None` and no surface offers the call.
+//! * **Runtime-gated.** The storyboard lane must run here AND an encoder
+//!   backend must exist (`video::supported()` — in-process `media_codec` on
+//!   desktop `media-edit`, the MediaCodec bridge on Android), else the toolset
+//!   is `None` and no surface offers the call.
 //! * **No planner-catalog row.** Like `media_storyboard`, this tool reaches
 //!   the planner through `supervisor::plan_core_tools`.
 //!
@@ -26,14 +27,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::logic::{ffmpeg, video};
+use crate::logic::video;
 
 /// The video tool contributed to `builtin.generator`.
 pub const VIDEO_TOOL: &str = "media_video_render";
 
-/// The tool's own work budget: one single-pass encode is seconds (the probe:
-/// a 6 s storyboard encoded in 180 ms); the budget covers a long storyboard
-/// plus a busy machine. A plan builder declares `timeout_ms` above it.
+/// The tool's own work budget: one in-process encode is seconds; the budget
+/// covers a long storyboard plus a busy machine. A plan builder declares
+/// `timeout_ms` above it.
 pub const TOOL_BUDGET: Duration = Duration::from_secs(300);
 
 /// Arguments mirror `video::VideoRequest` (camelCase on the wire).
@@ -67,8 +68,8 @@ impl AgentTool for VideoTool {
              The clip holds each still for exactly its narration (the storyboard's timed \
              sequence becomes the timeline), H.264 + AAC in an MP4 with fast-start, at the \
              storyboard's own resolution (must be even; it always is). Progress is reported \
-             while it runs; the whole encode is a single ffmpeg pass and finishes well inside \
-             {} s.\n\
+             while it runs; the whole encode runs in-process on this device and finishes well \
+             inside {} s.\n\
              \n\
              A shot that declared `motion` at storyboard time grows its own frame sweep here: \
              the still stays the shot's poster, the frames are rendered at encode time and never \
@@ -177,11 +178,10 @@ fn envelope(outcome: &video::VideoOutcome) -> String {
     .to_string()
 }
 
-/// The generator toolset slice: present only where the lane can run AND the
-/// sidecar is provisioned (the panel's setup card is the install path, like
-/// the animation runtime).
+/// The generator toolset slice: present only where the lane can run (both the
+/// storyboard lane and an encoder backend are available at runtime).
 pub fn toolset(user_id: &str) -> Option<ToolSet> {
-    if !video::supported() || !ffmpeg::ready_fast() {
+    if !video::supported() {
         return None;
     }
     let mut set = ToolSet::default();

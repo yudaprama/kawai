@@ -24,10 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
  * survive R8, see proguard-rules.pro.
  *
  * Android forbids executing a sidecar binary from writable app storage
- * (W^X since Android 10), so the desktop FFmpeg sidecar has no Android twin.
- * Instead the platform's own hardware/software encoders do the work:
- * MediaCodec (AVC) for the video track, MediaCodec (AAC) for the narration
- * track, and MediaMuxer writes ONE MP4.
+ * (W^X since Android 10), so the desktop in-process FFmpeg encode has no
+ * Android twin. Instead the platform's own hardware/software encoders do
+ * the work: MediaCodec (AVC) for the video track, MediaCodec (AAC) for the
+ * narration track, and MediaMuxer writes ONE MP4.
  *
  * The encode runs on a background thread; Rust polls `poll(id)` for
  * `"V"` (done), `"E<msg>"` (failed) or `null` (running). Frames arrive as

@@ -1,14 +1,15 @@
 //! Android video encoder — MediaCodec (AVC video + AAC audio) + MediaMuxer,
 //! owned by `KawaiVideoEncoder.kt` and driven over JNI. This is the Android
-//! arm of the [`crate::logic::ffmpeg`] seam: `ffmpeg::encode` delegates here on
-//! Android, where a sidecar cannot run (Android 10+ W^X forbids `exec()` from
-//! app-writable storage); desktop keeps the pinned LGPL ffmpeg subprocess.
+//! arm of the [`crate::logic::video_encode`] seam: `video_encode::encode`
+//! delegates here on Android, where a sidecar cannot run (Android 10+ W^X
+//! forbids `exec()` from app-writable storage and no FFmpeg prefix exists
+//! there); desktop encodes in-process through `media_codec`.
 //!
 //! Frame preparation stays in Rust: each stored shot image — and every frame
 //! of a moving shot's sweep — is decoded to RGBA
 //! ([`kawai_office::store::image_rgba_at`]) and converted to planar I420
-//! ([`crate::logic::ffmpeg::rgba_to_i420`]) BEFORE crossing JNI, so Kotlin only
-//! ever feeds prepared frames to the codec.
+//! ([`crate::logic::video_encode::rgba_to_i420`]) BEFORE crossing JNI, so
+//! Kotlin only ever feeds prepared frames to the codec.
 //!
 //! The MediaCodec/MediaMuxer lifecycle lives ENTIRELY in Kotlin: a codec must
 //! be fed, drained and released on one owning thread, so a split
@@ -17,12 +18,8 @@
 //! (`"V"` done / `"E<msg>"` failed / `null` running — the same envelope
 //! `KawaiHeadless` uses).
 
-use crate::logic::ffmpeg::EncodeSpec;
+use crate::logic::video_encode::EncodeSpec;
 use tokio_util::sync::CancellationToken;
-
-/// The platform encoder runs on Android only (runtime gate, not a Cargo
-/// feature — `release-android` inherits `release-desktop`, so a feature cannot
-/// express it).
 
 /// The platform encoder exists only on Android (runtime gate, not a Cargo
 /// feature — `release-android` inherits `release-desktop`).
@@ -30,28 +27,21 @@ pub fn supported() -> bool {
     cfg!(target_os = "android")
 }
 
-/// Android's MediaCodec/MediaMuxer need no install step: the lane is ready
-/// wherever it is supported (the desktop sidecar keeps its own marker probe).
-pub fn ready() -> bool {
-    cfg!(target_os = "android")
-}
-
 #[cfg(target_os = "android")]
 pub async fn encode(
     spec: &EncodeSpec,
-    total_seconds: f64,
     on_progress: impl Fn(u64, u64) + Send,
     token: &CancellationToken,
 ) -> Result<Vec<u8>, String> {
-    android::encode(spec, total_seconds, on_progress, token).await
+    android::encode(spec, on_progress, token).await
 }
 
-/// Non-Android hosts never reach this — `ffmpeg::encode` keeps the sidecar path
-/// there — so the stub exists only to keep the call shape compilable.
+/// Non-Android hosts never reach this — `video_encode::encode` keeps the
+/// in-process desktop path there — so the stub exists only to keep the call
+/// shape compilable.
 #[cfg(not(target_os = "android"))]
 pub async fn encode(
     _spec: &EncodeSpec,
-    _total_seconds: f64,
     _on_progress: impl Fn(u64, u64) + Send,
     _token: &CancellationToken,
 ) -> Result<Vec<u8>, String> {
@@ -73,7 +63,7 @@ mod android {
     use tokio_util::sync::CancellationToken;
 
     use super::EncodeSpec;
-    use crate::logic::ffmpeg;
+    use crate::logic::video_encode;
 
     /// `KawaiVideoEncoder` as a global class ref. `Env::find_class` cannot see
     /// APK classes from a native thread (it searches the SYSTEM class loader),
@@ -87,14 +77,12 @@ mod android {
 
     pub async fn encode(
         spec: &EncodeSpec,
-        total_seconds: f64,
         on_progress: impl Fn(u64, u64) + Send,
         token: &CancellationToken,
     ) -> Result<Vec<u8>, String> {
         if spec.shots.is_empty() {
             return Err("tidak ada shot untuk di-encode".to_string());
         }
-        let _ = total_seconds;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let out_path = scratch_path(id);
         if let Some(dir) = out_path.parent() {
@@ -114,7 +102,7 @@ mod android {
             .iter()
             .map(|s| match &s.frames {
                 Some(paths) if !paths.is_empty() => paths.len() as u64,
-                _ => ffmpeg::shot_frame_count(s.seconds, spec.fps),
+                _ => video_encode::shot_frame_count(s.seconds, spec.fps),
             })
             .sum();
         let mut done = 0_u64;
@@ -133,7 +121,7 @@ mod android {
                 }
                 _ => {
                     frames.push(decode_i420(&shot.png, spec)?);
-                    let count = ffmpeg::shot_frame_count(shot.seconds, spec.fps);
+                    let count = video_encode::shot_frame_count(shot.seconds, spec.fps);
                     repeats.push(count.min(i32::MAX as u64) as i32);
                     done = (done + count).min(total_frames);
                     on_progress(done, total_frames);
@@ -187,7 +175,7 @@ mod android {
         let png = std::fs::read(path)
             .map_err(|e| format!("gagal membaca gambar frame {}: {e}", path.display()))?;
         let rgba = kawai_office::store::image_rgba_at(&png, spec.width, spec.height)?;
-        ffmpeg::rgba_to_i420(&rgba, spec.width, spec.height)
+        video_encode::rgba_to_i420(&rgba, spec.width, spec.height)
     }
 
     /// MediaMuxer writes to app data — never `std::env::temp_dir()`, which a

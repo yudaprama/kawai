@@ -6,9 +6,11 @@
 //! ENCODE only — the posed stills and narration clips are never re-rendered;
 //! they come from the Library by id.
 //!
-//! The encoder is platform-shaped behind one call (`ffmpeg::encode`): the
-//! pinned minimal LGPL ffmpeg sidecar on desktop, the MediaCodec + MediaMuxer
-//! bridge (`logic::video_encoder`) on Android — where a sidecar cannot run.
+//! The encoder is platform-shaped behind one call (`video_encode::encode`):
+//! on desktop it runs in-process through the shared `media_codec` FFmpeg seam
+//! (the same in-process engine the editing lane uses — no subprocess), while
+//! Android uses the platform MediaCodec + MediaMuxer bridge
+//! (`logic::video_encoder`).
 //!
 //! The default clip is the slideshow: one still per shot held for the
 //! narration's duration at 24 fps. A shot that declares `motion` (v2
@@ -24,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::logic::{ffmpeg, storyboard};
+use crate::logic::{storyboard, video_encode};
 use kawai_office::store::{self, ArtifactKind};
 
 use crate::logic::motion;
@@ -46,9 +48,8 @@ pub struct VideoOutcome {
     pub file_id: String,
     pub file_name: String,
     /// Declared duration: the manifest's shot-second sum — the encode holds
-    /// each still for exactly its narration (`-shortest`), so this is the
-    /// clip's length without an ffprobe round-trip (the minimal sidecar ships
-    /// no ffprobe).
+    /// each still for exactly its narration's frame count, so this is the
+    /// clip's length without a probe round-trip.
     pub total_seconds: f64,
     pub fps: u32,
     pub width: u32,
@@ -98,9 +99,10 @@ pub enum VideoEvent {
 }
 
 /// Serialize one encode per process. Dropping the returned stream aborts the
-/// worker — and with it the ffmpeg child (`kill_on_drop`). `token` is the
-/// caller's cancellation (the panel's `cancel_stream`): it stops a frame sweep
-/// between frames and kills the encoder.
+/// worker and cancels `token` — the in-process encode polls it between frames
+/// and sweeps its scratch dir. `token` is the caller's cancellation (the
+/// panel's `cancel_stream`): it stops a frame sweep between frames and cancels
+/// the encode.
 pub fn render_stream(
     user_id: &str,
     request: VideoRequest,
@@ -109,12 +111,17 @@ pub fn render_stream(
     let user_id = user_id.to_string();
     async_stream::stream! {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<VideoEvent>();
-        struct AbortOnDrop(tokio::task::JoinHandle<()>);
+        struct AbortOnDrop {
+            handle: tokio::task::JoinHandle<()>,
+            token: CancellationToken,
+        }
         impl Drop for AbortOnDrop {
             fn drop(&mut self) {
-                self.0.abort();
+                self.handle.abort();
+                self.token.cancel();
             }
         }
+        let abort_token = token.clone();
         let worker = {
             let tx = tx.clone();
             tokio::spawn(async move {
@@ -139,7 +146,10 @@ pub fn render_stream(
             })
         };
         drop(tx);
-        let mut _abort = AbortOnDrop(worker);
+        let mut _abort = AbortOnDrop {
+            handle: worker,
+            token: abort_token,
+        };
         while let Some(event) = rx.recv().await {
             yield event;
         }
@@ -147,10 +157,11 @@ pub fn render_stream(
 }
 
 /// Video composition requires both an available storyboard lane and an encoder
-/// backend. The desktop backend is the FFmpeg sidecar; Android uses the
-/// platform MediaCodec backend behind the same seam.
+/// backend. Desktop encodes in-process through `media_codec` (feature
+/// `media-edit`); Android uses the platform MediaCodec backend behind the same
+/// seam.
 pub fn supported() -> bool {
-    storyboard::supported() && ffmpeg::supported()
+    storyboard::supported() && video_encode::supported()
 }
 
 /// The manifest versions this lane encodes: the stills slideshow (v1) and the
@@ -236,13 +247,6 @@ async fn run_video(
     if !supported() {
         return Err(storyboard::UNSUPPORTED_MESSAGE.to_string());
     }
-    if !ffmpeg::ready_fast() {
-        return Err(
-            "Encoder video belum terpasang — jalankan ffmpeg_setup sekali (biner \
-             dibangun oleh scripts/ffmpeg/build-minimal.sh)."
-                .to_string(),
-        );
-    }
 
     // 1. the manifest
     let (manifest_path, _) = store::resolve(user_id, &request.manifest_file_id)?;
@@ -276,7 +280,7 @@ async fn run_video(
     let mut issues: Vec<String> = Vec::new();
     let mut motion_shots = 0_usize;
     let scratch = Scratch::new();
-    let mut motion_budget = ffmpeg::max_motion_run_frames();
+    let mut motion_budget = video_encode::max_motion_run_frames();
     for (index, shot) in manifest.shots.iter().enumerate() {
         if token.is_cancelled() {
             return Err("render video dibatalkan".to_string());
@@ -286,8 +290,8 @@ async fn run_video(
         let mut frames = None;
         if let Some(moving) = &shot.motion {
             let label = format!("shot {}/{}", index + 1, manifest.shots.len());
-            let count = ffmpeg::shot_frame_count(shot.seconds, fps);
-            let per_shot = ffmpeg::max_motion_shot_frames();
+            let count = video_encode::shot_frame_count(shot.seconds, fps);
+            let per_shot = video_encode::max_motion_shot_frames();
             if count > per_shot {
                 issues.push(format!(
                     "{label}: gerak butuh {count} frame, melewati batas {per_shot} per shot \
@@ -338,7 +342,7 @@ async fn run_video(
                 }
             }
         }
-        inputs.push(ffmpeg::ShotInput {
+        inputs.push(video_encode::ShotInput {
             png,
             wav,
             seconds: shot.seconds,
@@ -346,7 +350,7 @@ async fn run_video(
         });
     }
     let total_seconds: f64 = manifest.shots.iter().map(|s| s.seconds).sum();
-    let spec = ffmpeg::EncodeSpec {
+    let spec = video_encode::EncodeSpec {
         shots: inputs,
         fps,
         width,
@@ -354,7 +358,7 @@ async fn run_video(
     };
 
     // 3. encode (progress flows through the channel; dropping the stream
-    //    aborts this task and the ffmpeg child dies with it)
+    //    cancels the token, so the in-process encode stops between frames)
     let _ = tx.send(VideoEvent::Stage {
         stage: "encode".to_string(),
         message: format!("meng-encode {} shot ke MP4", manifest.shots.len()),
@@ -372,7 +376,7 @@ async fn run_video(
             total_frames,
         });
     };
-    let bytes = ffmpeg::encode(&spec, total_seconds, on_progress, &token).await?;
+    let bytes = video_encode::encode(&spec, on_progress, &token).await?;
     // The frames are no longer needed — sweep them before the store write.
     drop(scratch);
 

@@ -1,12 +1,12 @@
-// Headless smoke for the video lane (features "jolteon" + "tts").
+// Headless smoke for the video lane (features "jolteon" + "tts" + "media-edit").
 //
 // Exercises the REAL chain end-to-end: the generator toolset merge →
 // `media_storyboard` (2 shots: stills + Supertonic narration, one manifest in
-// the Library) → `media_video_render` on that manifest → one MP4 (single-pass
-// ffmpeg, H.264 + AAC). The MP4's bytes are verified directly (ftyp box) and
-// its MEASURED duration (parsed from the sidecar's own `-i` output) must
-// match the storyboard's declared shot-second sum. Then the contracts: a
-// video without a manifest is refused, a bogus manifest id is refused.
+// the Library) → `media_video_render` on that manifest → one MP4 (in-process
+// media_codec encode, H.264 + AAC). The MP4's bytes are verified directly
+// (ftyp box) and its PROBED duration (`media_codec::probe`) must match the
+// storyboard's declared shot-second sum. Then the contracts: a video without
+// a manifest is refused, a bogus manifest id is refused.
 //
 // An unconditional third pass runs `kenburns` — an `imageFileId` shot that
 // slow-zooms with NO renderer (the one motion available on Android): the
@@ -22,15 +22,17 @@
 // motion lands in `issues` and keeps the still).
 //
 // Usage (from src-tauri/):
-//   cargo run --features jolteon,tts --example video_smoke
-//   cargo run --features jolteon,tts --example video_smoke -- --glb path/to/model.glb
+//   cargo run --features jolteon,tts,media-edit --example video_smoke
+//   cargo run --features jolteon,tts,media-edit --example video_smoke -- --glb path/to/model.glb
 //     (any mesh the Jolteon loader reads works — a committed cube fixture
 //      lives at tests/fixtures/motion-cube.obj, which CI's media-smoke job
 //      passes; .glb/.gltf/.obj/.stl are all valid orbit inputs)
 //
-// Prereq: the sidecar binary exists (scripts/ffmpeg/build-minimal.sh) or is
-// installed (ffmpeg_setup) — the toolset is None without it and the smoke
-// says so instead of failing mysteriously.
+// Prereq: FFmpeg >= 7 development libraries the linker finds (`pkg-config
+// --modversion libavcodec`, or FFMPEG_DIR pointing at a prefix) and their
+// shared libraries on the runtime path (scripts/ffmpeg/fetch-shared.sh). The
+// build is heavy (the whole FFmpeg binding); CI's media-smoke job is where it
+// runs.
 
 use kawai_tools::ToolSet;
 
@@ -79,38 +81,6 @@ async fn dispatch(
     Err(result.error_message().unwrap_or("no error message").to_string())
 }
 
-/// Parse `Duration: 00:00:06.00` out of `ffmpeg -i`'s stderr (no ffprobe in
-/// the minimal sidecar — `-i` IS the probe).
-fn measured_duration_seconds(bin: &std::path::Path, mp4: &std::path::Path) -> Result<f64, String> {
-    let output = std::process::Command::new(bin)
-        .arg("-hide_banner")
-        .arg("-i")
-        .arg(mp4)
-        .output()
-        .map_err(|e| format!("gagal menjalankan sidecar: {e}"))?;
-    let text = String::from_utf8_lossy(&output.stderr);
-    let line = text
-        .lines()
-        .find(|l| l.contains("Duration:"))
-        .ok_or_else(|| format!("tidak ada Duration di output: {text}"))?;
-    let stamp = line
-        .split("Duration:")
-        .nth(1)
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .ok_or_else(|| format!("Duration tidak terbaca: {line}"))?;
-    let parts: Vec<&str> = stamp.split(':').collect();
-    if parts.len() != 3 {
-        return Err(format!("Duration tidak berformat h:mm:ss.cs: {stamp}"));
-    }
-    let (h, m, s) = (
-        parts[0].parse::<f64>().map_err(|e| format!("{stamp}: {e}"))?,
-        parts[1].parse::<f64>().map_err(|e| format!("{stamp}: {e}"))?,
-        parts[2].parse::<f64>().map_err(|e| format!("{stamp}: {e}"))?,
-    );
-    Ok(h * 3600.0 + m * 60.0 + s)
-}
-
 #[tokio::main]
 async fn main() {
     let opts = Opts::parse();
@@ -122,11 +92,7 @@ async fn main() {
 
     assert!(
         kawai_lib::logic::video::supported(),
-        "the video lane is not available in this build/host (needs jolteon + tts)"
-    );
-    assert!(
-        kawai_lib::logic::ffmpeg::ready_fast(),
-        "the sidecar binary is missing — run scripts/ffmpeg/build-minimal.sh first"
+        "the video lane is not available in this build/host (needs jolteon + tts + media-edit)"
     );
 
     // The REAL agent toolset — the merge point, not the lane alone.
@@ -181,22 +147,23 @@ async fn main() {
         video["height"].as_u64().unwrap_or_default()
     );
 
-    // 3. the bytes: a real MP4 (ftyp box) whose MEASURED duration matches the
+    // 3. the bytes: a real MP4 (ftyp box) whose PROBED duration matches the
     //    storyboard's declared total
     let (_, mp4) = kawai_office::store::read_file("smoke-user", &video_id).expect("stored mp4");
     assert!(mp4.len() > 12, "an MP4 of {} bytes is not a video", mp4.len());
     assert_eq!(&mp4[4..8], b"ftyp", "not an MP4 container");
-    // write to temp for the sidecar's own -i probe
     let mp4_path = root.join("probe.mp4");
     std::fs::write(&mp4_path, &mp4).expect("temp mp4");
-    let bin = kawai_lib::logic::ffmpeg::bin_path().await.expect("sidecar");
-    let measured = measured_duration_seconds(&bin, &mp4_path).expect("duration parses");
+    let probed = media_codec::probe(&mp4_path).expect("probe the storyboard mp4");
+    assert!(probed.has_video, "the storyboard mp4 must carry video");
+    assert!(probed.has_audio, "the storyboard mp4 must carry narration");
+    let measured = probed.duration_secs;
     assert!(
         (measured - declared).abs() < 0.5,
-        "measured {measured:.2}s vs declared {declared:.2}s"
+        "probed {measured:.2}s vs declared {declared:.2}s"
     );
     println!(
-        "[video_smoke] measured duration {measured:.2}s ≈ declared {declared:.2}s — the timeline is the narration"
+        "[video_smoke] probed duration {measured:.2}s ≈ declared {declared:.2}s — the timeline is the narration"
     );
 
     // 4. the contracts
@@ -271,13 +238,15 @@ async fn main() {
     assert_eq!(&kb_mp4[4..8], b"ftyp", "not an MP4 container");
     let kb_path = root.join("kenburns.mp4");
     std::fs::write(&kb_path, &kb_mp4).expect("temp kenburns mp4");
-    let kb_measured = measured_duration_seconds(&bin, &kb_path).expect("duration parses");
+    let kb_probe = media_codec::probe(&kb_path).expect("probe the kenburns mp4");
+    assert!(kb_probe.has_video && kb_probe.has_audio, "kenburns mp4 streams");
+    let kb_measured = kb_probe.duration_secs;
     assert!(
         (kb_measured - kb_declared).abs() < 0.5,
-        "kenburns: measured {kb_measured:.2}s vs declared {kb_declared:.2}s"
+        "kenburns: probed {kb_measured:.2}s vs declared {kb_declared:.2}s"
     );
     println!(
-        "[video_smoke] kenburns: zoom 1.0×→1.2× over {kb_declared:.1}s → {kb_id} ({} bytes, measured {kb_measured:.2}s) — the image swept with no renderer",
+        "[video_smoke] kenburns: zoom 1.0×→1.2× over {kb_declared:.1}s → {kb_id} ({} bytes, probed {kb_measured:.2}s) — the image swept with no renderer",
         kb_mp4.len()
     );
 
@@ -350,14 +319,15 @@ async fn main() {
         assert_eq!(&moving_mp4[4..8], b"ftyp", "not an MP4 container");
         let moving_path = root.join("orbit.mp4");
         std::fs::write(&moving_path, &moving_mp4).expect("temp orbit mp4");
-        let moving_measured =
-            measured_duration_seconds(&bin, &moving_path).expect("duration parses");
+        let moving_probe = media_codec::probe(&moving_path).expect("probe the orbit mp4");
+        assert!(moving_probe.has_video && moving_probe.has_audio, "orbit mp4 streams");
+        let moving_measured = moving_probe.duration_secs;
         assert!(
             (moving_measured - moving_declared).abs() < 0.5,
-            "orbit: measured {moving_measured:.2}s vs declared {moving_declared:.2}s"
+            "orbit: probed {moving_measured:.2}s vs declared {moving_declared:.2}s"
         );
         println!(
-            "[video_smoke] motion: orbit 22°→382° over {moving_declared:.1}s → {moving_id} ({} bytes, measured {moving_measured:.2}s) — frames rendered, not the still",
+            "[video_smoke] motion: orbit 22°→382° over {moving_declared:.1}s → {moving_id} ({} bytes, probed {moving_measured:.2}s) — frames rendered, not the still",
             moving_mp4.len()
         );
     }

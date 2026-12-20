@@ -719,12 +719,12 @@ pub mod motion;
 // Jolteon call is feature-gated inside, the runtime gate answers per process.
 pub mod storyboard;
 pub mod storyboard_tools;
-// The video-encoder seam: the pinned minimal LGPL ffmpeg sidecar on desktop,
-// the platform MediaCodec + MediaMuxer backend (`video_encoder`) on Android —
-// both behind the one `encode` call shape. `ffmpeg` owns the sidecar
-// candidates/status/setup and the desktop encode; it delegates to
-// `video_encoder` on Android, where a sidecar cannot run.
-pub mod ffmpeg;
+// The video-encoder seam: in-process `media_codec` on desktop (feature
+// `media-edit`), the platform MediaCodec + MediaMuxer backend
+// (`video_encoder`) on Android — both behind the one `encode` call shape.
+// `video_encode` owns the frame-count/motion caps and the desktop encode;
+// it delegates to `video_encoder` on Android, where no FFmpeg prefix exists.
+pub mod video_encode;
 pub mod video_encoder;
 // The video lane: a storyboard manifest becomes one MP4 (H.264 + AAC,
 // fast-start) in the office Library — the composition step after the

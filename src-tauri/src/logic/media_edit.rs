@@ -5,8 +5,8 @@
 //! crates). A clip is either a still image held for a number of seconds or a
 //! trimmed stretch of a stored video; zero or more audio overlays (each with
 //! its own source trim, in-clip start, speed/pitch, gain and fades) are mixed
-//! over the timeline. Nothing here spawns a process: the sidecar under
-//! `scripts/ffmpeg/` stays the storyboard/video lane's encoder.
+//! over the timeline. Nothing here spawns a process: both the edit lane and
+//! the desktop storyboard/video lane encode through this same in-process seam.
 //!
 //! Two contracts worth stating:
 //!

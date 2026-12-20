@@ -1528,39 +1528,11 @@ pub async fn manimgx_setup(
     run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None, "provisioning the animation runtime").await
 }
 
-/// Locate (or install) the ffmpeg sidecar and answer its version — a stream
-/// only for shape parity with `manimgx_setup`; one locate pass, no downloads
-/// yet. No web route (the lane has no web surface, the same deliberate break
-/// as the other local media lanes). Compiles everywhere like `tts_available`;
-/// the runtime gate answers per process.
-#[tauri::command]
-pub async fn ffmpeg_status() -> Result<logic::ffmpeg::FfmpegStatus, String> {
-    Ok(logic::ffmpeg::status().await)
-}
-
-/// Install the sidecar into `<data_root>/ffmpeg/bin/` from the first working
-/// candidate, writing the `installed.json` marker. No web route.
-#[tauri::command]
-pub async fn ffmpeg_setup(
-    stream_id: String,
-    on_event: Channel<logic::ffmpeg::SetupEvent>,
-    registry: State<'_, StreamRegistry>,
-) -> Result<(), String> {
-    run_streaming(
-        stream_id,
-        on_event,
-        &registry,
-        logic::ffmpeg::setup_stream(),
-        None,
-        "provisioning the video encoder",
-    )
-    .await
-}
-
 /// Encode a storyboard manifest into one MP4. No web route — the lane
-/// composes Library artifacts and (on desktop) the sidecar; on Android the
-/// MediaCodec encoder slots in behind the same seam. `cancel_stream` stops a
-/// motion frame sweep between frames and kills the encoder child.
+/// composes Library artifacts and runs in-process through `media_codec` on
+/// desktop; on Android the MediaCodec encoder slots in behind the same seam.
+/// `cancel_stream` stops a motion frame sweep between frames and cancels the
+/// in-process encode.
 #[tauri::command]
 pub async fn video_render(
     session: State<'_, Session>,

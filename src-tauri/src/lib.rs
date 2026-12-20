@@ -216,10 +216,8 @@ pub fn run() {
         commands::manimgx_status,
         commands::manimgx_setup,
         commands::manimgx_render,
-        // The video chain — compiles everywhere like the tts ops; the sidecar
-        // and the runtime gate answer per process, like every local lane.
-        commands::ffmpeg_status,
-        commands::ffmpeg_setup,
+        // The video chain — compiles everywhere like the tts ops; the runtime
+        // gate answers per process, like every local lane.
         commands::video_render,
         commands::manimgx_generate,
         // Local media engines (vector / mesh / level / world / rig) — the panel
