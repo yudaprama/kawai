@@ -88,10 +88,32 @@ R=/Users/yuda/kawai/models/omni-spike
 Metrics to record per run:
 
 | Run | Wall s | Audio s | RTF (wall/audio) | Peak RSS MB | Transcript | WER vs ground truth |
-|---|---|---|---|---|---|---|
-| short / ts | | 7.4 | | | | |
-| long / ts | | 17.8 | | | | |
-| long / lev | | 17.8 | | | | |
+|---|---:|---:|---:|---:|---|---:|
+| short / ts / 4t | 9.76 | 7.4 | **1.32** | 1870 | `halo nama saya damayanti saya sedang menguji pengenalan suara bahasa indonesia di perangkat ini` | **0** |
+| long / ts / 4t | 9.13 | 17.8 | **0.51** | 1214 | verbatim (lowercase, tanpa tanda baca) | **0** |
+| long / lev / 4t | 10.81 | 17.8 | 0.61 | 1214 | verbatim (satu variasi kapital) | **0** |
+| long / ts / 8t | 11.22 | 17.8 | 0.63 | 1214 | verbatim (lowercase) | **0** |
+
+Diukur omni-spike run 5 (2026-12-20, macos-26 runner 4-vCPU, tree rebased
+@ e69f6a4f + shim e4ee3764). Bacaan angka:
+
+- **Kualitas `id`: sempurna pada sintesis Damayanti** — WER ~0 di kedua
+  klip; beda hanya kapitalisasi/tanda baca (ASR mengeluarkan huruf kecil).
+- **Windowing > 5 s bebas jahit** — tidak ada kata duplikat/hilang di klip
+  17,8 s dengan merger default `timestamp`; levenshtein menambah ±18% wall
+  tanpa keuntungan terlihat → shim default `timestamp` dipertahankan.
+- **RTF**: 0.51 pada 4 thread (klip panjang, sudah termasuk cold load) —
+  jauh di bawah bar 1.0. Klip 7,4 s RTF 1.32 karena *fixed overhead*
+  cold model-load + kompilasi XNNPack (~7–8 s) mendominasi audio pendek —
+  warm start jauh lebih murah. **8 thread lebih LAMBAT dari 4** (11.22 vs
+  9.13) pada runner 4-vCPU: oversubscription; shim default `threads=4`.
+- **Peak RSS 1.2 GB steady** (klip panjang), 1.87 GB pada klip pendek
+  (cold). Muat desktop dengan mudah; ponsel 8 GB masih ada headroom,
+  tapi fallback `moonshine-tiny` tetap layak disiapkan untuk RAM kecil —
+  keputusan mengikuti gate Fase-2-Android, bukan desktop.
+- First-load cost tidak diisolasi di run ini (setiap kasus start dingin
+  karena proses runner baru); ~7–8 s fixed overhead terlihat konsisten
+  pada klip pendek — cukup untuk UX (indikator "mempersiapkan engine").
 
 WER by eye against the ground truth first (both clips have unambiguous
 wording); a real Levenshtein scorer only if the eyeball verdict is borderline.
@@ -139,9 +161,11 @@ wording); a real Levenshtein scorer only if the eyeball verdict is borderline.
 - 16 kHz input: kawai's side normalizes through the media-edit FFmpeg seam
   (`media_codec::decode_audio(path, 16000, 1)` — in-process, no shell-out).
 
-## Next after the numbers
+## Next after the numbers — DECIDED (2026-12-20)
 
-- RTF/RAM/quality all green → shape the C shim + `media_caption` (Fase 2).
-- Quality short on `id` → try `moonshine-tiny` (tiny, multilingual? check its
-  HF card) or `parakeet-tdt-0.6b-v3` before committing the seam.
-- RTF > 1 on CPU → decide GPU rung (`--backend gpu`) or park Fase 2.
+- **Semua hijau** (WER 0, RTF 0.51 @4t, RSS 1.2 GB) → Fase 2 LANDED:
+  shim `omni/c/` + `local_llm::omni` (dlopen) + op `media_caption` + tool +
+  view + section Generator + staging release desktop. Lihat §3 status Fase 2
+  di PLAN-concat-editor.md dan AGENTS.md Roadmap (bullet Captions lane).
+  moonshine-tiny TIDAK dibutuhkan untuk desktop; tetap kandidat fallback
+  untuk Fase-2-Android (RAM kecil).
