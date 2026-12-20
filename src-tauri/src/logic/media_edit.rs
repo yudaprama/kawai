@@ -3,8 +3,9 @@
 //! Clips from the office Library are composed into ONE H.264 MP4 through the
 //! in-process FFmpeg seam (`media-codec`, built on the vendored Concat
 //! crates). A clip is either a still image held for a number of seconds or a
-//! trimmed stretch of a stored video; an optional audio file is mixed over the
-//! clip's timeline span. Nothing here spawns a process: the sidecar under
+//! trimmed stretch of a stored video; zero or more audio overlays (each with
+//! its own source trim, in-clip start, speed/pitch, gain and fades) are mixed
+//! over the timeline. Nothing here spawns a process: the sidecar under
 //! `scripts/ffmpeg/` stays the storyboard/video lane's encoder.
 //!
 //! Two contracts worth stating:
@@ -61,12 +62,32 @@ pub struct EditClip {
     pub trim_start: Option<f64>,
     /// Video only: source second where the clip ends (default the duration).
     pub trim_end: Option<f64>,
-    /// Optional audio from the Library mixed over this clip's span.
-    pub audio_file_id: Option<String>,
-    /// Audio only: source second where the overlay starts (default 0).
-    pub audio_trim_start: Option<f64>,
-    /// Audio only: source second where the overlay ends (default min(clip, source)).
-    pub audio_trim_end: Option<f64>,
+    /// Optional audio overlays mixed over this clip's span; several mix together.
+    pub audios: Vec<EditAudio>,
+}
+
+/// One audio overlay mixed over a clip's span (camelCase on the wire).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EditAudio {
+    /// Library id of a stored audio file (or a video that carries sound).
+    pub file_id: String,
+    /// Source second where the overlay starts (default 0).
+    pub trim_start: Option<f64>,
+    /// Source second where the overlay ends (default the source duration).
+    pub trim_end: Option<f64>,
+    /// Seconds into the clip where the overlay starts (default 0).
+    pub at: Option<f64>,
+    /// Source seconds consumed per timeline second (default 1).
+    pub speed: Option<f64>,
+    /// Keep pitch while changing speed (default true; false is the tape effect).
+    pub preserve_pitch: Option<bool>,
+    /// Linear gain (default 1.0).
+    pub volume: Option<f64>,
+    /// Fade in over this many seconds from the overlay's start (default 0).
+    pub fade_in: Option<f64>,
+    /// Fade out over this many seconds into the overlay's end (default 0).
+    pub fade_out: Option<f64>,
 }
 
 /// An edit request (camelCase on the wire).
@@ -198,7 +219,7 @@ fn ext_in(ext: &str, list: &[&str]) -> bool {
 struct PlannedClip {
     segment: Segment,
     seconds: f64,
-    audio: Option<AudioOverlay>,
+    audios: Vec<AudioOverlay>,
 }
 
 fn plan_clip(user_id: &str, index: usize, clip: &EditClip, at: f64) -> Result<PlannedClip, String> {
@@ -280,75 +301,111 @@ fn plan_clip(user_id: &str, index: usize, clip: &EditClip, at: f64) -> Result<Pl
         ));
     };
 
-    let audio = match clip
-        .audio_file_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        Some(audio_id) => Some(plan_audio(user_id, index, audio_id, clip, seconds, at)?),
-        None => None,
-    };
+    let mut audios = Vec::with_capacity(clip.audios.len());
+    for (audio_index, audio) in clip.audios.iter().enumerate() {
+        audios.push(plan_audio(user_id, index, audio_index, audio, seconds, at)?);
+    }
     Ok(PlannedClip {
         segment,
         seconds,
-        audio,
+        audios,
     })
 }
 
 fn plan_audio(
     user_id: &str,
     index: usize,
-    audio_id: &str,
-    clip: &EditClip,
+    audio_index: usize,
+    audio: &EditAudio,
     clip_seconds: f64,
-    at: f64,
+    clip_at: f64,
 ) -> Result<AudioOverlay, String> {
-    let (path, file) =
-        store::resolve(user_id, audio_id).map_err(|e| format!("clip {index} audio: {e}"))?;
+    let label = format!("clip {index} audio {audio_index}");
+    let audio_id = audio.file_id.trim();
+    if audio_id.is_empty() {
+        return Err(format!("{label}: fileId is required"));
+    }
+    let (path, file) = store::resolve(user_id, audio_id).map_err(|e| format!("{label}: {e}"))?;
     let ext = file.ext.to_lowercase();
     if !ext_in(&ext, AUDIO_EXTS) && !ext_in(&ext, VIDEO_EXTS) {
         return Err(format!(
-            "clip {index} audio: '{}' (.{ext}) is not audio ({})",
+            "{label}: '{}' (.{ext}) is not audio ({})",
             file.original_name,
             AUDIO_EXTS.join(", ")
         ));
     }
     let summary = media_codec::probe(&path)
-        .map_err(|e| format!("clip {index} audio ('{}'): {e}", file.original_name))?;
+        .map_err(|e| format!("{label} ('{}'): {e}", file.original_name))?;
     if !summary.has_audio {
         return Err(format!(
-            "clip {index} audio: '{}' has no audio stream",
+            "{label}: '{}' has no audio stream",
             file.original_name
         ));
     }
     if summary.duration_secs <= 0.0 {
         return Err(format!(
-            "clip {index} audio: '{}' reports no duration",
+            "{label}: '{}' reports no duration",
             file.original_name
         ));
     }
-    let source_start = clip
-        .audio_trim_start
+    let source_start = audio
+        .trim_start
         .unwrap_or(0.0)
         .clamp(0.0, summary.duration_secs);
-    let source_end = clip
-        .audio_trim_end
+    let source_end = audio
+        .trim_end
         .map(|end| end.clamp(0.0, summary.duration_secs))
         .unwrap_or(summary.duration_secs);
     if !(source_end > source_start) {
         return Err(format!(
-            "clip {index} audio: trim range {source_start:.3}s..{source_end:.3}s is empty \
-             (source is {:.3}s)",
+            "{label}: trim range {source_start:.3}s..{source_end:.3}s is empty (source is {:.3}s)",
             summary.duration_secs
         ));
     }
-    let seconds = (source_end - source_start).min(clip_seconds);
+    let offset = audio.at.unwrap_or(0.0);
+    if !offset.is_finite() || offset < 0.0 {
+        return Err(format!("{label}: at must be >= 0 (got {offset})"));
+    }
+    if offset >= clip_seconds {
+        return Err(format!(
+            "{label}: at {offset:.3}s is not inside the clip's {clip_seconds:.3}s"
+        ));
+    }
+    let speed = audio.speed.unwrap_or(1.0);
+    if !speed.is_finite() || !media_codec::AUDIO_SPEED_RANGE.contains(&speed) {
+        return Err(format!(
+            "{label}: speed must be between {} and {} (got {speed})",
+            media_codec::AUDIO_SPEED_RANGE.start(),
+            media_codec::AUDIO_SPEED_RANGE.end()
+        ));
+    }
+    let volume = audio.volume.unwrap_or(1.0);
+    if !volume.is_finite() || volume < 0.0 {
+        return Err(format!("{label}: volume must be >= 0 (got {volume})"));
+    }
+    let seconds = ((source_end - source_start) / speed).min(clip_seconds - offset);
+    let fade_in = audio.fade_in.unwrap_or(0.0);
+    let fade_out = audio.fade_out.unwrap_or(0.0);
+    for (name, value) in [("fadeIn", fade_in), ("fadeOut", fade_out)] {
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!("{label}: {name} must be >= 0 (got {value})"));
+        }
+        if value > seconds {
+            return Err(format!(
+                "{label}: {name} {value:.3}s exceeds the overlay's {seconds:.3}s"
+            ));
+        }
+    }
     Ok(AudioOverlay {
         path,
-        at,
+        at: clip_at + offset,
         source_start,
         seconds,
+        speed,
+        preserve_pitch: audio.preserve_pitch.unwrap_or(true),
+        volume,
+        fade_in,
+        fade_out,
     })
 }
 
@@ -394,11 +451,13 @@ fn run(
     // whole frames, so clamp to what is left and drop a spent one.
     let mut overlays: Vec<AudioOverlay> = planned
         .iter()
-        .filter_map(|entry| entry.audio.clone())
+        .flat_map(|entry| entry.audios.iter().cloned())
         .collect();
     for overlay in &mut overlays {
         let left = (duration_secs - overlay.at).max(0.0);
         overlay.seconds = overlay.seconds.min(left);
+        overlay.fade_in = overlay.fade_in.min(overlay.seconds);
+        overlay.fade_out = overlay.fade_out.min(overlay.seconds);
     }
     overlays.retain(|overlay| overlay.seconds > 0.0);
 
@@ -471,15 +530,26 @@ mod tests {
     #[test]
     fn request_deserializes_camel_case() {
         let request: EditRequest = serde_json::from_str(
-            r#"{"clips":[{"fileId":"a","trimStart":1.5,"audioFileId":"b","audioTrimEnd":3}],
+            r#"{"clips":[{"fileId":"a","trimStart":1.5,"audios":[
+                    {"fileId":"b","trimEnd":3,"at":0.5,"speed":2.0,
+                     "preservePitch":false,"volume":0.5,"fadeIn":0.1,"fadeOut":0.2}
+                ]}],
                 "resolution":"640x360","fps":30}"#,
         )
         .unwrap();
         assert_eq!(request.clips.len(), 1);
         assert_eq!(request.clips[0].file_id, "a");
         assert_eq!(request.clips[0].trim_start, Some(1.5));
-        assert_eq!(request.clips[0].audio_file_id.as_deref(), Some("b"));
-        assert_eq!(request.clips[0].audio_trim_end, Some(3.0));
+        assert_eq!(request.clips[0].audios.len(), 1);
+        let audio = &request.clips[0].audios[0];
+        assert_eq!(audio.file_id, "b");
+        assert_eq!(audio.trim_end, Some(3.0));
+        assert_eq!(audio.at, Some(0.5));
+        assert_eq!(audio.speed, Some(2.0));
+        assert_eq!(audio.preserve_pitch, Some(false));
+        assert_eq!(audio.volume, Some(0.5));
+        assert_eq!(audio.fade_in, Some(0.1));
+        assert_eq!(audio.fade_out, Some(0.2));
         assert_eq!(request.fps, Some(30));
         assert!(request.name.is_none());
     }

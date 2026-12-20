@@ -7,10 +7,12 @@
 //! rendered where the lane cannot run.
 //!
 //! The form is deliberately small: an ordered clip list (still = duration,
-//! video = trim range), an optional audio overlay per clip, one output
-//! geometry, and one Render button. Anything the backend validates better than
-//! the UI does (clamping trims into the real source duration, checking that an
-//! audio file has sound) is left to it and shown verbatim on failure.
+//! video = trim range), zero or more audio overlays per clip (source range,
+//! offset, speed/pitch, gain, fades), one output geometry, and one Render
+//! button. Anything the backend validates better than the UI does (clamping
+//! trims into the real source duration, checking that an audio file has
+//! sound, clamping an overlay to its clip) is left to the backend and shown
+//! verbatim on failure.
 
 import { useState } from "react";
 
@@ -22,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/hooks/use-i18n";
 import { call, errText, type KnowledgeFileInfo } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
@@ -50,6 +53,35 @@ function kindOf(ext: string | undefined): Kind | null {
   return null;
 }
 
+/** One audio overlay's raw text inputs (numbers stay strings while typing). */
+interface AudioDraft {
+  key: string;
+  fileId: string;
+  trimStart: string;
+  trimEnd: string;
+  at: string;
+  speed: string;
+  preservePitch: boolean;
+  volume: string;
+  fadeIn: string;
+  fadeOut: string;
+}
+
+function newAudio(): AudioDraft {
+  return {
+    key: crypto.randomUUID(),
+    fileId: "",
+    trimStart: "",
+    trimEnd: "",
+    at: "",
+    speed: "",
+    preservePitch: true,
+    volume: "",
+    fadeIn: "",
+    fadeOut: "",
+  };
+}
+
 /** One clip row's raw text inputs (numbers stay strings while typing). */
 interface ClipDraft {
   key: string;
@@ -57,9 +89,7 @@ interface ClipDraft {
   seconds: string;
   trimStart: string;
   trimEnd: string;
-  audioFileId: string;
-  audioTrimStart: string;
-  audioTrimEnd: string;
+  audios: AudioDraft[];
 }
 
 function newClip(): ClipDraft {
@@ -69,9 +99,7 @@ function newClip(): ClipDraft {
     seconds: "",
     trimStart: "",
     trimEnd: "",
-    audioFileId: "",
-    audioTrimStart: "",
-    audioTrimEnd: "",
+    audios: [],
   };
 }
 
@@ -131,6 +159,21 @@ export function EditSection() {
   const setField = (key: string, field: keyof ClipDraft, value: string) =>
     update(key, { [field]: value } as Partial<ClipDraft>);
 
+  const updateAudio = (clipKey: string, audioKey: string, patch: Partial<AudioDraft>) =>
+    setClips((prev) =>
+      prev.map((clip) =>
+        clip.key === clipKey
+          ? {
+              ...clip,
+              audios: clip.audios.map((audio) => (audio.key === audioKey ? { ...audio, ...patch } : audio)),
+            }
+          : clip,
+      ),
+    );
+
+  const setAudioField = (clipKey: string, audioKey: string, field: keyof AudioDraft, value: string) =>
+    updateAudio(clipKey, audioKey, { [field]: value } as Partial<AudioDraft>);
+
   const move = (index: number, delta: number) =>
     setClips((prev) => {
       const next = [...prev];
@@ -161,9 +204,19 @@ export function EditSection() {
             seconds: numOrUndefined(clip.seconds),
             trimStart: numOrUndefined(clip.trimStart),
             trimEnd: numOrUndefined(clip.trimEnd),
-            audioFileId: clip.audioFileId || undefined,
-            audioTrimStart: numOrUndefined(clip.audioTrimStart),
-            audioTrimEnd: numOrUndefined(clip.audioTrimEnd),
+            audios: clip.audios
+              .filter((audio) => audio.fileId)
+              .map((audio) => ({
+                fileId: audio.fileId,
+                trimStart: numOrUndefined(audio.trimStart),
+                trimEnd: numOrUndefined(audio.trimEnd),
+                at: numOrUndefined(audio.at),
+                speed: numOrUndefined(audio.speed),
+                preservePitch: audio.preservePitch,
+                volume: numOrUndefined(audio.volume),
+                fadeIn: numOrUndefined(audio.fadeIn),
+                fadeOut: numOrUndefined(audio.fadeOut),
+              })),
           })),
           name: name.trim() || undefined,
           resolution: resolution.trim() || undefined,
@@ -306,54 +359,109 @@ export function EditSection() {
                   </div>
                 )}
 
-                {audioFiles.length > 0 && (
-                  <>
-                    <Select
-                      onValueChange={(value) => update(clip.key, { audioFileId: value === "__none__" ? "" : value })}
-                      value={clip.audioFileId || "__none__"}
-                    >
-                      <SelectTrigger className="h-8 rounded-[8px] max-md:h-11">
-                        <span className="truncate">
-                          {clip.audioFileId
-                            ? (byId.get(clip.audioFileId)?.originalName ?? t("editGenerator.pickAudio"))
-                            : t("editGenerator.pickAudio")}
-                        </span>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">{t("editGenerator.none")}</SelectItem>
-                        {audioFiles.map((file) => (
-                          <SelectItem key={file.id} value={file.id}>
-                            {file.originalName}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {clip.audioFileId && (
-                      <div className="grid grid-cols-2 gap-2">
-                        {(
-                          [
-                            ["audioTrimStart", t("editGenerator.audioStart")],
-                            ["audioTrimEnd", t("editGenerator.audioEnd")],
-                          ] as const
-                        ).map(([field, label]) => (
-                          <div className="flex flex-col gap-1" key={field}>
-                            <Label className="text-muted-foreground text-xs" htmlFor={`edit-${field}-${clip.key}`}>
-                              {label}
-                            </Label>
-                            <Input
-                              className="h-8 rounded-[8px] max-md:h-11"
-                              id={`edit-${field}-${clip.key}`}
-                              min={0}
-                              onChange={(event) => setField(clip.key, field, event.target.value)}
-                              step={0.1}
-                              type="number"
-                              value={clip[field]}
-                            />
-                          </div>
-                        ))}
+                {audioFiles.length > 0 ? (
+                  <div className="flex flex-col gap-2 border-t pt-2">
+                    {clip.audios.map((audio, audioIndex) => (
+                      <div className="flex flex-col gap-2 rounded-[8px] border p-2" key={audio.key}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground text-[0.6875rem] font-medium uppercase">
+                            {t("editGenerator.audioOverlay", { n: audioIndex + 1 })}
+                          </span>
+                          <Button
+                            aria-label={t("editGenerator.removeAudio")}
+                            onClick={() =>
+                              update(clip.key, {
+                                audios: clip.audios.filter((entry) => entry.key !== audio.key),
+                              })
+                            }
+                            size="icon"
+                            title={t("editGenerator.removeAudio")}
+                            type="button"
+                            variant="ghost"
+                          >
+                            <Icon name="trash-2" className="size-3.5" />
+                          </Button>
+                        </div>
+
+                        <Select
+                          onValueChange={(value) => updateAudio(clip.key, audio.key, { fileId: value })}
+                          value={audio.fileId || undefined}
+                        >
+                          <SelectTrigger className="h-8 rounded-[8px] max-md:h-11">
+                            <span className="truncate">
+                              {audio.fileId
+                                ? (byId.get(audio.fileId)?.originalName ?? t("editGenerator.pickAudio"))
+                                : t("editGenerator.pickAudio")}
+                            </span>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {audioFiles.map((file) => (
+                              <SelectItem key={file.id} value={file.id}>
+                                {file.originalName}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              ["trimStart", t("editGenerator.trimStart")],
+                              ["trimEnd", t("editGenerator.trimEnd")],
+                              ["at", t("editGenerator.audioAt")],
+                              ["speed", t("editGenerator.speed")],
+                              ["volume", t("editGenerator.volume")],
+                              ["fadeIn", t("editGenerator.fadeIn")],
+                              ["fadeOut", t("editGenerator.fadeOut")],
+                            ] as const
+                          ).map(([field, label]) => (
+                            <div className="flex flex-col gap-1" key={field}>
+                              <Label
+                                className="text-muted-foreground text-[0.6875rem]"
+                                htmlFor={`edit-${field}-${clip.key}-${audio.key}`}
+                              >
+                                {label}
+                              </Label>
+                              <Input
+                                className="h-8 rounded-[8px] max-md:h-11"
+                                id={`edit-${field}-${clip.key}-${audio.key}`}
+                                min={0}
+                                onChange={(event) => setAudioField(clip.key, audio.key, field, event.target.value)}
+                                step={0.1}
+                                type="number"
+                                value={audio[field]}
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[0.8125rem]">
+                          <Label
+                            className="text-muted-foreground font-medium"
+                            htmlFor={`edit-pitch-${clip.key}-${audio.key}`}
+                          >
+                            {t("editGenerator.preservePitch")}
+                          </Label>
+                          <Switch
+                            aria-label={t("editGenerator.preservePitch")}
+                            checked={audio.preservePitch}
+                            id={`edit-pitch-${clip.key}-${audio.key}`}
+                            onCheckedChange={(checked) => updateAudio(clip.key, audio.key, { preservePitch: checked })}
+                          />
+                        </div>
                       </div>
-                    )}
-                  </>
+                    ))}
+                    <Button
+                      onClick={() => update(clip.key, { audios: [...clip.audios, newAudio()] })}
+                      type="button"
+                      variant="outline"
+                    >
+                      <Icon name="plus" className="size-4" />
+                      {t("editGenerator.addAudio")}
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground text-xs">{t("editGenerator.noAudio")}</p>
                 )}
               </div>
             );

@@ -34,8 +34,8 @@ impl AgentTool for MediaEditTool {
 
     fn description(&self) -> String {
         "Edit video on this device with the local FFmpeg engine (in-process) — trim, join and \
-         re-encode Library clips into ONE H.264 MP4, with optional audio mixed over each clip. \
-         No cloud call, no cost.\n\
+         re-encode Library clips into ONE H.264 MP4, with optional audio overlays (speed, \
+         pitch, gain, fades; several mixed per clip). No cloud call, no cost.\n\
          \n\
          Inputs:\n\
          • `clips` — an ordered list, each from the Library:\n\
@@ -44,16 +44,22 @@ impl AgentTool for MediaEditTool {
            – a video (`mp4/webm/mov/m4v`): `trimStart` (default 0) and `trimEnd` (default the \
              end) pick the source range, clamped into the real duration; `seconds` optionally \
              shortens it further (clamped to what the range has).\n\
-           – `audioFileId` optionally mixes a stored audio file (or a video's sound) over this \
-             clip's span; `audioTrimStart`/`audioTrimEnd` pick the source range, and the overlay \
-             is clamped to the clip's length.\n\
+           – `audios` optionally mixes zero or more audio overlays over this clip's span. \
+             Each overlay is `{fileId, trimStart?, trimEnd?, at?, speed?, preservePitch?, \
+             volume?, fadeIn?, fadeOut?}`: a stored audio file (or a video with sound), \
+             trimmed in source seconds, starting `at` seconds into the clip (default 0), \
+             playing at `speed` source-seconds per timeline-second (0.0625–16, default 1), \
+             with linear `volume` (default 1, 0 silent) and `fadeIn`/`fadeOut` seconds. \
+             `preservePitch` defaults true; false is the tape effect (pitch follows speed). \
+             Its timeline length is (trimEnd − trimStart) / speed clamped to the rest of the \
+             clip; fades cannot exceed it. Several overlays mix together.\n\
          • `name` — output file name (always stored as `.mp4`; default `media-edit-<timestamp>`).\n\
          • `resolution` — `WIDTHxHEIGHT` (default `1280x720`; both sides even, max 8192).\n\
          • `fps` — output frame rate (default 24, 1–240).\n\
          \n\
          Output is a flat envelope with `fileId` (the stored MP4), its size, geometry, measured \
-         duration and the clip counts. Every clip is re-encoded to the one output geometry, so \
-         mixed sources compose cleanly; still images are scaled to fill the frame."
+         duration and clip/audio-overlay counts. Every clip is re-encoded to the one output \
+         geometry, so mixed sources compose cleanly; still images are scaled to fill the frame."
             .to_string()
     }
 
@@ -72,9 +78,25 @@ impl AgentTool for MediaEditTool {
                             "seconds": { "type": "number", "description": "Timeline length. Required for a still; optional for video (clamped to the trim range)." },
                             "trimStart": { "type": "number", "description": "Video only: source second where the clip starts. Default 0." },
                             "trimEnd": { "type": "number", "description": "Video only: source second where the clip ends. Default the duration." },
-                            "audioFileId": { "type": "string", "description": "Optional audio from the Library mixed over this clip." },
-                            "audioTrimStart": { "type": "number", "description": "Audio only: source second where the overlay starts. Default 0." },
-                            "audioTrimEnd": { "type": "number", "description": "Audio only: source second where the overlay ends. Default min(clip, source)." }
+                            "audios": {
+                                "type": "array",
+                                "description": "Optional audio overlays mixed over this clip. Several mix together.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "fileId": { "type": "string", "description": "Library id of a stored audio file (or a video with sound)." },
+                                        "trimStart": { "type": "number", "description": "Source second where the overlay starts. Default 0." },
+                                        "trimEnd": { "type": "number", "description": "Source second where the overlay ends. Default the source duration." },
+                                        "at": { "type": "number", "description": "Seconds into this clip where the overlay starts. Default 0." },
+                                        "speed": { "type": "number", "description": "Playback rate in source seconds per timeline second, 0.0625-16. Default 1." },
+                                        "preservePitch": { "type": "boolean", "description": "Keep pitch while changing speed. Default true; false is the tape effect." },
+                                        "volume": { "type": "number", "description": "Linear gain, 1.0 unity and 0 silent. Default 1." },
+                                        "fadeIn": { "type": "number", "description": "Fade-in seconds from the overlay's start. Default 0." },
+                                        "fadeOut": { "type": "number", "description": "Fade-out seconds into the overlay's end. Default 0." }
+                                    },
+                                    "required": ["fileId"]
+                                }
+                            }
                         },
                         "required": ["fileId"]
                     }
@@ -169,10 +191,21 @@ mod tests {
         let description = tool.description();
         assert!(description.contains("clips"), "{description}");
         assert!(description.contains("trimStart"), "{description}");
-        assert!(description.contains("audioFileId"), "{description}");
+        assert!(description.contains("audios"), "{description}");
+        assert!(description.contains("preservePitch"), "{description}");
+        assert!(description.contains("fadeIn"), "{description}");
         assert!(description.contains("seconds"), "{description}");
         let params = tool.parameters();
-        assert!(params["properties"]["clips"]["items"]["properties"]["fileId"].is_object());
+        let clip = &params["properties"]["clips"]["items"]["properties"];
+        assert!(clip["fileId"].is_object());
+        let audio = &clip["audios"]["items"]["properties"];
+        assert!(audio["fileId"].is_object());
+        assert!(audio["speed"].is_object());
+        assert!(audio["preservePitch"].is_object());
+        assert!(audio["volume"].is_object());
+        assert!(audio["fadeIn"].is_object());
+        assert!(audio["fadeOut"].is_object());
+        assert!(clip.get("audioFileId").is_none());
         assert_eq!(params["required"][0], "clips");
     }
 

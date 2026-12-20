@@ -2,11 +2,13 @@
 //
 // Exercises the REAL chain end-to-end: the generator toolset merge →
 // `media_edit` over Library clips → one H.264 MP4. A generated PNG still plus a
-// generated WAV are imported into the office store, then edited with an audio
-// overlay; the stored MP4 is probed back (video AND audio streams, duration).
-// A second pass trims two stretches of that MP4 and joins them. Then the
-// contracts: no clips, a bogus file id, a trim on a still and an odd
-// resolution are all refused with a message naming the problem.
+// generated WAV are imported into the office store, then edited with two
+// audio overlays (speed + pitch preservation + gain + fades, mixed together);
+// the stored MP4 is probed back (video AND audio streams, duration). A second
+// pass trims two stretches of that MP4 and joins them. Then the contracts: no
+// clips, a bogus file id, a trim on a still, an odd resolution and bad audio
+// overlay fields (rate, gain, fade, non-audio) are all refused with a message
+// naming the problem.
 //
 // Usage (from src-tauri/):
 //   cargo run --example media_edit_smoke --features media-edit
@@ -119,7 +121,7 @@ async fn main() {
     );
     println!("[media_edit_smoke] toolset carries media_edit");
 
-    // 1. still + audio overlay → MP4 with both streams
+    // 1. still + two audio overlays (speed/preservePitch/volume/fades) → MP4
     let envelope = dispatch(
         &toolset,
         "media_edit",
@@ -127,9 +129,30 @@ async fn main() {
             "clips": [{
                 "fileId": still.id,
                 "seconds": 1.0,
-                "audioFileId": sound.id,
-                "audioTrimStart": 0.0,
-                "audioTrimEnd": 1.0
+                "audios": [
+                    {
+                        "fileId": sound.id,
+                        "trimStart": 0.0,
+                        "trimEnd": 1.0,
+                        "at": 0.0,
+                        "speed": 0.5,
+                        "preservePitch": true,
+                        "volume": 0.6,
+                        "fadeIn": 0.1,
+                        "fadeOut": 0.2
+                    },
+                    {
+                        "fileId": sound.id,
+                        "trimStart": 0.2,
+                        "trimEnd": 0.8,
+                        "at": 0.2,
+                        "speed": 1.0,
+                        "preservePitch": false,
+                        "volume": 0.3,
+                        "fadeIn": 0.05,
+                        "fadeOut": 0.1
+                    }
+                ]
             }],
             "name": "edit-still",
             "resolution": "320x180",
@@ -144,7 +167,7 @@ async fn main() {
     assert_eq!(envelope["resolution"], "320x180", "{envelope}");
     assert_eq!(envelope["fps"], 12, "{envelope}");
     assert_eq!(envelope["clips"], 1, "{envelope}");
-    assert_eq!(envelope["audioClips"], 1, "{envelope}");
+    assert_eq!(envelope["audioClips"], 2, "{envelope}");
     assert_eq!(number(&envelope, "durationSecs"), 1.0);
     let first_id = envelope["fileId"].as_str().expect("fileId").to_string();
     let (first_path, _) = store::resolve(user, &first_id).expect("resolve first");
@@ -233,6 +256,66 @@ async fn main() {
     .await
     .unwrap_err();
     assert!(err.contains("even"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0,
+                        "audios": [{ "fileId": sound.id, "speed": 32.0 }] }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("speed"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0,
+                        "audios": [{ "fileId": sound.id, "volume": -1.0 }] }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("volume"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0,
+                        "audios": [{ "fileId": sound.id, "fadeOut": 2.0 }] }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("fadeOut"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0,
+                        "audios": [{ "fileId": still.id }] }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("not audio"), "{err}");
+
+    let err = dispatch(
+        &toolset,
+        "media_edit",
+        serde_json::json!({
+            "clips": [{ "fileId": still.id, "seconds": 1.0,
+                        "audios": [{ "fileId": sound.id, "at": 5.0 }] }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("inside the clip"), "{err}");
     println!("[media_edit_smoke] refusals name their cause");
 
     let _ = std::fs::remove_dir_all(&root);
