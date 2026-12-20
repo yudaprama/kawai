@@ -1,0 +1,26 @@
+diff --git a/build.rs b/build.rs
+index 618b63e..ffd99a9 100644
+--- a/build.rs
++++ b/build.rs
+@@ -30,7 +30,11 @@ fn main() {
+         .warnings(false)
+         // The stretcher runs in every test and every debug build that
+         // plays a sped-up clip; unoptimised Eigen is tens of times slower.
+-        .opt_level(3);
++        .opt_level(3)
++        // Keep the MSVC static CRT (/MT): the kawai release graph already
++        // pins /MT elsewhere (ocr-rs' MNN chain), and MSVC refuses to link
++        // /MT and /MD objects into one binary (LNK2038). No-op off MSVC.
++        .static_crt(true);
+     let sources = third_party.join("bungee").join("src");
+     let mut files: Vec<_> = std::fs::read_dir(&sources)
+         .expect("third_party/bungee/src is there")
+@@ -46,6 +50,8 @@ fn main() {
+         .file(third_party.join("pffft").join("pffft.c"))
+         .warnings(false)
+         .opt_level(3)
++        // Same MSVC static CRT as the bungee build above.
++        .static_crt(true)
+         // As Bungee's CMake builds it: fast maths, but infinities and NaN
+         // kept meaningful.
+         .flag_if_supported("-ffast-math")
