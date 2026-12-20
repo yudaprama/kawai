@@ -123,7 +123,7 @@ async fn run() {
         None,
     )
     .expect("import fixture");
-    let sine_file = store::import_as(
+    let _sine_file = store::import_as(
         user_id,
         "sine.wav",
         &wav_bytes(1.0, 16_000),

@@ -179,7 +179,12 @@ jobs:
           NATIVE="$PWD/cognee-litert-lm/native"
           export LITERT_LM_LIB_DIR="$NATIVE"
           export LITERT_OMNI_LIB_DIR="$NATIVE"
-          export RUSTFLAGS="-C link-arg=-Wl,-rpath,$NATIVE"
+          # The smoke RUNS (unlike macos-smoke's media-edit, which only
+          # compiles): ffmpeg-sys records @rpath-based install names for the
+          # Homebrew FFmpeg dylibs, so the binary needs an LC_RPATH into the
+          # keg on top of the staged litert dir.
+          FFMPEG_LIB="$(brew --prefix ffmpeg)/lib"
+          export RUSTFLAGS="-C link-arg=-Wl,-rpath,$NATIVE -C link-arg=-Wl,-rpath,$FFMPEG_LIB"
           cd cognee-litert-lm
           cargo test --features omni --lib
           cd ../src-tauri
