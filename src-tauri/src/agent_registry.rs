@@ -1345,10 +1345,11 @@ mod tests {
         assert_eq!(CODER_AGENT_ID, code_tools::agent::ID);
     }
 
-    /// With a workspace bound, the coder carries the seven code tools + the
-    /// runtime cross-cutting set; edit/write are confirmation-gated. With no
-    /// workspace, the code tools are absent (the persona redirects to the
-    /// Coding tab) but the agent still serves.
+    /// With a workspace bound, the coder carries the eight code tools + the
+    /// runtime cross-cutting set; edits and writes are autonomous (the
+    /// changed-file rail is the review surface, not a confirmation prompt).
+    /// With no workspace, the code tools are absent (the persona redirects to
+    /// the Coding tab) but the agent still serves.
     #[cfg(all(feature = "litert", feature = "code"))]
     #[test]
     fn coder_toolset_binds_workspace_and_gates_writes() {
@@ -1379,12 +1380,14 @@ mod tests {
         ] {
             assert!(names.contains(&tool), "missing {tool}: {names:?}");
         }
-        let confirmation = builtin()
-            .resolve(CODER_AGENT_ID)
-            .expect("coder definition")
-            .confirmation_for_tool("code_edit", &serde_json::json!({ "path": "src/a.rs" }))
-            .expect("edit is confirmation-gated");
-        assert!(confirmation.prompt.contains("src/a.rs"), "{confirmation:?}");
+        assert!(
+            builtin()
+                .resolve(CODER_AGENT_ID)
+                .expect("coder definition")
+                .confirmation_for_tool("code_edit", &serde_json::json!({ "path": "src/a.rs" }))
+                .is_none(),
+            "edits are autonomous"
+        );
         assert!(
             builtin()
                 .resolve(CODER_AGENT_ID)
