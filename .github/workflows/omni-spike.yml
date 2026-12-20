@@ -163,6 +163,16 @@ jobs:
           run_case long-lev-4t "$F/omni-spike-long.wav"  4 levenshtein
           run_case long-ts-8t  "$F/omni-spike-long.wav"  8 timestamp
 
+      # The captions lane decodes through media-codec → ffmpeg-the-third, so
+      # the Rust proof needs FFmpeg dev libs for pkg-config (build) and the
+      # shared closure loadable at runtime (decode runs in-process). Same
+      # provisioning as macos-smoke's media-edit check.
+      - name: Provision FFmpeg (media-edit)
+        run: |
+          set -euo pipefail
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
+
       - name: Rust seam proof (loader + media_caption_smoke)
         run: |
           set -euo pipefail
