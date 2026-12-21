@@ -682,7 +682,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: cognee-litert-lm/native
-          key: litert-lib-windows-x86_64-${{ steps.litert-lib-key.outputs.sha }}
+          key: litert-lib-windows-x86_64-omni-${{ steps.litert-lib-key.outputs.sha }}
 
       # Bazel is only needed on a dylib-cache miss. Mounted after the
       # submodule init so the WORKSPACE hash in the key resolves (pre-init it
@@ -780,7 +780,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: cognee-litert-lm/native
-          key: litert-lib-windows-x86_64-${{ steps.litert-lib-key.outputs.sha }}
+          key: litert-lib-windows-x86_64-omni-${{ steps.litert-lib-key.outputs.sha }}
 
       # ocr-rs `mnn-dynamic` was removed from src-tauri's features (see
       # b3743be); the MNN.dll download below only remains because

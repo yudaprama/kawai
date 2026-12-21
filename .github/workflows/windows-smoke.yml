@@ -74,12 +74,17 @@ jobs:
           set -euo pipefail
           echo "sha=$(git -C cognee-litert-lm/vendor/LiteRT-LM rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      # -omni marker: the set now includes the captions-seam litert-omni.dll
+      # (tauri.windows.conf.json lists it as a bundle resource). The bump also
+      # escapes the incomplete set the pre-omni build step saved under the old
+      # key. restore@v4 + an explicit guarded save below, so a partial build
+      # can never poison this key.
       - name: Restore litert-lm shared library
         id: litert-lib
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: cognee-litert-lm/native
-          key: litert-lib-windows-x86_64-${{ steps.litert-lib-key.outputs.sha }}
+          key: litert-lib-windows-x86_64-omni-${{ steps.litert-lib-key.outputs.sha }}
 
       # Bazel is only needed on a dylib-cache miss. Mounted after the
       # submodule init so the WORKSPACE hash in the key resolves
@@ -109,6 +114,7 @@ jobs:
           "TEMP=$newTemp" >> $env:GITHUB_ENV
 
       - name: Build litert-lm shared library
+        id: litert-build
         if: steps.litert-lib.outputs.cache-hit != 'true'
         shell: bash
         env:
@@ -118,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM
-          bazel --output_base=C:/_b build //c:litert-lm --config=windows \
+          bazel --output_base=C:/_b build //c:litert-lm //omni/c:litert-omni --config=windows \
             --jobs=4 --action_env=TMP --action_env=TEMP
           BZ_BIN="$(bazel --output_base=C:/_b info bazel-bin)"
           mkdir -p ../../native
@@ -135,6 +141,23 @@ jobs:
           # webgpu_dawn.dll); stage them next to the main DLL so PATH-based
           # loading resolves them.
           cp prebuilt/windows_x86_64/*.dll ../../native/
+          # Captions seam (//omni/c:litert-omni), same recipe as release.yml:
+          # tauri.windows.conf.json lists litert-omni.dll as a bundle resource,
+          # and without it EVERY cargo invocation on src-tauri dies in the
+          # build script. Runtime-only for the app (dlopen), so the smoke only
+          # needs the DLL present.
+          cp "$BZ_BIN/omni/c/litert-omni.dll" ../../native/
+
+      # Persist the DLL set only when the build produced ALL of it (the
+      # cache@v4 post-save this replaces also ran on failures — an incomplete
+      # set under the canonical key makes every future run hit a cache that
+      # lacks the DLL and skip the very build that would add it).
+      - name: Save litert-lm shared library
+        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: cognee-litert-lm/native
+          key: litert-lib-windows-x86_64-omni-${{ steps.litert-lib-key.outputs.sha }}
 
       # tauri_build validates bundle.resources at compile time, and
       # tauri.windows.conf.json lists ../cognee-litert-lm/native/MNN.dll —
