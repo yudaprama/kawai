@@ -5,8 +5,11 @@
 //! permission diagnosis. Foreign payloads are refused (null), never
 //! half-rendered.
 
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { call, errText } from "@/lib/api";
 import {
   parse,
   isRecord,
@@ -68,6 +71,126 @@ function PermissionRows({ perms }: { perms: Perm[] }) {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ── permission actions ──────────────────────────────────────────────────────
+
+type PermissionAction = "request" | "guide";
+
+function permsFromEnvelope(d: Record<string, unknown>): Perm[] | null {
+  if (
+    !("accessibility" in d) &&
+    !("screen_recording" in d) &&
+    !("screenRecording" in d) &&
+    !("automation" in d)
+  ) {
+    return null;
+  }
+  return [perm(d.accessibility), perm(d.screen_recording ?? d.screenRecording), perm(d.automation)];
+}
+
+function guideNotice(guide: string): string {
+  switch (guide) {
+    case "started":
+      return "Permission guide opened — follow it in System Settings.";
+    case "already_running":
+      return "The permission guide is already open.";
+    case "not_needed":
+      return "Your permissions are already granted.";
+    default:
+      return `Guide: ${guide}`;
+  }
+}
+
+function isMacClient(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac/i.test(navigator.platform || navigator.userAgent);
+}
+
+/** Request / guide controls for `computer_permissions`: `request` asks the OS
+ *  for the missing grants (macOS re-execs the helper, Windows/Linux use their
+ *  native prompt), `guide` opens the macOS guided System Settings pane. */
+function usePermissionActions(initial: Perm[], platform: string | null) {
+  const [current, setCurrent] = useState(initial);
+  const [busy, setBusy] = useState<PermissionAction | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const signature = initial.map((p) => `${p.state}\u0000${p.suggestion ?? ""}`).join("\u0001");
+
+  useEffect(() => {
+    setCurrent(initial);
+    // `signature` is the content key for `initial`; the array identity changes
+    // on every render of the host tool card.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature]);
+
+  async function run(action: PermissionAction) {
+    if (busy) return;
+    setBusy(action);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await call<unknown>("computer_permissions", { request: { [action]: true } });
+      if (!isRecord(res)) {
+        setError("Unexpected response from computer_permissions.");
+        return;
+      }
+      if (res.ok === false) {
+        setError(
+          str(res.message) ?? str(res.suggestion) ?? str(res.code) ?? "Permission request failed.",
+        );
+        return;
+      }
+      const next = permsFromEnvelope(res);
+      if (next) setCurrent(next);
+      const guide = str(res.guide);
+      if (guide) setNotice(guideNotice(guide));
+      else if (action === "request") {
+        setNotice("The system may show a prompt; approve it, then check the status again.");
+      }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return { current, busy, notice, error, run, platform };
+}
+
+function PermissionDeniedActions() {
+  const actions = usePermissionActions([], null);
+  const mac = isMacClient();
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={actions.busy !== null}
+          onClick={() => actions.run("request")}
+        >
+          {actions.busy === "request" && <Spinner className="size-3.5" />}
+          Request access
+        </Button>
+        {mac && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actions.busy !== null}
+            onClick={() => actions.run("guide")}
+          >
+            {actions.busy === "guide" && <Spinner className="size-3.5" />}
+            Open guide
+          </Button>
+        )}
+      </div>
+      {actions.notice && <Footnote>{actions.notice}</Footnote>}
+      {actions.error && (
+        <div className="text-destructive text-xs break-words">{actions.error}</div>
+      )}
     </div>
   );
 }
@@ -230,6 +353,7 @@ export function renderComputerAction(output: unknown): ReactNode {
       {ok === false && message && (
         <div className="text-destructive break-words text-xs">{message}</div>
       )}
+      {ok === false && code === "PERM_DENIED" && <PermissionDeniedActions />}
       {postState && (
         <div className="text-muted-foreground text-xs">
           {[str(postState.role), str(postState.value) ? `= ${str(postState.value)}` : null]
@@ -256,6 +380,268 @@ export function renderComputerAction(output: unknown): ReactNode {
       )}
       {ok !== false && (
         <Footnote>Verify the effect with a fresh computer_snapshot before the next action.</Footnote>
+      )}
+    </TextCard>
+  );
+}
+
+// ── computer_find ──────────────────────────────────────────────────────────
+
+type FindMatch = {
+  refId: string | null;
+  role: string;
+  name: string | null;
+  value: string | null;
+  states: string[];
+  interactive: boolean;
+};
+
+function findMatch(v: unknown): FindMatch | null {
+  if (!isRecord(v) || typeof v.role !== "string") return null;
+  return {
+    refId: str(v.ref_id) ?? str(v.refId) ?? null,
+    role: v.role,
+    name: str(v.name) ?? null,
+    value: str(v.value) ?? null,
+    states: Array.isArray(v.states)
+      ? v.states.filter((s): s is string => typeof s === "string")
+      : [],
+    interactive: v.interactive === true,
+  };
+}
+
+/** `computer_find` → {kind:"computer_find", ok, command, match? | matches?,
+ *  count?, total_matches?, truncated?, roles_present?, snapshot_id?}. */
+export function renderComputerFind(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_find") return null;
+  const ok = typeof d.ok === "boolean" ? d.ok : null;
+  const code = str(d.code);
+  const message = str(d.message);
+  const countOnly = num(d.count);
+  const total = num(d.total_matches);
+  const truncated = d.truncated === true;
+  const snapshotId = str(d.snapshot_id) ?? str(d.snapshotId);
+  const rolesPresent = Array.isArray(d.roles_present)
+    ? d.roles_present.filter((s): s is string => typeof s === "string")
+    : [];
+  const rawMatches = Array.isArray(d.matches)
+    ? d.matches
+    : d.match !== undefined && d.match !== null
+      ? [d.match]
+      : [];
+  const matches = rawMatches.map(findMatch).filter((m): m is FindMatch => m !== null);
+
+  const metrics: Metric[] = [
+    {
+      label: "Verdict",
+      value: ok === false ? (code ?? "Failed") : "Done",
+      tone: ok === false ? "danger" : "ok",
+    },
+    {
+      label: "Matches",
+      value: countOnly != null ? fmtNum(countOnly) : total != null ? fmtNum(total) : fmtNum(matches.length),
+      sub: truncated ? "truncated" : undefined,
+    },
+    { label: "Snapshot", value: snapshotId ?? "—" },
+  ];
+
+  return (
+    <TextCard>
+      <MetricGrid items={metrics} />
+      {ok === false && message && (
+        <div className="text-destructive break-words text-xs">{message}</div>
+      )}
+      {ok !== false && countOnly == null && (
+        <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-2">
+          {matches.length === 0 ? (
+            <div className="text-muted-foreground text-xs">No matching elements.</div>
+          ) : (
+            matches.map((m, i) => (
+              <div
+                className="flex items-baseline justify-between gap-3 text-xs"
+                key={`${m.refId ?? m.role}-${i}`}
+              >
+                <span className="min-w-0 truncate">
+                  <span className="text-muted-foreground">{m.role}</span>
+                  {m.name && <span className="text-foreground"> · {m.name}</span>}
+                  {m.value && (
+                    <span className="text-muted-foreground font-mono"> = {m.value}</span>
+                  )}
+                </span>
+                <span className="shrink-0 font-mono text-accent">
+                  {m.refId ?? (m.interactive ? "interactive" : "—")}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      {rolesPresent.length > 0 && (
+        <div className="text-muted-foreground text-xs">
+          Roles present: {rolesPresent.join(", ")}
+        </div>
+      )}
+      {snapshotId && (
+        <Footnote>
+          Act on refs from THIS snapshot (`{snapshotId}:…`). A STALE_REF answer means the UI moved —
+          run find or snapshot again.
+        </Footnote>
+      )}
+    </TextCard>
+  );
+}
+
+// ── computer_wait ──────────────────────────────────────────────────────────
+
+/** `computer_wait` → {kind:"computer_wait", ok, command, found?, waited_ms?,
+ *  elapsed_ms?, text?, ref?, snapshot_id?, predicate?, window?, surface?,
+ *  event?, notification?, count?}. Mode-specific fields share one card. */
+export function renderComputerWait(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_wait") return null;
+  const ok = typeof d.ok === "boolean" ? d.ok : null;
+  const code = str(d.code);
+  const message = str(d.message);
+  const waited = num(d.waited_ms);
+  const elapsed = num(d.elapsed_ms);
+  const found = typeof d.found === "boolean" ? d.found : null;
+  const text = str(d.text);
+  const ref = str(d.ref);
+  const snapshotId = str(d.snapshot_id) ?? str(d.snapshotId);
+  const predicate = str(d.predicate);
+  const count = num(d.count);
+  const window = isRecord(d.window) ? d.window : null;
+  const surface = isRecord(d.surface) ? d.surface : null;
+  const event = isRecord(d.event) ? d.event : null;
+  const notification = isRecord(d.notification) ? d.notification : null;
+
+  const metrics: Metric[] = [
+    {
+      label: "Wait",
+      value:
+        ok === false
+          ? (code ?? "Failed")
+          : waited != null
+            ? "Slept"
+            : found === true
+              ? "Found"
+              : "Done",
+      tone: ok === false ? "danger" : "ok",
+    },
+    {
+      label: "Time",
+      value: waited != null ? `${fmtNum(waited)} ms` : elapsed != null ? `${fmtNum(elapsed)} ms` : "—",
+    },
+  ];
+
+  const detailRows: { label: string; value: string }[] = [];
+  if (text) detailRows.push({ label: "Text", value: text });
+  if (predicate) detailRows.push({ label: "Predicate", value: predicate });
+  if (ref) detailRows.push({ label: "Ref", value: ref });
+  if (snapshotId) detailRows.push({ label: "Snapshot", value: snapshotId });
+  if (count != null) detailRows.push({ label: "Count", value: fmtNum(count) });
+  if (window) {
+    detailRows.push({
+      label: "Window",
+      value: [str(window.app), str(window.title), str(window.id)].filter(Boolean).join(" · ") || "—",
+    });
+  }
+  if (surface) {
+    detailRows.push({
+      label: "Surface",
+      value: [str(surface.kind), str(surface.name), str(surface.title)].filter(Boolean).join(" · ") || "open",
+    });
+  }
+  if (event) {
+    detailRows.push({
+      label: "Event",
+      value: [str(event.kind), str(event.app), str(event.title)].filter(Boolean).join(" · ") || "—",
+    });
+  }
+  if (notification) {
+    detailRows.push({
+      label: "Notification",
+      value:
+        [str(notification.app_name), str(notification.title), str(notification.body)]
+          .filter(Boolean)
+          .join(" · ") || "—",
+    });
+  }
+
+  return (
+    <TextCard>
+      <MetricGrid items={metrics} />
+      {ok === false && message && (
+        <div className="text-destructive break-words text-xs">{message}</div>
+      )}
+      {detailRows.length > 0 && (
+        <div className="space-y-1">
+          {detailRows.map((row) => (
+            <div className="flex items-baseline justify-between gap-3 text-xs" key={row.label}>
+              <span className="text-muted-foreground shrink-0">{row.label}</span>
+              <span className="text-foreground min-w-0 truncate font-mono">{row.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </TextCard>
+  );
+}
+
+// ── computer_launch ────────────────────────────────────────────────────────
+
+/** `computer_launch` → {kind:"computer_launch", ok, command, app, pid,
+ *  process_instance?, window?, disposition?, suggestion?, renderer?, cdp?,
+ *  focus_returned?, front_watch?}. */
+export function renderComputerLaunch(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_launch") return null;
+  const ok = typeof d.ok === "boolean" ? d.ok : null;
+  const code = str(d.code);
+  const message = str(d.message);
+  const app = str(d.app);
+  const pid = num(d.pid);
+  const window = isRecord(d.window) ? d.window : null;
+  const delivery = isRecord(d.disposition) ? str(d.disposition.delivery) : null;
+  const suggestion = str(d.suggestion);
+  const renderer = str(d.renderer);
+  const cdp = isRecord(d.cdp) ? d.cdp : null;
+
+  const metrics: Metric[] = [
+    { label: "App", value: app ?? "—" },
+    { label: "PID", value: pid != null ? fmtNum(pid) : "—" },
+    {
+      label: "Window",
+      value: window ? (str(window.title) ?? "(untitled)") : "none yet",
+      sub: window ? str(window.id) ?? undefined : undefined,
+    },
+    {
+      label: "Verdict",
+      value: ok === false ? (code ?? "Failed") : delivery ?? "Done",
+      tone: ok === false ? "danger" : "ok",
+    },
+  ];
+
+  return (
+    <TextCard>
+      <MetricGrid items={metrics} />
+      {ok === false && message && (
+        <div className="text-destructive break-words text-xs">{message}</div>
+      )}
+      {renderer && (
+        <div className="text-muted-foreground text-xs">Renderer: {renderer}</div>
+      )}
+      {cdp && (
+        <div className="text-muted-foreground font-mono text-xs">
+          DevTools: {[str(cdp.endpoint), str(cdp.url), str(cdp.browser)].filter(Boolean).join(" · ")}
+        </div>
+      )}
+      {suggestion && <div className="text-muted-foreground text-xs">{suggestion}</div>}
+      {ok !== false && (
+        <Footnote>
+          Wait for a window (`computer_wait` window/event) or run a fresh computer_snapshot before acting.
+        </Footnote>
       )}
     </TextCard>
   );
@@ -342,14 +728,18 @@ function StatusCard({
   supported,
   platform,
   session,
-  perms,
+  perms: initialPerms,
 }: {
   supported: string | null;
   platform: string | null;
   session: string | null;
   perms: Perm[];
 }) {
+  const actions = usePermissionActions(initialPerms, platform);
+  const perms = actions.current;
   const denied = perms.some((p) => p.state === "denied");
+  const needsGrant = perms.some((p) => p.state !== "granted" && p.state !== "not_required");
+  const canAct = supported !== "false" && needsGrant;
   return (
     <TextCard>
       <MetricGrid
@@ -364,10 +754,38 @@ function StatusCard({
         ]}
       />
       <PermissionRows perms={perms} />
+      {canAct && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actions.busy !== null}
+            onClick={() => actions.run("request")}
+          >
+            {actions.busy === "request" && <Spinner className="size-3.5" />}
+            Request access
+          </Button>
+          {platform === "macos" && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={actions.busy !== null}
+              onClick={() => actions.run("guide")}
+            >
+              {actions.busy === "guide" && <Spinner className="size-3.5" />}
+              Open guide
+            </Button>
+          )}
+        </div>
+      )}
+      {actions.notice && <Footnote>{actions.notice}</Footnote>}
+      {actions.error && (
+        <div className="text-destructive text-xs break-words">{actions.error}</div>
+      )}
       {denied && (
         <Footnote>
-          A denied grant is a System Settings action only the user can take — ask them to add kawai
-          under Privacy &amp; Security → Accessibility.
+          A denied grant needs the user: Request access asks the system to prompt, and Open guide
+          walks through System Settings (macOS) with the right app highlighted.
         </Footnote>
       )}
     </TextCard>
@@ -391,12 +809,120 @@ export function renderComputerStatus(output: unknown): ReactNode {
   );
 }
 
+// ── computer_clipboard ──────────────────────────────────────────────────────
+
+/** `computer_clipboard` → {kind:"computer_clipboard", ok, command, type?,
+ *  text? | file_urls? | path?, width?, height? | found?, action?, steps?,
+ *  disposition?, code?, message?, suggestion?}. `clipboard_get` shows what was
+ *  read (or that the clipboard holds nothing for the format); `clipboard_set`
+ *  / `clipboard_clear` read like an action receipt. */
+export function renderComputerClipboard(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_clipboard") return null;
+  const ok = typeof d.ok === "boolean" ? d.ok : null;
+  const code = str(d.code);
+  const message = str(d.message);
+  const suggestion = str(d.suggestion);
+  const command = str(d.command) ?? "clipboard";
+  const type = str(d.type);
+  const found = typeof d.found === "boolean" ? d.found : null;
+  const text = str(d.text);
+  const fileUrls = Array.isArray(d.file_urls)
+    ? d.file_urls.filter((u): u is string => typeof u === "string")
+    : [];
+  const path = str(d.path);
+  const width = num(d.width);
+  const height = num(d.height);
+  const delivery = isRecord(d.disposition) ? str(d.disposition.delivery) : null;
+  const steps = Array.isArray(d.steps)
+    ? d.steps
+        .map((s) => {
+          if (!isRecord(s) || typeof s.label !== "string") return null;
+          return { label: s.label, outcome: str(s.outcome) ?? "—" };
+        })
+        .filter((s): s is { label: string; outcome: string } => s !== null)
+    : [];
+
+  const verdict =
+    ok === false
+      ? (code ?? "Failed")
+      : command === "clipboard_get"
+        ? found === false
+          ? "Empty"
+          : "Read"
+        : "Done";
+  const metrics: Metric[] = [
+    { label: "Action", value: command },
+    { label: "Format", value: type ?? "—" },
+    {
+      label: "Verdict",
+      value: verdict,
+      tone: ok === false ? "danger" : ok === true && found !== false ? "ok" : "default",
+    },
+  ];
+
+  return (
+    <TextCard>
+      <MetricGrid items={metrics} />
+      {ok === false && message && (
+        <div className="text-destructive text-xs break-words">{message}</div>
+      )}
+      {ok === false && suggestion && (
+        <div className="text-muted-foreground text-xs break-words">{suggestion}</div>
+      )}
+      {ok !== false && command === "clipboard_get" && found === false && (
+        <div className="text-muted-foreground text-xs">
+          Nothing on the clipboard for this format.
+        </div>
+      )}
+      {ok !== false && command === "clipboard_get" && text != null && (
+        <div className="max-h-64 overflow-y-auto rounded-lg border p-2 font-mono text-xs break-words whitespace-pre-wrap">
+          {text}
+        </div>
+      )}
+      {ok !== false && command === "clipboard_get" && fileUrls.length > 0 && (
+        <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-2">
+          {fileUrls.map((url, i) => (
+            <div className="truncate font-mono text-xs" key={`${url}-${i}`}>
+              {url}
+            </div>
+          ))}
+        </div>
+      )}
+      {ok !== false && command === "clipboard_get" && path && (
+        <div className="text-muted-foreground text-xs break-all font-mono">
+          {path}
+          {width != null && height != null ? ` · ${fmtNum(width)}×${fmtNum(height)}` : ""}
+        </div>
+      )}
+      {ok !== false && command !== "clipboard_get" && delivery && (
+        <div className="text-muted-foreground text-xs">Delivery: {delivery}</div>
+      )}
+      {ok !== false && steps.length > 0 && (
+        <div className="space-y-1">
+          {steps.map((s) => (
+            <div className="flex items-baseline justify-between gap-3 text-xs" key={s.label}>
+              <span className="text-foreground truncate">{s.label}</span>
+              <span className="text-muted-foreground shrink-0">{s.outcome}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </TextCard>
+  );
+}
+
 /** `computer_permissions` → {kind:"computer_permissions", ok, command,
- *  accessibility, screen_recording, automation, guide?}. */
+ *  accessibility, screen_recording, automation, platform?, guide?}. */
 export function renderComputerPermissions(output: unknown): ReactNode {
   const d = parse(output);
   if (!isRecord(d) || d.kind !== "computer_permissions") return null;
   return (
-    <StatusCard perms={perms(d)} platform={null} session={null} supported={null} />
+    <StatusCard
+      perms={perms(d)}
+      platform={str(d.platform) ?? null}
+      session={null}
+      supported={null}
+    />
   );
 }

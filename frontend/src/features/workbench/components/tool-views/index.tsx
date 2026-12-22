@@ -99,9 +99,13 @@ import { renderMediaRig } from "@/components/ai-elements/tool-renderers/media-ri
 import {
   renderComputerAction,
   renderComputerApps,
+  renderComputerClipboard,
+  renderComputerFind,
+  renderComputerLaunch,
   renderComputerPermissions,
   renderComputerSnapshot,
   renderComputerStatus,
+  renderComputerWait,
   renderComputerWindows,
 } from "@/components/ai-elements/tool-renderers/computer";
 import { renderSpeechAudio } from "@/components/ai-elements/tool-renderers/speech";
@@ -413,9 +417,14 @@ const registry: Record<string, StepView> = {
   // computer use — the builtin.computer lane (same implementation as the
   // chat registry; one view file, two registrations)
   computer_snapshot: (p) => renderComputerSnapshot(p),
+  computer_find: (p) => renderComputerFind(p),
+  computer_wait: (p) => renderComputerWait(p),
+  computer_launch: (p) => renderComputerLaunch(p),
+  computer_close_app: (p) => renderComputerAction(p),
   computer_click: (p) => renderComputerAction(p),
   computer_type: (p) => renderComputerAction(p),
   computer_set_value: (p) => renderComputerAction(p),
+  computer_form_action: (p) => renderComputerAction(p),
   computer_key: (p) => renderComputerAction(p),
   computer_scroll: (p) => renderComputerAction(p),
   computer_focus_window: (p) => renderComputerAction(p),
@@ -423,6 +432,9 @@ const registry: Record<string, StepView> = {
   computer_list_windows: (p) => renderComputerWindows(p),
   computer_status: (p) => renderComputerStatus(p),
   computer_permissions: (p) => renderComputerPermissions(p),
+  computer_clipboard_get: (p) => renderComputerClipboard(p),
+  computer_clipboard_set: (p) => renderComputerClipboard(p),
+  computer_clipboard_clear: (p) => renderComputerClipboard(p),
   speech_synthesize: (p) => renderSpeechAudio(p),
 
   // accounting — trading-books wedge (ledger view of exchange fills)

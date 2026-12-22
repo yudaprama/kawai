@@ -41,13 +41,16 @@
 //! unusable (worker join, unsupported platform), never a desktop-op result.
 
 use agent_desktop_core::response::output::ErrorPayload;
+use agent_desktop_core::system::launch_options::LaunchOptions;
 use agent_desktop_core::{
-    commands, AppError, CommandContext, Deadline, Direction, InteractionPolicy, PlatformAdapter,
-    SnapshotSurface,
+    commands, Action, AppError, ClipboardFormat, CommandContext, Deadline, Direction,
+    InteractionPolicy, PlatformAdapter, SnapshotSurface,
 };
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -58,6 +61,99 @@ use std::time::Duration;
 /// wedges past every internal deadline — the case where the worker is
 /// replaced on the next call.
 const OP_BACKSTOP: Duration = Duration::from_secs(90);
+
+/// Upper bound for a caller-supplied wait/launch timeout, kept below
+/// [`OP_BACKSTOP`] so a long-but-valid wait still answers its own timeout
+/// envelope instead of tripping the worker backstop.
+const MAX_OP_TIMEOUT_MS: u64 = 80_000;
+
+/// The CLI's default wait budget (`wait` without an explicit timeout).
+const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
+
+/// The CLI's default launch budget (`launch` without an explicit timeout).
+const DEFAULT_LAUNCH_TIMEOUT_MS: u64 = 30_000;
+
+/// Parse a snapshot/find surface name, accepting snake_case, kebab-case and
+/// camelCase spellings (the CLI's kebab names, the enum's serde names, and
+/// the JS-side names all land on the same enum).
+fn parse_surface(raw: Option<&str>) -> Result<SnapshotSurface, AppError> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(SnapshotSurface::Window);
+    };
+    let key: String = raw
+        .chars()
+        .filter(|c| *c != '-' && *c != '_' && !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let surface = match key.as_str() {
+        "window" => SnapshotSurface::Window,
+        "focused" => SnapshotSurface::Focused,
+        "menu" => SnapshotSurface::Menu,
+        "menubar" => SnapshotSurface::Menubar,
+        "sheet" => SnapshotSurface::Sheet,
+        "popover" => SnapshotSurface::Popover,
+        "alert" => SnapshotSurface::Alert,
+        "desktop" => SnapshotSurface::Desktop,
+        "taskbar" => SnapshotSurface::Taskbar,
+        "systemtray" => SnapshotSurface::SystemTray,
+        "quicksettings" => SnapshotSurface::QuickSettings,
+        "notificationcenter" => SnapshotSurface::NotificationCenter,
+        "toolbar" => SnapshotSurface::Toolbar,
+        "dock" => SnapshotSurface::Dock,
+        "spotlight" => SnapshotSurface::Spotlight,
+        "menubarextras" => SnapshotSurface::MenuBarExtras,
+        "systemtrayoverflow" => SnapshotSurface::SystemTrayOverflow,
+        "startmenu" => SnapshotSurface::StartMenu,
+        "actioncenter" => SnapshotSurface::ActionCenter,
+        _ => {
+            return Err(AppError::invalid_input_with_suggestion(
+                format!("surface tidak dikenal: {raw}"),
+                "Pakai salah satu: window, focused, menu, menubar, sheet, popover, alert, \
+                 desktop, taskbar, system_tray, quick_settings, notification_center, toolbar, \
+                 dock, spotlight, menu_bar_extras, system_tray_overflow, start_menu, action_center.",
+            ))
+        }
+    };
+    Ok(surface)
+}
+
+/// Parse a clipboard format name, accepting the CLI's flag spellings
+/// (`file-urls`, `plain_text`, `png`, …) alongside the canonical serde names.
+fn parse_clipboard_format(raw: Option<&str>) -> Result<ClipboardFormat, AppError> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(ClipboardFormat::Text);
+    };
+    let key: String = raw
+        .chars()
+        .filter(|c| *c != '-' && *c != '_' && !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let format = match key.as_str() {
+        "auto" => ClipboardFormat::Auto,
+        "text" | "plaintext" => ClipboardFormat::Text,
+        "image" | "png" => ClipboardFormat::Image,
+        "fileurls" | "files" => ClipboardFormat::FileUrls,
+        _ => {
+            return Err(AppError::invalid_input_with_suggestion(
+                format!("format clipboard tidak dikenal: {raw}"),
+                "Pakai salah satu: auto, text, image, file_urls.",
+            ))
+        }
+    };
+    Ok(format)
+}
+
+fn check_timeout(timeout_ms: Option<u64>, what: &str) -> Result<(), AppError> {
+    if let Some(ms) = timeout_ms {
+        if ms > MAX_OP_TIMEOUT_MS {
+            return Err(AppError::invalid_input_with_suggestion(
+                format!("{what} timeout {ms}ms melebihi batas {MAX_OP_TIMEOUT_MS}ms"),
+                format!("Pakai timeoutMs ≤ {MAX_OP_TIMEOUT_MS}."),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The lane's runtime gate: compiled in (feature `computer`), and no web
 /// server in this process. Android and iOS never compile the module at all;
@@ -250,6 +346,17 @@ pub struct SnapshotRequest {
     pub max_depth: Option<u8>,
     pub root_ref: Option<String>,
     pub timeout_ms: Option<u64>,
+    /// Surface to snapshot (window default; menu, menubar, sheet, popover,
+    /// alert, …). Same spellings as the CLI `--surface`.
+    pub surface: Option<String>,
+    /// Bounded topology skeleton (depth ≤ 3) for mapping a large app first.
+    pub skeleton: Option<bool>,
+    /// Assume Chromium renderer accessibility is already forced.
+    pub force_electron_a11y: Option<bool>,
+    /// Return only what changed since this snapshot id of the same target.
+    pub since: Option<String>,
+    /// Include element bounds in the tree. Off by default (the CLI default).
+    pub include_bounds: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -325,6 +432,131 @@ pub struct PermissionsRequest {
     pub guide: Option<bool>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchRequest {
+    /// App name, alias, bundle id or pid to launch/attach to.
+    pub app: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Option<BTreeMap<String, String>>,
+    pub cwd: Option<String>,
+    pub timeout_ms: Option<u64>,
+    /// Attach to an already-running instance instead of failing (default true).
+    pub attach_if_running: Option<bool>,
+    /// Bring the app forward so it presents a window (steals focus; off by
+    /// default — headless lane).
+    pub activate: Option<bool>,
+    /// Expose the app's DevTools endpoint on this port (0 = pick a free port).
+    pub cdp_port: Option<u16>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseAppRequest {
+    pub app: String,
+    /// Close the one instance that owns this window when several run.
+    pub window_id: Option<String>,
+    /// Terminate instead of quitting gracefully (discards unsaved work).
+    pub force: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitRequest {
+    pub app: Option<String>,
+    /// Sleep mode: wait this many milliseconds.
+    pub ms: Option<u64>,
+    /// Element mode: ref from a live snapshot.
+    pub element: Option<String>,
+    /// Window mode: wait for a window whose title contains this text.
+    pub window: Option<String>,
+    /// Text mode: wait for this text to appear.
+    pub text: Option<String>,
+    /// Wait for a menu to be open (`menu`) / closed (`menuClosed`) / for a
+    /// new notification (`notification`).
+    pub menu: Option<bool>,
+    pub menu_closed: Option<bool>,
+    pub notification: Option<bool>,
+    /// Surface mode: any | popover | sheet | alert | menu.
+    pub surface: Option<String>,
+    /// Event mode: window-opened | window-closed | app-launched |
+    /// app-terminated | focus-changed | surface-appeared | surface-dismissed.
+    pub event: Option<String>,
+    pub window_id: Option<String>,
+    /// Element predicate: exists | enabled | visible | actionable | value.
+    pub predicate: Option<String>,
+    pub value: Option<String>,
+    pub action: Option<String>,
+    /// Text mode: expected occurrence count.
+    pub count: Option<usize>,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FindRequest {
+    pub app: Option<String>,
+    pub window_id: Option<String>,
+    pub root: Option<String>,
+    pub surface: Option<String>,
+    pub role: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub native_id: Option<String>,
+    pub value: Option<String>,
+    pub text: Option<String>,
+    pub exact: Option<bool>,
+    /// State filters, e.g. ["checked=true", "enabled"].
+    pub states: Option<Vec<String>>,
+    /// Result shaping (at most one mode): count | first | last | nth | limit.
+    pub count: Option<bool>,
+    pub first: Option<bool>,
+    pub last: Option<bool>,
+    pub nth: Option<usize>,
+    pub limit: Option<usize>,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormActionRequest {
+    pub ref_id: String,
+    /// select | check | uncheck | clear | toggle | expand | collapse | focus.
+    pub action: String,
+    /// Required for `select` (the option value to pick).
+    pub value: Option<String>,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardGetRequest {
+    /// auto | text (default) | image | file_urls.
+    pub format: Option<String>,
+    /// Where an image result is written (omit for the lane's private temp path).
+    pub out: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardSetRequest {
+    /// Plain text to put on the clipboard. Used when neither `image` nor
+    /// `file_urls` is set (an empty string when all three are omitted).
+    pub text: Option<String>,
+    /// Local PNG path to put on the clipboard.
+    pub image: Option<String>,
+    /// Local file paths to put on the clipboard as file URLs (highest
+    /// precedence).
+    #[serde(default)]
+    pub file_urls: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardClearRequest {}
+
 // ── Ops ─────────────────────────────────────────────────────────────────────
 
 /// Runtime + permission state for the lane. Answers even when the adapter
@@ -361,7 +593,15 @@ pub async fn permissions(request: PermissionsRequest) -> Result<Value, String> {
                 request: request.request.unwrap_or(false),
                 guide: request.guide.unwrap_or(false),
             };
-            commands::permissions::execute_with_report(args, adapter, &report)
+            let mut data =
+                commands::permissions::execute_with_report(args, adapter, &report)?;
+            if let Some(map) = data.as_object_mut() {
+                map.insert(
+                    "platform".into(),
+                    json!(std::env::consts::OS),
+                );
+            }
+            Ok(data)
         }),
     )
     .await
@@ -374,19 +614,20 @@ pub async fn snapshot(request: SnapshotRequest) -> Result<Value, String> {
         "computer_snapshot",
         "snapshot",
         Box::new(move |adapter| {
+            check_timeout(request.timeout_ms, "snapshot")?;
             let args = commands::snapshot::SnapshotArgs {
                 app: request.app,
                 window_id: request.window_id,
                 max_depth: request.max_depth.unwrap_or(0),
-                include_bounds: false,
+                include_bounds: request.include_bounds.unwrap_or(false),
                 interactive_only: request.interactive_only.unwrap_or(true),
                 compact: request.compact.unwrap_or(false),
-                surface: SnapshotSurface::default(),
-                skeleton: false,
+                surface: parse_surface(request.surface.as_deref())?,
+                skeleton: request.skeleton.unwrap_or(false),
                 root_ref: request.root_ref,
                 timeout_ms: request.timeout_ms,
-                force_electron_a11y: false,
-                since: None,
+                force_electron_a11y: request.force_electron_a11y.unwrap_or(false),
+                since: request.since,
             };
             commands::snapshot::execute(args, adapter, &context()?)
         }),
@@ -550,7 +791,243 @@ pub async fn focus_window(request: FocusRequest) -> Result<Value, String> {
                 app: request.app,
                 title: request.title,
             };
-            commands::focus_window::execute(args, adapter, InteractionPolicy::headless())
+            // Focus-steal is the operation itself: grant it the narrowest
+            // policy that allows it (no cursor movement).
+            commands::focus_window::execute(args, adapter, InteractionPolicy::focus_fallback())
+        }),
+    )
+    .await
+}
+
+/// Run a semantic form action on one ref: select an option, check/uncheck,
+/// clear, toggle, expand/collapse, or move focus. Returns the shared
+/// `computer_action` envelope (same postcondition pipeline as click).
+pub async fn form_action(request: FormActionRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_action",
+        "form_action",
+        Box::new(move |adapter| {
+            let action = match request.action.as_str() {
+                "select" => {
+                    let value = request.value.ok_or_else(|| {
+                        AppError::invalid_input_with_suggestion(
+                            "action select butuh value",
+                            "Sertakan `value` (nilai opsi yang dipilih) untuk action select.",
+                        )
+                    })?;
+                    Action::Select(value)
+                }
+                "check" => Action::Check,
+                "uncheck" => Action::Uncheck,
+                "clear" => Action::Clear,
+                "toggle" => Action::Toggle,
+                "expand" => Action::Expand,
+                "collapse" => Action::Collapse,
+                "focus" => Action::SetFocus,
+                other => {
+                    return Err(AppError::invalid_input_with_suggestion(
+                        format!(
+                            "aksi form tidak dikenal: {other} \
+                             (pakai select | check | uncheck | clear | toggle | expand | collapse | focus)"
+                        ),
+                        "Pakai salah satu aksi form yang didukung.",
+                    ))
+                }
+            };
+            let args = commands::helpers::RefArgs {
+                ref_id: request.ref_id,
+                timeout_ms: request.timeout_ms,
+            };
+            commands::ref_action_command::execute(args, action, adapter, &context()?)
+        }),
+    )
+    .await
+}
+
+/// Launch an app (or attach to a running instance). `activate` opts into
+/// bringing it forward, which needs the focus-steal policy.
+pub async fn launch(request: LaunchRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_launch",
+        "launch",
+        Box::new(move |adapter| {
+            check_timeout(request.timeout_ms, "launch")?;
+            let activate = request.activate.unwrap_or(false);
+            let args = commands::launch::LaunchArgs {
+                app: request.app,
+                options: LaunchOptions {
+                    args: request.args,
+                    env: request.env.unwrap_or_default(),
+                    cwd: request.cwd.map(PathBuf::from),
+                    timeout_ms: request.timeout_ms.unwrap_or(DEFAULT_LAUNCH_TIMEOUT_MS),
+                    attach_if_running: request.attach_if_running.unwrap_or(true),
+                    activate,
+                    cdp_port: request.cdp_port,
+                },
+            };
+            let policy = if activate {
+                InteractionPolicy::focus_fallback()
+            } else {
+                InteractionPolicy::headless()
+            };
+            commands::launch::execute(args, adapter, policy)
+        }),
+    )
+    .await
+}
+
+/// Close one app (graceful by default; `force` terminates and discards
+/// unsaved work). Returns the shared `computer_action` envelope.
+pub async fn close_app(request: CloseAppRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_action",
+        "close_app",
+        Box::new(move |adapter| {
+            let args = commands::close_app::CloseAppArgs {
+                app: request.app,
+                window_id: request.window_id,
+                force: request.force.unwrap_or(false),
+                policy: InteractionPolicy::headless(),
+            };
+            commands::close_app::execute(args, adapter)
+        }),
+    )
+    .await
+}
+
+/// Wait for a desktop condition (sleep, element, window, text, menu,
+/// notification, surface, or event) with one bounded timeout.
+pub async fn wait(request: WaitRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_wait",
+        "wait",
+        Box::new(move |adapter| {
+            check_timeout(request.timeout_ms, "wait")?;
+            let surface = commands::wait_surface::SurfaceWait::from_flags(
+                request.menu.unwrap_or(false),
+                request.menu_closed.unwrap_or(false),
+                request.notification.unwrap_or(false),
+                request.surface.as_deref(),
+            )?;
+            let args = commands::wait::WaitArgs {
+                mode: commands::wait::WaitModeArgs {
+                    ms: request.ms,
+                    element: request.element,
+                    window: request.window,
+                    text: request.text,
+                    surface,
+                    event: request.event,
+                    window_id: request.window_id,
+                },
+                predicate: commands::wait::WaitPredicateArgs {
+                    predicate: request.predicate,
+                    value: request.value,
+                    action: request.action,
+                    count: request.count,
+                },
+                timeout_ms: request.timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+                app: request.app,
+            };
+            args.validate_mode()?;
+            commands::wait::execute(args, adapter, &context()?)
+        }),
+    )
+    .await
+}
+
+/// Find elements matching identity/state filters. Returns actionable refs
+/// without taking a whole tree.
+pub async fn find(request: FindRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_find",
+        "find",
+        Box::new(move |adapter| {
+            check_timeout(request.timeout_ms, "find")?;
+            let surface = parse_surface(request.surface.as_deref())?;
+            let states = request
+                .states
+                .unwrap_or_default()
+                .iter()
+                .map(|raw| commands::find::parse_state_flag(raw))
+                .collect::<Result<Vec<_>, _>>()?;
+            let args = commands::find::FindArgs {
+                app: request.app,
+                window_id: request.window_id,
+                root: request.root,
+                surface,
+                filter: commands::find::FindFilterArgs {
+                    role: request.role,
+                    name: request.name,
+                    description: request.description,
+                    native_id: request.native_id,
+                    value: request.value,
+                    text: request.text,
+                    exact: request.exact.unwrap_or(false),
+                },
+                states,
+                selection: commands::find::FindSelectionArgs {
+                    count: request.count.unwrap_or(false),
+                    first: request.first.unwrap_or(false),
+                    last: request.last.unwrap_or(false),
+                    nth: request.nth,
+                    limit: request.limit,
+                },
+                timeout_ms: request.timeout_ms,
+            };
+            commands::find::execute(args, adapter, &context()?)
+        }),
+    )
+    .await
+}
+
+/// Read the system clipboard. Text (default), file URLs, or an image written
+/// to a PNG file (`out`, or the lane's private temp/session path). A missing
+/// payload answers `{type, found: false}` rather than an error. Read is free
+/// in the core: it never delivers input to another app.
+pub async fn clipboard_get(request: ClipboardGetRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_clipboard",
+        "clipboard_get",
+        Box::new(move |adapter| {
+            let format = parse_clipboard_format(request.format.as_deref())?;
+            let args = commands::clipboard_get::ClipboardGetArgs {
+                format: Some(format),
+                out: request.out.map(PathBuf::from),
+            };
+            commands::clipboard_get::execute(args, adapter, &context()?)
+        }),
+    )
+    .await
+}
+
+/// Replace the system clipboard with text, a PNG image file, or file URLs
+/// (precedence: fileUrls > image > text). A clipboard write needs the headed
+/// policy — the core grants `Effect::ClipboardWrite` only when focus steal and
+/// cursor move are both allowed. The tool layer is confirmation-gated, so the
+/// user has approved the replacement before this op runs.
+pub async fn clipboard_set(request: ClipboardSetRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_clipboard",
+        "clipboard_set",
+        Box::new(move |adapter| {
+            let args = commands::clipboard_set::ClipboardSetArgs {
+                text: request.text,
+                image: request.image.map(PathBuf::from),
+                file_urls: request.file_urls,
+            };
+            commands::clipboard_set::execute(args, adapter, InteractionPolicy::headed())
+        }),
+    )
+    .await
+}
+
+/// Empty the system clipboard (headed policy, same as a write).
+pub async fn clipboard_clear(_request: ClipboardClearRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_clipboard",
+        "clipboard_clear",
+        Box::new(move |adapter| {
+            commands::clipboard_clear::execute(adapter, InteractionPolicy::headed())
         }),
     )
     .await
@@ -589,6 +1066,19 @@ mod tests {
     }
 
     #[test]
+    fn parse_surface_accepts_cli_serde_and_js_spellings() {
+        assert_eq!(parse_surface(None).unwrap(), SnapshotSurface::Window);
+        assert_eq!(parse_surface(Some("")).unwrap(), SnapshotSurface::Window);
+        for raw in ["system-tray", "system_tray", "systemTray", "SystemTray"] {
+            assert_eq!(parse_surface(Some(raw)).unwrap(), SnapshotSurface::SystemTray, "{raw}");
+        }
+        assert_eq!(parse_surface(Some("menubar")).unwrap(), SnapshotSurface::Menubar);
+        assert_eq!(parse_surface(Some("menu")).unwrap(), SnapshotSurface::Menu);
+        let err = parse_surface(Some("nope")).unwrap_err();
+        assert_eq!(err.code(), "INVALID_ARGS");
+    }
+
+    #[test]
     fn ok_envelope_flattens_core_data() {
         let envelope = ok_envelope("computer_snapshot", "snapshot", json!({
             "snapshot_id": "abc", "ref_count": 3, "tree": {"role": "window"},
@@ -597,5 +1087,30 @@ mod tests {
         assert_eq!(envelope["ok"], true);
         assert_eq!(envelope["snapshot_id"], "abc");
         assert_eq!(envelope["ref_count"], 3);
+    }
+
+    #[test]
+    fn parse_clipboard_format_accepts_cli_serde_and_js_spellings() {
+        assert_eq!(parse_clipboard_format(None).unwrap(), ClipboardFormat::Text);
+        assert_eq!(parse_clipboard_format(Some("")).unwrap(), ClipboardFormat::Text);
+        assert_eq!(parse_clipboard_format(Some("auto")).unwrap(), ClipboardFormat::Auto);
+        for raw in ["text", "plain_text", "plaintext", "Text"] {
+            assert_eq!(parse_clipboard_format(Some(raw)).unwrap(), ClipboardFormat::Text, "{raw}");
+        }
+        for raw in ["image", "png"] {
+            assert_eq!(parse_clipboard_format(Some(raw)).unwrap(), ClipboardFormat::Image, "{raw}");
+        }
+        for raw in ["file-urls", "file_urls", "fileUrls", "fileurls"] {
+            assert_eq!(parse_clipboard_format(Some(raw)).unwrap(), ClipboardFormat::FileUrls, "{raw}");
+        }
+        let err = parse_clipboard_format(Some("nope")).unwrap_err();
+        assert_eq!(err.code(), "INVALID_ARGS");
+    }
+
+    #[test]
+    fn oversized_timeouts_are_refused_before_any_work() {
+        assert!(check_timeout(Some(MAX_OP_TIMEOUT_MS), "wait").is_ok());
+        assert!(check_timeout(Some(MAX_OP_TIMEOUT_MS + 1), "wait").is_err());
+        assert!(check_timeout(None, "wait").is_ok());
     }
 }

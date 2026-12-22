@@ -98,12 +98,21 @@ if [ "$CMD" = "dev" ]; then
     echo "  bun run bundle:litert"
     exit 1
   fi
+  # The computer lane spawns the agent-desktop clipboard helper from beside
+  # the dev binary (src-tauri/target/debug/) — stage it before launching.
+  bash "$PROJECT_ROOT/scripts/stage-agent-desktop-helper.sh" debug
   cd "$PROJECT_ROOT/src-tauri"
   exec env \
     RUSTFLAGS="-C link-arg=-Wl,-rpath,$LITERT_NATIVE" \
     LITERT_LM_LIB_DIR="$LITERT_NATIVE" \
     LLVM_PROFILE_FILE=/dev/null \
     "$TAURI" dev -- --features litert,binance,accounting,mexc,security,code,tts,jolteon,sculta,media-edit,computer
+fi
+
+if [ "$CMD" = "build" ]; then
+  # The macOS/Linux bundles copy the helper out of src-tauri/target/release/
+  # (.github/tauri-litert.json) — build + stage it before tauri bundles.
+  bash "$PROJECT_ROOT/scripts/stage-agent-desktop-helper.sh" release
 fi
 
 exec "$TAURI" "$@"

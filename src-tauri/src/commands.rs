@@ -1431,6 +1431,43 @@ pub async fn computer_snapshot(
     logic::computer::snapshot(request).await
 }
 
+/// Find elements by identity/state filters without taking a whole tree.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_find(
+    request: logic::computer::FindRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::find(request).await
+}
+
+/// Launch an app (or attach to a running instance).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_launch(
+    request: logic::computer::LaunchRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::launch(request).await
+}
+
+/// Close one app (graceful by default; `force` terminates).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_close_app(
+    request: logic::computer::CloseAppRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::close_app(request).await
+}
+
+/// Wait for a desktop condition (sleep, element, window, text, menu,
+/// notification, surface, or event).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_wait(
+    request: logic::computer::WaitRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::wait(request).await
+}
+
 /// Click / double-click / right-click one ref from a live snapshot.
 #[cfg(feature = "computer")]
 #[tauri::command]
@@ -1456,6 +1493,15 @@ pub async fn computer_set_value(
     request: logic::computer::SetValueRequest,
 ) -> Result<serde_json::Value, String> {
     logic::computer::set_value(request).await
+}
+
+/// Run a semantic form action on one ref.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_form_action(
+    request: logic::computer::FormActionRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::form_action(request).await
 }
 
 /// Press a key combo on the frontmost app or a named target.
@@ -1501,6 +1547,33 @@ pub async fn computer_focus_window(
     request: logic::computer::FocusRequest,
 ) -> Result<serde_json::Value, String> {
     logic::computer::focus_window(request).await
+}
+
+/// Read the system clipboard (text, file URLs, or an image).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_clipboard_get(
+    request: logic::computer::ClipboardGetRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::clipboard_get(request).await
+}
+
+/// Replace the system clipboard (text, PNG image, or file URLs).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_clipboard_set(
+    request: logic::computer::ClipboardSetRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::clipboard_set(request).await
+}
+
+/// Empty the system clipboard.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_clipboard_clear(
+    request: logic::computer::ClipboardClearRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::clipboard_clear(request).await
 }
 
 /// ── ManimGX animation lane (Generator panel) ────────────────────────────────

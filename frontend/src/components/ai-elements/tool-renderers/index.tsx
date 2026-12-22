@@ -54,9 +54,13 @@ import { renderMediaStoryboard } from "./media-storyboard";
 import {
   renderComputerAction,
   renderComputerApps,
+  renderComputerClipboard,
+  renderComputerFind,
+  renderComputerLaunch,
   renderComputerPermissions,
   renderComputerSnapshot,
   renderComputerStatus,
+  renderComputerWait,
   renderComputerWindows,
 } from "./computer";
 import { renderSpeechAudio } from "./speech";
@@ -205,9 +209,14 @@ const registry: Record<string, ToolRenderer> = {
   // computer use — the builtin.computer lane (agent-desktop accessibility
   // engines; one view file, two registrations)
   computer_snapshot: renderComputerSnapshot,
+  computer_find: renderComputerFind,
+  computer_wait: renderComputerWait,
+  computer_launch: renderComputerLaunch,
+  computer_close_app: renderComputerAction,
   computer_click: renderComputerAction,
   computer_type: renderComputerAction,
   computer_set_value: renderComputerAction,
+  computer_form_action: renderComputerAction,
   computer_key: renderComputerAction,
   computer_scroll: renderComputerAction,
   computer_focus_window: renderComputerAction,
@@ -215,6 +224,9 @@ const registry: Record<string, ToolRenderer> = {
   computer_list_windows: renderComputerWindows,
   computer_status: renderComputerStatus,
   computer_permissions: renderComputerPermissions,
+  computer_clipboard_get: renderComputerClipboard,
+  computer_clipboard_set: renderComputerClipboard,
+  computer_clipboard_clear: renderComputerClipboard,
   speech_synthesize: renderSpeechAudio,
   // vibe coding — code-tools envelopes (same implementation as the workbench
   // registry; one view file, two registrations)

@@ -2676,9 +2676,13 @@ describe("dispatch gate: memory writes claim their output", () => {
 import {
   renderComputerAction,
   renderComputerApps,
+  renderComputerClipboard,
+  renderComputerFind,
+  renderComputerLaunch,
   renderComputerPermissions,
   renderComputerSnapshot,
   renderComputerStatus,
+  renderComputerWait,
   renderComputerWindows,
 } from "@/components/ai-elements/tool-renderers/computer";
 
@@ -2766,16 +2770,118 @@ const COMPUTER_PERMISSIONS = {
   kind: "computer_permissions",
   ok: true,
   command: "permissions",
+  platform: "macos",
   accessibility: { state: "granted" },
   screen_recording: { state: "not_required" },
   automation: { state: "granted" },
 };
 
+const COMPUTER_FIND = {
+  kind: "computer_find",
+  ok: true,
+  command: "find",
+  matches: [
+    {
+      ref_id: "@s8f3k2p9:e3",
+      role: "button",
+      name: "Save",
+      states: ["enabled"],
+      interactive: true,
+      path: ["window", "Save"],
+    },
+  ],
+  total_matches: 1,
+  truncated: false,
+  snapshot_id: "s8f3k2p9",
+};
+
+const COMPUTER_WAIT = {
+  kind: "computer_wait",
+  ok: true,
+  command: "wait",
+  found: true,
+  text: "Done",
+  ref: "@s8f3k2p9:e5",
+  role: "statictext",
+  snapshot_id: "s8f3k2p9",
+  elapsed_ms: 120,
+};
+
+const COMPUTER_LAUNCH = {
+  kind: "computer_launch",
+  ok: true,
+  command: "launch",
+  app: "Safari",
+  pid: 1234,
+  window: { id: "w-9", title: "Start", app: "Safari", pid: 1234 },
+  renderer: "chromium",
+  disposition: { delivery: "delivered_verified", retry: "safe" },
+  focus_returned: true,
+};
+
+const COMPUTER_FORM_ACTION = {
+  ...COMPUTER_ACTION,
+  command: "form_action",
+  action: "check",
+};
+
+const COMPUTER_CLOSE_APP = {
+  kind: "computer_action",
+  ok: true,
+  command: "close_app",
+  action: "close_app",
+  app: "Notes",
+  method: "graceful",
+  disposition: { delivery: "delivered_verified", retry: "unsafe" },
+};
+
+const COMPUTER_CLIPBOARD_TEXT = {
+  kind: "computer_clipboard",
+  ok: true,
+  command: "clipboard_get",
+  type: "text",
+  text: "invoice-2026-12.pdf",
+};
+
+const COMPUTER_CLIPBOARD_EMPTY = {
+  kind: "computer_clipboard",
+  ok: true,
+  command: "clipboard_get",
+  type: "image",
+  found: false,
+};
+
+const COMPUTER_CLIPBOARD_SET = {
+  kind: "computer_clipboard",
+  ok: true,
+  command: "clipboard_set",
+  type: "text",
+  action: "clipboard-set",
+  disposition: { delivery: "delivered_unverified", retry: "unsafe" },
+  steps: [{ label: "clipboard_write", mechanism: "semantic_api", outcome: "succeeded" }],
+  target: { kind: "clipboard" },
+};
+
+const COMPUTER_CLIPBOARD_CLEAR = {
+  kind: "computer_clipboard",
+  ok: true,
+  command: "clipboard_clear",
+  action: "clipboard-clear",
+  disposition: { delivery: "delivered_unverified", retry: "unsafe" },
+  steps: [{ label: "clipboard_write", mechanism: "semantic_api", outcome: "succeeded" }],
+  target: { kind: "clipboard" },
+};
+
 const COMPUTER_DISPATCHABLE: [string, unknown][] = [
   ["computer_snapshot", COMPUTER_SNAPSHOT],
+  ["computer_find", COMPUTER_FIND],
+  ["computer_wait", COMPUTER_WAIT],
+  ["computer_launch", COMPUTER_LAUNCH],
+  ["computer_close_app", COMPUTER_CLOSE_APP],
   ["computer_click", COMPUTER_ACTION],
   ["computer_type", COMPUTER_ACTION],
   ["computer_set_value", COMPUTER_ACTION],
+  ["computer_form_action", COMPUTER_FORM_ACTION],
   ["computer_key", COMPUTER_ACTION],
   ["computer_scroll", COMPUTER_ACTION],
   ["computer_focus_window", COMPUTER_ACTION],
@@ -2783,6 +2889,10 @@ const COMPUTER_DISPATCHABLE: [string, unknown][] = [
   ["computer_list_windows", COMPUTER_WINDOWS],
   ["computer_status", COMPUTER_STATUS],
   ["computer_permissions", COMPUTER_PERMISSIONS],
+  ["computer_clipboard_get", COMPUTER_CLIPBOARD_TEXT],
+  ["computer_clipboard_get", COMPUTER_CLIPBOARD_EMPTY],
+  ["computer_clipboard_set", COMPUTER_CLIPBOARD_SET],
+  ["computer_clipboard_clear", COMPUTER_CLIPBOARD_CLEAR],
 ];
 
 describe("dispatch gate: every computer tool claims its output", () => {
@@ -2816,9 +2926,64 @@ describe("dispatch gate: every computer tool claims its output", () => {
     expect(renderComputerPermissions(COMPUTER_PERMISSIONS)).not.toBeNull();
   });
 
+  it("find, wait, and launch render through the chat registry too", () => {
+    expect(renderComputerFind(COMPUTER_FIND)).not.toBeNull();
+    expect(renderComputerWait(COMPUTER_WAIT)).not.toBeNull();
+    expect(renderComputerLaunch(COMPUTER_LAUNCH)).not.toBeNull();
+  });
+
+  it("clipboard_get shows the read content and an empty-format verdict", () => {
+    const readHtml = renderToStaticMarkup(renderComputerClipboard(COMPUTER_CLIPBOARD_TEXT) as React.ReactElement);
+    expect(readHtml).toContain("clipboard_get");
+    expect(readHtml).toContain("text");
+    expect(readHtml).toContain("invoice-2026-12.pdf");
+    const emptyHtml = renderToStaticMarkup(renderComputerClipboard(COMPUTER_CLIPBOARD_EMPTY) as React.ReactElement);
+    expect(emptyHtml).toContain("Empty");
+    expect(emptyHtml).toContain("Nothing on the clipboard");
+    expect(renderComputerClipboard(COMPUTER_CLIPBOARD_SET)).not.toBeNull();
+    expect(renderComputerClipboard(COMPUTER_CLIPBOARD_CLEAR)).not.toBeNull();
+    expect(renderComputerClipboard({ kind: "computer_action" })).toBeNull();
+  });
+
+  it("permission cards expose request/guide actions only when a grant is missing", () => {
+    const missing = renderToStaticMarkup(renderComputerStatus(COMPUTER_STATUS) as React.ReactElement);
+    expect(missing).toContain("Request access");
+    expect(missing).toContain("Open guide");
+    const complete = renderToStaticMarkup(
+      renderComputerStatus({
+        ...COMPUTER_STATUS,
+        screenRecording: { state: "granted" },
+        automation: { state: "not_required" },
+      }) as React.ReactElement,
+    );
+    expect(complete).not.toContain("Request access");
+    expect(complete).not.toContain("Open guide");
+
+    const deniedPermissions = renderToStaticMarkup(
+      renderComputerPermissions({
+        ...COMPUTER_PERMISSIONS,
+        accessibility: { state: "denied", suggestion: "Open System Settings." },
+      }) as React.ReactElement,
+    );
+    expect(deniedPermissions).toContain("Request access");
+    expect(deniedPermissions).toContain("Open guide");
+
+    const deniedAction = renderToStaticMarkup(
+      renderComputerAction({
+        ...COMPUTER_ACTION_STALE,
+        code: "PERM_DENIED",
+        message: "Accessibility permission was denied.",
+      }) as React.ReactElement,
+    );
+    expect(deniedAction).toContain("Request access");
+  });
+
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderComputerSnapshot({ kind: "media_rig" })).toBeNull();
     expect(renderComputerAction({ kind: "computer_snapshot" })).toBeNull();
     expect(renderComputerApps({ kind: "computer_windows" })).toBeNull();
+    expect(renderComputerFind({ kind: "computer_wait" })).toBeNull();
+    expect(renderComputerWait({ kind: "computer_find" })).toBeNull();
+    expect(renderComputerLaunch({ kind: "computer_action" })).toBeNull();
   });
 });

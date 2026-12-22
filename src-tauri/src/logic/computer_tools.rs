@@ -1,10 +1,13 @@
 //! Computer-use agent tools for the `builtin.computer` agent.
 //!
-//! Ten tools over the same `logic::computer` ops a future panel would call:
-//! observe (`computer_snapshot`, `computer_list_apps`, `computer_list_windows`,
-//! `computer_status`), act (`computer_click`, `computer_type`,
-//! `computer_set_value`, `computer_key`, `computer_scroll`, and
-//! `computer_focus_window`), with the agent-desktop error contract — codes
+//! Eighteen tools over the same `logic::computer` ops a panel would call:
+//! observe (`computer_snapshot`, `computer_find`, `computer_list_apps`,
+//! `computer_list_windows`, `computer_status`, `computer_wait`), app
+//! lifecycle (`computer_launch`, `computer_close_app`), act
+//! (`computer_click`, `computer_type`, `computer_set_value`,
+//! `computer_form_action`, `computer_key`, `computer_scroll`,
+//! `computer_focus_window`), and clipboard (`computer_clipboard_get`,
+//! `computer_clipboard_set`, `computer_clipboard_clear`), with the agent-desktop error contract — codes
 //! like `STALE_REF`/`PERM_DENIED`/`APP_UNRESPONSIVE` ride the envelope with
 //! their suggestion and recovery hint so the model can repair (re-snapshot on
 //! a stale ref, surface the Accessibility grant on a denied one).
@@ -15,7 +18,8 @@
 //! `requires_confirmation = true` AND maps to `AgentCapability::Confirmation`
 //! in [`definition`], so the chat path asks before the call and the
 //! supervisor's `enforce_confirmation_policy` cannot dispatch it unapproved.
-//! Reads (snapshot, lists, status) are free — they never deliver input.
+//! Reads (snapshot, find, lists, status, wait) are free — they never deliver
+//! input.
 //!
 //! ## Device scope
 //!
@@ -33,15 +37,23 @@ use serde_json::{json, Value};
 pub const ID: &str = "builtin.computer";
 
 pub const SNAPSHOT_TOOL: &str = "computer_snapshot";
+pub const FIND_TOOL: &str = "computer_find";
 pub const CLICK_TOOL: &str = "computer_click";
 pub const TYPE_TOOL: &str = "computer_type";
 pub const SET_VALUE_TOOL: &str = "computer_set_value";
+pub const FORM_ACTION_TOOL: &str = "computer_form_action";
 pub const KEY_TOOL: &str = "computer_key";
 pub const SCROLL_TOOL: &str = "computer_scroll";
 pub const LIST_APPS_TOOL: &str = "computer_list_apps";
 pub const LIST_WINDOWS_TOOL: &str = "computer_list_windows";
+pub const LAUNCH_TOOL: &str = "computer_launch";
+pub const CLOSE_APP_TOOL: &str = "computer_close_app";
 pub const FOCUS_WINDOW_TOOL: &str = "computer_focus_window";
+pub const WAIT_TOOL: &str = "computer_wait";
 pub const STATUS_TOOL: &str = "computer_status";
+pub const CLIPBOARD_GET_TOOL: &str = "computer_clipboard_get";
+pub const CLIPBOARD_SET_TOOL: &str = "computer_clipboard_set";
+pub const CLIPBOARD_CLEAR_TOOL: &str = "computer_clipboard_clear";
 
 const READ_ENVELOPE_NOTE: &str = "Envelope: flat `computer_*` object — `ok:false` carries the agent-desktop error `code` (STALE_REF, PERM_DENIED, APP_UNRESPONSIVE, …) plus `suggestion`/`recovery`; follow them.";
 
@@ -125,12 +137,99 @@ computer_click / computer_type / computer_set_value / computer_scroll tools cons
             "compact": { "type": "boolean", "description": "Compact tree (no bounds, shorter roles) for dense apps." },
             "maxDepth": { "type": "integer", "description": "Limit the tree depth; map first with a small depth, then drill in with rootRef." },
             "rootRef": { "type": "string", "description": "Snapshot only the subtree under one ref from a previous snapshot." },
+            "surface": { "type": "string", "description": "Surface to snapshot: window (default) | focused | menu | menubar | sheet | popover | alert | desktop | taskbar | system_tray | quick_settings | notification_center | toolbar | dock | spotlight | menu_bar_extras | system_tray_overflow | start_menu | action_center." },
+            "skeleton": { "type": "boolean", "description": "Bounded topology skeleton (depth ≤ 3) for mapping a large app first; drill into a ref afterwards." },
+            "includeBounds": { "type": "boolean", "description": "Include element bounds in the tree. Off by default." },
+            "forceElectronA11y": { "type": "boolean", "description": "Assume Chromium renderer accessibility is already forced." },
+            "since": { "type": "string", "description": "Return only what changed since this snapshot id of the same target." },
             "timeoutMs": { "type": "integer", "description": "Raise the settle budget for slow apps (a cold Chromium can need 10-25 s)." }
         }),
         &[]
     ),
     confirm = false,
     op = computer::snapshot
+);
+
+/// Observe: find elements by identity/state without taking a whole tree.
+pub struct FindTool;
+computer_tool!(
+    FindTool,
+    FIND_TOOL,
+    "computer_find",
+    computer::FindRequest,
+    description = "Find elements matching identity and/or state filters and return actionable refs without taking a whole tree. \
+Use this when you know what you are looking for (role/name/text/states); use computer_snapshot to understand an unknown UI. \
+Result shaping: at most one of `count`, `first`, `last`, `nth`, or `limit`; default returns up to 50 matches. \
+"
+        .to_owned()
+        + LOOP_RULES
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "Scope the search to one app by name or pid." },
+            "windowId": { "type": "string", "description": "Scope to one window of the app." },
+            "root": { "type": "string", "description": "Search only the subtree under one ref from a previous snapshot." },
+            "surface": { "type": "string", "description": "Surface to search (window default; same names as computer_snapshot `surface`)." },
+            "role": { "type": "string", "description": "Role filter, e.g. button, textfield, checkbox, menuitem." },
+            "name": { "type": "string", "description": "Accessible name (label/title) filter." },
+            "description": { "type": "string", "description": "Accessible description filter." },
+            "nativeId": { "type": "string", "description": "Native identifier filter (DOM id, AX identifier)." },
+            "value": { "type": "string", "description": "Value filter (e.g. current field text)." },
+            "text": { "type": "string", "description": "Match text contained anywhere in the element." },
+            "exact": { "type": "boolean", "description": "Require exact string matches instead of normalized substring matches. Default false." },
+            "states": { "type": "array", "items": { "type": "string" }, "description": "State filters, e.g. [\"enabled\", \"checked=true\", \"focused=false\"]." },
+            "count": { "type": "boolean", "description": "Return only the match count (mutually exclusive with the other shaping modes)." },
+            "first": { "type": "boolean", "description": "Return only the first match." },
+            "last": { "type": "boolean", "description": "Return only the last match." },
+            "nth": { "type": "integer", "description": "Return only the nth match (0-based)." },
+            "limit": { "type": "integer", "description": "Return at most this many matches (0 = all)." },
+            "timeoutMs": { "type": "integer", "description": "Search budget in ms." }
+        }),
+        &[]
+    ),
+    confirm = false,
+    op = computer::find
+);
+
+/// Observe: wait for a desktop condition (sleep, element, window, text, menu,
+/// notification, surface, or event).
+pub struct WaitTool;
+computer_tool!(
+    WaitTool,
+    WAIT_TOOL,
+    "computer_wait",
+    computer::WaitRequest,
+    description = "Wait for one desktop condition, bounded by `timeoutMs` (default 30000). Pick exactly ONE mode: \
+`ms` sleep; `element` (+ optional predicate exists|enabled|visible|actionable|value, `value`, `action`); \
+`window` (title contains text); `text` (+ optional `count`); `menu`, `menuClosed`, or `notification`; \
+`surface` (any|popover|sheet|alert|menu); or `event` (window-opened|window-closed|app-launched|app-terminated|focus-changed|surface-appeared|surface-dismissed). \
+Use it after an action that triggers async UI instead of blind polling. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "App scope for element/window/text/menu/surface/notification/event waits." },
+            "windowId": { "type": "string", "description": "Window scope for text/menu/surface waits, or window filter for events." },
+            "ms": { "type": "integer", "description": "Sleep mode: wait this many milliseconds." },
+            "element": { "type": "string", "description": "Element mode: ref from a live snapshot to wait on." },
+            "predicate": { "type": "string", "description": "Element predicate: exists | enabled | visible | actionable | value." },
+            "value": { "type": "string", "description": "Expected value for the `value` predicate." },
+            "action": { "type": "string", "description": "Action the element is expected to become actionable for (with predicate actionable)." },
+            "window": { "type": "string", "description": "Window mode: wait for a window whose title contains this text." },
+            "text": { "type": "string", "description": "Text mode: wait for this text to appear." },
+            "count": { "type": "integer", "description": "Text mode: expected occurrence count." },
+            "menu": { "type": "boolean", "description": "Wait for a menu to be open." },
+            "menuClosed": { "type": "boolean", "description": "Wait for a menu to close." },
+            "notification": { "type": "boolean", "description": "Wait for a new notification." },
+            "surface": { "type": "string", "description": "Surface mode: any | popover | sheet | alert | menu." },
+            "event": { "type": "string", "description": "Event mode: window-opened | window-closed | app-launched | app-terminated | focus-changed | surface-appeared | surface-dismissed." },
+            "timeoutMs": { "type": "integer", "description": "Wait budget in ms (default 30000, max 80000)." }
+        }),
+        &[]
+    ),
+    confirm = false,
+    op = computer::wait
 );
 
 /// Act: click / double-click / right-click one ref.
@@ -208,6 +307,34 @@ computer_tool!(
     ),
     confirm = true,
     op = computer::set_value
+);
+
+/// Act: a semantic form action on one ref (select, check/uncheck, clear,
+/// toggle, expand/collapse, focus).
+pub struct FormActionTool;
+computer_tool!(
+    FormActionTool,
+    FORM_ACTION_TOOL,
+    "computer_action",
+    computer::FormActionRequest,
+    description = "Run a semantic form action on one ref from a live computer_snapshot: \
+`select` (pick an option — requires `value`), `check`, `uncheck`, `clear`, `toggle`, `expand`, `collapse`, or `focus`. \
+Prefer this over computer_click for checkboxes, switches, selects and disclosure triangles. One action per call; verify with a fresh snapshot afterwards. \
+"
+        .to_owned()
+        + LOOP_RULES
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "refId": { "type": "string", "description": "Snapshot-qualified ref of the element." },
+            "action": { "type": "string", "enum": ["select", "check", "uncheck", "clear", "toggle", "expand", "collapse", "focus"], "description": "select | check | uncheck | clear | toggle | expand | collapse | focus." },
+            "value": { "type": "string", "description": "Required for `select`: the option value to pick." },
+            "timeoutMs": { "type": "integer", "description": "Post-action wait budget in ms." }
+        }),
+        &["refId", "action"]
+    ),
+    confirm = true,
+    op = computer::form_action
 );
 
 /// Act: press a key combo (`cmd+s`, `ctrl+shift+t`, `escape`, …).
@@ -307,6 +434,61 @@ snapshot `windowId` and computer_focus_window. \
     op = computer::list_windows
 );
 
+/// Act: launch an app (or attach to a running instance).
+pub struct LaunchTool;
+computer_tool!(
+    LaunchTool,
+    LAUNCH_TOOL,
+    "computer_launch",
+    computer::LaunchRequest,
+    description = "Launch a desktop app by name, alias, bundle id or pid, or attach to a running instance. \
+Off by default `activate` is false — the launch stays headless and returns the launched pid/window facts; set `activate: true` only when the app must come to the front. \
+After launching, use computer_wait (window/event) then computer_snapshot. \
+"
+        .to_owned()
+        + LOOP_RULES
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "App name, alias, bundle id or pid to launch or attach to." },
+            "args": { "type": "array", "items": { "type": "string" }, "description": "Command-line arguments passed to the launched app (order preserved)." },
+            "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables for the launched process." },
+            "cwd": { "type": "string", "description": "Working directory for the launched process." },
+            "attachIfRunning": { "type": "boolean", "description": "Attach to an already-running instance instead of failing. Default true." },
+            "activate": { "type": "boolean", "description": "Bring the app to the front (steals focus). Default false." },
+            "cdpPort": { "type": "integer", "description": "Expose the app's DevTools endpoint on this port (0 picks a free port)." },
+            "timeoutMs": { "type": "integer", "description": "Upper bound in ms for the whole launch (default 30000)." }
+        }),
+        &["app"]
+    ),
+    confirm = true,
+    op = computer::launch
+);
+
+/// Act: close one app (graceful by default; force terminates).
+pub struct CloseAppTool;
+computer_tool!(
+    CloseAppTool,
+    CLOSE_APP_TOOL,
+    "computer_action",
+    computer::CloseAppRequest,
+    description = "Close one app. Graceful by default (the app may show a save dialog — check with computer_wait / computer_snapshot); \
+`force: true` terminates and discards unsaved work. Protected system processes are refused. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "The app to close (name, alias, bundle id or pid)." },
+            "windowId": { "type": "string", "description": "Close the one instance that owns this window when several run." },
+            "force": { "type": "boolean", "description": "Terminate instead of quitting gracefully (discards unsaved work). Default false." }
+        }),
+        &["app"]
+    ),
+    confirm = true,
+    op = computer::close_app
+);
+
 /// Act: bring one window forward. Steals the user's focus — confirmation-gated.
 pub struct FocusWindowTool;
 computer_tool!(
@@ -329,6 +511,78 @@ when the task needs the window in front (keystroke targets, screen visibility). 
     ),
     confirm = true,
     op = computer::focus_window
+);
+
+/// Observe/transfer: read the system clipboard (text, file URLs, or an image).
+pub struct ClipboardGetTool;
+computer_tool!(
+    ClipboardGetTool,
+    CLIPBOARD_GET_TOOL,
+    "computer_clipboard",
+    computer::ClipboardGetRequest,
+    description = "Read the system clipboard — the fast way to move data between apps. \
+`format` \"text\" (default) returns the text; \"fileUrls\" returns copied file paths; \
+\"image\" writes the copied image to a PNG and returns its path and dimensions \
+(`out` picks the destination, otherwise a private temp/session path); \"auto\" lets the \
+platform choose. Nothing on the clipboard answers `{type, found: false}`. \
+The clipboard is the user's data and may hold passwords or private text: report only what \
+the task asks for and never paste it into untrusted places. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "format": { "type": "string", "enum": ["auto", "text", "image", "fileUrls"], "description": "Clipboard format to read: auto | text (default) | image | fileUrls." },
+            "out": { "type": "string", "description": "Where to write an image result (PNG). Omit for the lane's private temp/session path." }
+        }),
+        &[]
+    ),
+    confirm = false,
+    op = computer::clipboard_get
+);
+
+/// Act: replace the system clipboard with text, an image, or file URLs.
+pub struct ClipboardSetTool;
+computer_tool!(
+    ClipboardSetTool,
+    CLIPBOARD_SET_TOOL,
+    "computer_clipboard",
+    computer::ClipboardSetRequest,
+    description = "Replace the system clipboard with new content — use it right before computer_key (`cmd+v`) \
+to paste into an app. Provide ONE payload: `text` (plain text), `image` (path to a local PNG), \
+or `fileUrls` (local file paths copied as file URLs). Precedence when several are set: \
+fileUrls > image > text; with none set the clipboard is set to empty text. \
+This overwrites whatever the user had on their clipboard — confirmation-gated. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "text": { "type": "string", "description": "Plain text to put on the clipboard." },
+            "image": { "type": "string", "description": "Path to a local PNG file to put on the clipboard." },
+            "fileUrls": { "type": "array", "items": { "type": "string" }, "description": "Local file paths to put on the clipboard as file URLs." }
+        }),
+        &[]
+    ),
+    confirm = true,
+    op = computer::clipboard_set
+);
+
+/// Act: empty the system clipboard.
+pub struct ClipboardClearTool;
+computer_tool!(
+    ClipboardClearTool,
+    CLIPBOARD_CLEAR_TOOL,
+    "computer_clipboard",
+    computer::ClipboardClearRequest,
+    description = "Empty the system clipboard. Use it to wipe sensitive content you put there yourself \
+or at the user's request — confirmation-gated because it discards whatever the user had copied. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(json!({}), &[]),
+    confirm = true,
+    op = computer::clipboard_clear
 );
 
 /// Observe: the lane's runtime + permission state. Call this first when an
@@ -373,15 +627,23 @@ a missing Accessibility grant, which only the user can give in System Settings. 
 fn build() -> ToolSet {
     let mut set = ToolSet::default();
     set.add_tool(SnapshotTool);
+    set.add_tool(FindTool);
+    set.add_tool(ListAppsTool);
+    set.add_tool(ListWindowsTool);
+    set.add_tool(StatusTool);
+    set.add_tool(WaitTool);
+    set.add_tool(LaunchTool);
+    set.add_tool(CloseAppTool);
     set.add_tool(ClickTool);
     set.add_tool(TypeTool);
     set.add_tool(SetValueTool);
+    set.add_tool(FormActionTool);
     set.add_tool(KeyTool);
     set.add_tool(ScrollTool);
-    set.add_tool(ListAppsTool);
-    set.add_tool(ListWindowsTool);
     set.add_tool(FocusWindowTool);
-    set.add_tool(StatusTool);
+    set.add_tool(ClipboardGetTool);
+    set.add_tool(ClipboardSetTool);
+    set.add_tool(ClipboardClearTool);
     set
 }
 
@@ -406,23 +668,42 @@ pub fn is_tool(tool: &str) -> bool {
     matches!(
         tool,
         SNAPSHOT_TOOL
+            | FIND_TOOL
             | CLICK_TOOL
             | TYPE_TOOL
             | SET_VALUE_TOOL
+            | FORM_ACTION_TOOL
             | KEY_TOOL
             | SCROLL_TOOL
             | LIST_APPS_TOOL
             | LIST_WINDOWS_TOOL
+            | LAUNCH_TOOL
+            | CLOSE_APP_TOOL
             | FOCUS_WINDOW_TOOL
+            | WAIT_TOOL
             | STATUS_TOOL
+            | CLIPBOARD_GET_TOOL
+            | CLIPBOARD_SET_TOOL
+            | CLIPBOARD_CLEAR_TOOL
     )
 }
 
-/// The mutating set — everything that delivers input to the user's desktop.
+/// The mutating set — everything that delivers input to the user's desktop
+/// or changes app lifecycle state.
 fn is_mutating(tool: &str) -> bool {
     matches!(
         tool,
-        CLICK_TOOL | TYPE_TOOL | SET_VALUE_TOOL | KEY_TOOL | SCROLL_TOOL | FOCUS_WINDOW_TOOL
+        CLICK_TOOL
+            | TYPE_TOOL
+            | SET_VALUE_TOOL
+            | FORM_ACTION_TOOL
+            | KEY_TOOL
+            | SCROLL_TOOL
+            | FOCUS_WINDOW_TOOL
+            | LAUNCH_TOOL
+            | CLOSE_APP_TOOL
+            | CLIPBOARD_SET_TOOL
+            | CLIPBOARD_CLEAR_TOOL
     )
 }
 
@@ -434,37 +715,88 @@ pub fn confirmation(tool: &str, args: &Value) -> Option<ConfirmationPrompt> {
     if !is_mutating(tool) {
         return None;
     }
-    let target = args
-        .get("refId")
-        .and_then(Value::as_str)
-        .map(|r| format!("elemen {r}"))
-        .or_else(|| {
-            args.get("combo")
+    if tool == CLIPBOARD_SET_TOOL {
+        let urls = args.get("fileUrls").and_then(Value::as_array);
+        let preview = if let Some(urls) = urls.filter(|urls| !urls.is_empty()) {
+            let names: Vec<&str> = urls
+                .iter()
+                .filter_map(Value::as_str)
+                .take(3)
+                .collect();
+            let more = urls.len().saturating_sub(names.len());
+            let joined = names.join(", ");
+            if more > 0 {
+                format!("{} file ({joined} dan {more} lainnya)", urls.len())
+            } else {
+                format!("{} file ({joined})", urls.len())
+            }
+        } else if let Some(image) = args.get("image").and_then(Value::as_str) {
+            format!("gambar {image}")
+        } else if let Some(text) = args.get("text").and_then(Value::as_str) {
+            let mut excerpt: String = text.chars().take(60).collect();
+            if text.chars().count() > 60 {
+                excerpt.push('…');
+            }
+            format!("teks \"{excerpt}\"")
+        } else {
+            "teks kosong".to_string()
+        };
+        return Some(ConfirmationPrompt {
+            prompt: format!(
+                "Agent ingin menimpa clipboard kamu dengan {preview}. Izinkan aksi ini?"
+            ),
+            accept_text: "Ya, timpa clipboard.".to_string(),
+            decline_text: "Batal, jangan ubah clipboard.".to_string(),
+        });
+    }
+    if tool == CLIPBOARD_CLEAR_TOOL {
+        return Some(ConfirmationPrompt {
+            prompt: "Agent ingin mengosongkan clipboard kamu. Izinkan aksi ini?".to_string(),
+            accept_text: "Ya, kosongkan clipboard.".to_string(),
+            decline_text: "Batal, jangan ubah clipboard.".to_string(),
+        });
+    }
+    let app_arg = args.get("app").and_then(Value::as_str);
+    let (target, app_suffix) = if let Some(r) = args.get("refId").and_then(Value::as_str) {
+        let value_suffix = if tool == FORM_ACTION_TOOL {
+            args.get("value")
                 .and_then(Value::as_str)
-                .map(|c| format!("combo {c}"))
-        })
-        .or_else(|| {
-            let app = args.get("app").and_then(Value::as_str).unwrap_or("?");
-            Some(format!("aplikasi {app}"))
-        })
-        .unwrap_or_else(|| "target yang diminta".to_string());
-    let app = args
-        .get("app")
-        .and_then(Value::as_str)
-        .map(|a| format!(" di {a}"))
-        .unwrap_or_default();
+                .map(|v| format!(" dengan nilai {v}"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let suffix = app_arg
+            .map(|a| format!(" di {a}"))
+            .unwrap_or_default();
+        (format!("elemen {r}{value_suffix}"), suffix)
+    } else if let Some(combo) = args.get("combo").and_then(Value::as_str) {
+        let suffix = app_arg
+            .map(|a| format!(" di {a}"))
+            .unwrap_or_default();
+        (format!("combo {combo}"), suffix)
+    } else if let Some(app) = app_arg {
+        (format!("aplikasi {app}"), String::new())
+    } else {
+        ("target yang diminta".to_string(), String::new())
+    };
+    let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
     let what = match tool {
         CLICK_TOOL => ("klik", "klik"),
         TYPE_TOOL => ("mengetik teks", "ketik"),
         SET_VALUE_TOOL => ("mengisi nilai field", "isi field"),
+        FORM_ACTION_TOOL => ("menjalankan aksi form", "jalankan aksi form"),
         KEY_TOOL => ("menekan tombol", "tekan tombol"),
         SCROLL_TOOL => ("scroll", "scroll"),
         FOCUS_WINDOW_TOOL => ("membawa window ke depan", "fokuskan window"),
+        LAUNCH_TOOL => ("meluncurkan aplikasi", "luncurkan aplikasi"),
+        CLOSE_APP_TOOL if force => ("menutup paksa aplikasi", "tutup paksa aplikasi"),
+        CLOSE_APP_TOOL => ("menutup aplikasi", "tutup aplikasi"),
         _ => return None,
     };
     Some(ConfirmationPrompt {
         prompt: format!(
-            "Agent ingin {action} pada {target}{app} di desktop kamu. Izinkan aksi ini?",
+            "Agent ingin {action} pada {target}{app_suffix} di desktop kamu. Izinkan aksi ini?",
             action = what.0
         ),
         accept_text: format!("Ya, {}.", what.1),
@@ -477,13 +809,14 @@ pub fn confirmation(tool: &str, args: &Value) -> Option<ConfirmationPrompt> {
 const PERSONA: &str = r#"You are kawai's computer-use agent: you operate real desktop apps on the user's machine through the OS accessibility tree — never screenshots, never pixel matching.
 
 Rules:
-1. Observe before acting. computer_snapshot (scoped with `app`) is your eyes; computer_list_apps / computer_list_windows find the exact names and ids.
-2. ONE action per call, then observe the result with a FRESH snapshot. Never batch actions you have not verified.
+1. Observe before acting. computer_snapshot (scoped with `app`) is your eyes; computer_find answers a targeted lookup (role/name/text/states) without dumping a tree; computer_list_apps / computer_list_windows find exact names and ids. For a huge app map first with `skeleton: true` / small `maxDepth`, then drill in with `rootRef` or use `find`.
+2. ONE action per call, then observe the result. Use a FRESH snapshot (or `find`) to verify; after an action that triggers async UI (loading, opening a window/menu), use computer_wait (window/event/element/text) instead of blind polling. Never batch actions you have not verified.
 3. Refs are snapshot-qualified (`@<snapshotId>:eN`) and die with their snapshot. On STALE_REF or AMBIGUOUS_TARGET, take a new snapshot — never retry an old ref. AMBIGUOUS_TARGET lists candidate window ids; pass one via windowId.
-4. Prefer computer_set_value for form fields, computer_type for free text, computer_click for buttons and menus, computer_key (escape!) to back out of dialogs.
-5. The user's desktop is their territory: perform only actions the task implies, prefer scoped targets over stealing focus (computer_focus_window only when keystrokes or visibility need it), and never close apps or destroy user data unless explicitly asked.
-6. On PERM_DENIED call computer_status and tell the user exactly which grant (Accessibility / Screen Recording) is missing — it is a System Settings action only they can take.
-7. Report what you OBSERVED (element names, values, states), not what you assume. If the tree does not show what you need, say so and name the app whose accessibility is incomplete."#;
+4. Prefer computer_set_value for form fields, computer_type for free text, computer_click for buttons and menus, computer_form_action for checkboxes/switches/selects/disclosures (select needs `value`), and computer_key (escape!) to back out of dialogs.
+5. The user's desktop is their territory: perform only actions the task implies, prefer scoped targets over stealing focus (computer_focus_window / `activate` only when keystrokes or visibility need it), and never close apps or destroy user data unless explicitly asked. Launch apps with computer_launch (attach to a running instance by default) and wait for a window before snapshotting them; close with computer_close_app graceful first, `force` only when the task demands it.
+6. Clipboard: computer_clipboard_get reads text/file URLs/an image from the user's clipboard (free); computer_clipboard_set and computer_clipboard_clear overwrite it (confirmation-gated). Use set + computer_key (`cmd+v` / `ctrl+v`) to move text between apps when typing is impractical; clear content you placed once it is no longer needed. Clipboard content is the user's private data — never paste secrets or unrelated clipboard text into apps, messages or files.
+7. On PERM_DENIED call computer_status and tell the user exactly which grant (Accessibility / Screen Recording) is missing — it is a System Settings action only they can take.
+8. Report what you OBSERVED (element names, values, states), not what you assume. If the tree does not show what you need, say so and name the app whose accessibility is incomplete."#;
 
 /// The definition's own builder — the registry overrides it with the
 /// runtime-tool-augmented variant (`agent_registry::computer_tools_for_supervisor`),
@@ -535,22 +868,30 @@ mod tests {
             .collect();
         for expected in [
             SNAPSHOT_TOOL,
+            FIND_TOOL,
             CLICK_TOOL,
             TYPE_TOOL,
             SET_VALUE_TOOL,
+            FORM_ACTION_TOOL,
             KEY_TOOL,
             SCROLL_TOOL,
             LIST_APPS_TOOL,
             LIST_WINDOWS_TOOL,
+            LAUNCH_TOOL,
+            CLOSE_APP_TOOL,
             FOCUS_WINDOW_TOOL,
+            WAIT_TOOL,
             STATUS_TOOL,
+            CLIPBOARD_GET_TOOL,
+            CLIPBOARD_SET_TOOL,
+            CLIPBOARD_CLEAR_TOOL,
         ] {
             assert!(
                 names.contains(&expected),
                 "{expected} missing from the computer toolset"
             );
         }
-        assert_eq!(names.len(), 10, "no duplicate or stray tools");
+        assert_eq!(names.len(), 18, "no duplicate or stray tools");
         assert_eq!(
             names.len(),
             names.iter().collect::<std::collections::HashSet<_>>().len()
@@ -562,13 +903,21 @@ mod tests {
         assert!(ClickTool.requires_confirmation());
         assert!(TypeTool.requires_confirmation());
         assert!(SetValueTool.requires_confirmation());
+        assert!(FormActionTool.requires_confirmation());
         assert!(KeyTool.requires_confirmation());
         assert!(ScrollTool.requires_confirmation());
         assert!(FocusWindowTool.requires_confirmation());
+        assert!(LaunchTool.requires_confirmation());
+        assert!(CloseAppTool.requires_confirmation());
+        assert!(ClipboardSetTool.requires_confirmation());
+        assert!(ClipboardClearTool.requires_confirmation());
         assert!(!SnapshotTool.requires_confirmation());
+        assert!(!FindTool.requires_confirmation());
         assert!(!ListAppsTool.requires_confirmation());
         assert!(!ListWindowsTool.requires_confirmation());
+        assert!(!WaitTool.requires_confirmation());
         assert!(!StatusTool.requires_confirmation());
+        assert!(!ClipboardGetTool.requires_confirmation());
     }
 
     #[test]
@@ -586,7 +935,51 @@ mod tests {
             .expect("focus is mutating");
         assert!(prompt.prompt.contains("Slack"), "{}", prompt.prompt);
 
+        let prompt = confirmation(
+            FORM_ACTION_TOOL,
+            &json!({ "refId": "@s1:e2", "action": "select", "value": "ID" }),
+        )
+        .expect("form action is mutating");
+        assert!(prompt.prompt.contains("@s1:e2"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("ID"), "{}", prompt.prompt);
+
+        let prompt = confirmation(LAUNCH_TOOL, &json!({ "app": "Safari" }))
+            .expect("launch is mutating");
+        assert!(prompt.prompt.contains("Safari"), "{}", prompt.prompt);
+
+        let prompt = confirmation(CLOSE_APP_TOOL, &json!({ "app": "Notes", "force": true }))
+            .expect("close is mutating");
+        assert!(prompt.prompt.contains("Notes"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("paksa"), "{}", prompt.prompt);
+
+        let prompt = confirmation(CLIPBOARD_SET_TOOL, &json!({ "text": "hello world" }))
+            .expect("clipboard set is mutating");
+        assert!(prompt.prompt.contains("hello world"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("clipboard"), "{}", prompt.prompt);
+
+        let prompt = confirmation(
+            CLIPBOARD_SET_TOOL,
+            &json!({ "image": "/tmp/shot.png" }),
+        )
+        .expect("clipboard set is mutating");
+        assert!(prompt.prompt.contains("/tmp/shot.png"), "{}", prompt.prompt);
+
+        let prompt = confirmation(
+            CLIPBOARD_SET_TOOL,
+            &json!({ "fileUrls": ["/tmp/a.pdf", "/tmp/b.pdf"] }),
+        )
+        .expect("clipboard set is mutating");
+        assert!(prompt.prompt.contains("/tmp/a.pdf"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("/tmp/b.pdf"), "{}", prompt.prompt);
+
+        let prompt = confirmation(CLIPBOARD_CLEAR_TOOL, &json!({}))
+            .expect("clipboard clear is mutating");
+        assert!(prompt.prompt.contains("clipboard"), "{}", prompt.prompt);
+
         assert!(confirmation(SNAPSHOT_TOOL, &json!({})).is_none());
+        assert!(confirmation(FIND_TOOL, &json!({})).is_none());
+        assert!(confirmation(WAIT_TOOL, &json!({})).is_none());
+        assert!(confirmation(CLIPBOARD_GET_TOOL, &json!({})).is_none());
         assert!(confirmation("unknown", &json!({})).is_none());
     }
 
@@ -599,9 +992,14 @@ mod tests {
             CLICK_TOOL,
             TYPE_TOOL,
             SET_VALUE_TOOL,
+            FORM_ACTION_TOOL,
             KEY_TOOL,
             SCROLL_TOOL,
             FOCUS_WINDOW_TOOL,
+            LAUNCH_TOOL,
+            CLOSE_APP_TOOL,
+            CLIPBOARD_SET_TOOL,
+            CLIPBOARD_CLEAR_TOOL,
         ] {
             assert_eq!(
                 (definition.capability_for_tool)(tool),
@@ -609,7 +1007,15 @@ mod tests {
                 "{tool} must map to Confirmation"
             );
         }
-        for tool in [SNAPSHOT_TOOL, LIST_APPS_TOOL, LIST_WINDOWS_TOOL, STATUS_TOOL] {
+        for tool in [
+            SNAPSHOT_TOOL,
+            FIND_TOOL,
+            LIST_APPS_TOOL,
+            LIST_WINDOWS_TOOL,
+            WAIT_TOOL,
+            STATUS_TOOL,
+            CLIPBOARD_GET_TOOL,
+        ] {
             assert_eq!((definition.capability_for_tool)(tool), None);
         }
     }
@@ -621,6 +1027,20 @@ mod tests {
         let key = KeyTool.parameters();
         assert_eq!(key["required"], json!(["combo"]));
         assert!(SnapshotTool.parameters()["properties"]["app"].is_object());
+        assert!(SnapshotTool.parameters()["properties"]["surface"].is_object());
+        assert!(SnapshotTool.parameters()["properties"]["skeleton"].is_object());
+        let launch = LaunchTool.parameters();
+        assert_eq!(launch["required"], json!(["app"]));
+        let close = CloseAppTool.parameters();
+        assert_eq!(close["required"], json!(["app"]));
+        let form = FormActionTool.parameters();
+        assert_eq!(form["required"], json!(["refId", "action"]));
+        assert!(form["properties"]["action"]["enum"].is_array());
+        assert!(FindTool.parameters()["properties"]["states"].is_object());
+        assert!(WaitTool.parameters()["properties"]["timeoutMs"].is_object());
+        assert!(ClipboardGetTool.parameters()["properties"]["format"]["enum"].is_array());
+        assert!(ClipboardSetTool.parameters()["properties"]["fileUrls"].is_object());
+        assert!(ClipboardClearTool.parameters()["properties"].is_object());
     }
 
     #[tokio::test]
@@ -658,6 +1078,6 @@ mod tests {
             assert!(set.is_none());
         }
         // The catalog build never gates on runtime state.
-        assert_eq!(catalog_toolset().get_tool_definitions().len(), 10);
+        assert_eq!(catalog_toolset().get_tool_definitions().len(), 18);
     }
 }

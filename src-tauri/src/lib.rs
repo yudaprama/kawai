@@ -325,11 +325,21 @@ pub fn run() {
         #[cfg(feature = "computer")]
         commands::computer_snapshot,
         #[cfg(feature = "computer")]
+        commands::computer_find,
+        #[cfg(feature = "computer")]
+        commands::computer_launch,
+        #[cfg(feature = "computer")]
+        commands::computer_close_app,
+        #[cfg(feature = "computer")]
+        commands::computer_wait,
+        #[cfg(feature = "computer")]
         commands::computer_click,
         #[cfg(feature = "computer")]
         commands::computer_type,
         #[cfg(feature = "computer")]
         commands::computer_set_value,
+        #[cfg(feature = "computer")]
+        commands::computer_form_action,
         #[cfg(feature = "computer")]
         commands::computer_key,
         #[cfg(feature = "computer")]
@@ -340,6 +350,12 @@ pub fn run() {
         commands::computer_list_windows,
         #[cfg(feature = "computer")]
         commands::computer_focus_window,
+        #[cfg(feature = "computer")]
+        commands::computer_clipboard_get,
+        #[cfg(feature = "computer")]
+        commands::computer_clipboard_set,
+        #[cfg(feature = "computer")]
+        commands::computer_clipboard_clear,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,

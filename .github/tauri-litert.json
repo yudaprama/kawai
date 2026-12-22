@@ -5,7 +5,8 @@
       "files": {
         "Frameworks/liblitert-lm.dylib": "../cognee-litert-lm/native/liblitert-lm.dylib",
         "Frameworks/liblitert-omni.dylib": "../cognee-litert-lm/native/liblitert-omni.dylib",
-        "Frameworks/libwebgpu_dawn.dylib": "../cognee-litert-lm/native/libwebgpu_dawn.dylib"
+        "Frameworks/libwebgpu_dawn.dylib": "../cognee-litert-lm/native/libwebgpu_dawn.dylib",
+        "MacOS/agent-desktop-macos-helper": "target/release/agent-desktop-macos-helper"
       }
     },
     "linux": {
@@ -13,14 +14,16 @@
         "files": {
           "/usr/lib/liblitert-lm.so": "../cognee-litert-lm/native/liblitert-lm.so",
           "/usr/lib/liblitert-omni.so": "../cognee-litert-lm/native/liblitert-omni.so",
-          "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so"
+          "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so",
+          "/usr/bin/agent-desktop-linux-clipboard-owner": "target/release/agent-desktop-linux-clipboard-owner"
         }
       },
       "appimage": {
         "files": {
           "/usr/lib/liblitert-lm.so": "../cognee-litert-lm/native/liblitert-lm.so",
           "/usr/lib/liblitert-omni.so": "../cognee-litert-lm/native/liblitert-omni.so",
-          "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so"
+          "/usr/lib/libwebgpu_dawn.so": "../cognee-litert-lm/native/libwebgpu_dawn.so",
+          "/usr/bin/agent-desktop-linux-clipboard-owner": "target/release/agent-desktop-linux-clipboard-owner"
         }
       }
     }
