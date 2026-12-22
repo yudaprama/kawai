@@ -342,8 +342,9 @@ accounting = ["dep:accounting-tools"]
 security = ["dep:security-tools"]
 scout = ["dep:scout-tools"]
 # Vibe coding (builtin.coder lane): the code-tools toolset over the vendored
-# omp engines. Desktop lane; wire the agent catalog + UI (Coding tab) on top.
-code = ["dep:code-tools"]
+# omp engines plus `code_shell` (omp-shell — the in-process bash with real
+# process execution). Desktop/dev only, like the rest of the `code` tier.
+code = ["dep:code-tools", "code-tools/shell"]
 # NeuroSploit deep audit (builtin.security heavy lane): the vendored harness
 # in-process + the lazy agent-library fetch. Desktop lane (rides
 # release-desktop); NOT in the kawai-web binary feature set.
@@ -644,13 +645,19 @@ required-features = ["litert"]
 # graph (including pdf_oxide). Prevents duplicate FFI symbols on Linux.
 [patch.crates-io]
 office_oxide = { path = "../office_oxide" }
-# Upstream xutf is nightly-only (portable_simd); crates/vendor/xutf carries
-# the stable shim of the API subset the vendored omp crates use. MUST stay in
-# sync with crates/Cargo.toml's patch.
-xutf = { path = "../crates/vendor/xutf" }
 # Upstream 0.25.0 rejects Go 1.26 `new(expr)`; the vendored copy carries the
 # upstream grammar fix (same patch as crates/Cargo.toml).
 tree-sitter-go = { path = "../crates/vendor/tree-sitter-go" }
+# oh-my-pi's own forks, needed by vendored omp-builtins and shared with
+# omp-xfs's grep stack. MUST stay in sync with crates/Cargo.toml's patch.
+# Upstream xutf is nightly-only (`portable_simd`); crates/vendor/xutf carries
+# the stable shim of the API subset the vendored omp crates use. MUST stay in
+# sync with crates/Cargo.toml's patch.
+xutf = { path = "../crates/vendor/xutf" }
+grep-searcher = { path = "../crates/vendor/omp-grep-searcher" }
+jaq-core = { path = "../crates/vendor/omp-jaq-core" }
+jaq-json = { path = "../crates/vendor/omp-jaq-json" }
+jaq-std = { path = "../crates/vendor/omp-jaq-std" }
 
 # Redirect the pdf_oxide git source to the vendored submodule for the entire
 # graph (src-tauri + ragloader + engines/office) so every consumer builds the

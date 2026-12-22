@@ -15,6 +15,6 @@
 #   scripts/omp-resync.sh --emit-patches after fixing a patch by hand
 #   scripts/omp-drift.sh                 is upstream ahead of us?
 OMP_REPO="https://github.com/can1357/oh-my-pi.git"
-OMP_TAG="v19.8.6"
-OMP_REF="d2bc257862d32a378efb5d776714949235aa3153"
-OMP_SHA="d2bc257862d32a378efb5d776714949235aa3153"
+OMP_TAG="v19.8.9"
+OMP_REF="c6884ae630a67e6ab7d59ebdab70db0f51e171da"
+OMP_SHA="c6884ae630a67e6ab7d59ebdab70db0f51e171da"

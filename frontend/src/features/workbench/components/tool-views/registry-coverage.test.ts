@@ -9,6 +9,7 @@ import {
   renderCodeGrep,
   renderCodeOutline,
   renderCodeRead,
+  renderCodeShell,
   renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
@@ -2491,6 +2492,42 @@ const CODE_SUBAGENT = {
   note: "Subagent berjalan di salinan terisolasi; workspace asli tidak tersentuh. Diff di atas adalah usulan — terapkan lewat code_edit/code_write bila mau.",
 };
 
+/** The `code_shell` envelopes, verbatim from
+ *  `crates/toolsets/code-tools/src/shell.rs`'s `json!` construction. */
+const CODE_SHELL_OK = {
+  kind: "code_shell",
+  command: "bun run typecheck",
+  exitCode: 0,
+  ok: true,
+  stdout: "src/main.ts: no errors\n",
+  stderr: "",
+  truncated: false,
+  durationMs: 4211,
+};
+
+const CODE_SHELL_FAILED = {
+  kind: "code_shell",
+  command: "cargo test -q",
+  exitCode: 101,
+  ok: false,
+  stdout: "running 3 tests\n",
+  stderr: "test util::tests::jail FAILED\nerror: test failed\n",
+  truncated: true,
+  durationMs: 980,
+};
+
+const CODE_SHELL_TIMEOUT = {
+  kind: "code_shell",
+  command: "bun dev",
+  exitCode: null,
+  ok: false,
+  stdout: "listening on :5173\n",
+  stderr: "",
+  truncated: false,
+  durationMs: 5210,
+  timedOut: true,
+};
+
 describe("dispatch gate: code tools claim their output", () => {
   it.each([
     ["code_read", CODE_READ_FILE],
@@ -2503,6 +2540,9 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_glob", CODE_GLOB],
     ["code_edit", CODE_EDIT],
     ["code_write", CODE_WRITE],
+    ["code_shell", CODE_SHELL_OK],
+    ["code_shell", CODE_SHELL_FAILED],
+    ["code_shell", CODE_SHELL_TIMEOUT],
     ["code_subagent", CODE_SUBAGENT],
   ])("%s renders a card, never the fallback", (tool, payload) => {
     const node = renderStepReport(tool, JSON.stringify(payload));
@@ -2576,6 +2616,25 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(html).toContain("farewell");
   });
 
+  it("the shell card shows the command, the exit badge and both streams", () => {
+    const html = renderToStaticMarkup(
+      renderStepReport("code_shell", JSON.stringify(CODE_SHELL_OK)) as React.ReactElement,
+    );
+    expect(html).toContain("bun run typecheck");
+    expect(html).toContain("exit 0");
+    expect(html).toContain("no errors");
+    const failed = renderToStaticMarkup(
+      renderStepReport("code_shell", JSON.stringify(CODE_SHELL_FAILED)) as React.ReactElement,
+    );
+    expect(failed).toContain("exit 101");
+    expect(failed).toContain("test util::tests::jail FAILED");
+    expect(failed).toContain("output truncated");
+    const timedOut = renderToStaticMarkup(
+      renderStepReport("code_shell", JSON.stringify(CODE_SHELL_TIMEOUT)) as React.ReactElement,
+    );
+    expect(timedOut).toContain("timeout");
+  });
+
   it("the subagent card shows its answer, backend, changed files and diff", () => {
     const html = renderToStaticMarkup(
       renderStepReport("code_subagent", JSON.stringify(CODE_SUBAGENT)) as React.ReactElement,
@@ -2597,6 +2656,9 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderToolOutput("code_glob", CODE_GLOB)).not.toBeNull();
     expect(renderToolOutput("code_edit", CODE_EDIT)).not.toBeNull();
     expect(renderToolOutput("code_write", CODE_WRITE)).not.toBeNull();
+    expect(renderToolOutput("code_shell", CODE_SHELL_OK)).not.toBeNull();
+    expect(renderToolOutput("code_shell", CODE_SHELL_FAILED)).not.toBeNull();
+    expect(renderToolOutput("code_shell", CODE_SHELL_TIMEOUT)).not.toBeNull();
     expect(renderToolOutput("code_subagent", CODE_SUBAGENT)).not.toBeNull();
   });
 
@@ -2608,6 +2670,7 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeGlob({ kind: "code_grep", matches: [] })).toBeNull();
     expect(renderCodeEdit({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();
+    expect(renderCodeShell({ kind: "code_write", stats: {} })).toBeNull();
     expect(renderCodeSubagent({ kind: "code_write", path: "x" })).toBeNull();
   });
 });

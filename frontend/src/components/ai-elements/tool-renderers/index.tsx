@@ -75,6 +75,7 @@ import {
   renderCodeGrep,
   renderCodeOutline,
   renderCodeRead,
+  renderCodeShell,
   renderCodeSubagent,
   renderCodeWrite,
 } from "@/features/workbench/components/tool-views/code-views";
@@ -246,6 +247,7 @@ const registry: Record<string, ToolRenderer> = {
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,
+  code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
   geocode: renderGeocode,
   get_ip_location: renderIpLocation,

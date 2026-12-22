@@ -68,8 +68,8 @@ pub const EVENT_OUTPUT_CHARS: usize = 16_000;
 const DESCRIPTION_MAX_CHARS: usize = 1_400;
 
 /// Tools a reply may batch concurrently: pure reads with no shared mutable
-/// state. A reply containing ANY other call (code_edit, code_write, or a
-/// foreign name) dispatches strictly in order.
+/// state. A reply containing ANY other call (code_edit, code_write,
+/// code_shell, or a foreign name) dispatches strictly in order.
 const READ_ONLY_TOOLS: &[&str] = &["code_read", "code_outline", "code_grep", "code_glob", "code_ast_grep"];
 
 /// Compaction: when the transcript overflows its budget, the steps older
@@ -94,11 +94,11 @@ You have the tools listed below. To call one, reply with ONLY fenced block(s):
 ```
 
 Rules:
-- You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write, code_ast_edit) must carry exactly that one call.
+- You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write, code_ast_edit, code_shell) must carry exactly that one call.
 - The results arrive as \"STEPS SO FAR\"; then decide the next move.
 - `args` must match the tool's argument schema. A malformed call costs a round — read the error and fix the call.
 - Every file you edit must have been read in this conversation first.
-- This loop has no shell: never claim you ran a build or a test you did not run.
+- `code_shell` runs real commands in the workspace root (bounded timeout, capped output). Claim only what you actually ran: verify edited code by compiling or testing it through `code_shell` when one exists for the change, and never report a pass you did not observe.
 - When the goal is finished (or cannot proceed), reply with a short final answer in prose and NO fenced block. That ends the run.";
 
 /// Per-run placeholders for the transcript header.

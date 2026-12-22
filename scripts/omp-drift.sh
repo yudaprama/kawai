@@ -33,8 +33,10 @@ cd "$root"
 # shellcheck source=omp-vendor.lock
 . scripts/omp-vendor.lock
 
-# The crates kawai vendors, as upstream directory names.
-CRATES="edit xfs ast vfs diff"
+# The crates kawai vendors, as upstream directory names, mirroring
+# scripts/omp-resync.sh's vendor set (the forks live under crates/vendor/
+# upstream).
+CRATES="edit xfs ast vfs diff iso builtins shell web vendor/grep-searcher vendor/jaq-core vendor/jaq-json vendor/jaq-std"
 
 mode="text"
 src_override="${OMP_SRC:-}"

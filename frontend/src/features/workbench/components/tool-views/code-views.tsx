@@ -713,6 +713,71 @@ export function CodeWriteView({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+// ── code_shell ──────────────────────────────────────────────────────────────
+
+/** One output stream excerpt — the code_shell stdout/stderr block, collapsed
+ *  to its first lines when the command was chatty. */
+function ShellStream({ label, text }: { label: string; text: string }) {
+  const shown = 12;
+  const lines = text.split("\n");
+  const visible = lines.slice(0, shown);
+  return (
+    <div className="space-y-1">
+      <SectionLabel>{label}</SectionLabel>
+      <div className={CODE_BLOCK + " max-h-48 px-3 py-2"}>
+        {visible.map((line, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: command output repeats identical text lines verbatim
+          <div key={`${i}:${line.slice(0, 40)}`} className="text-foreground whitespace-pre">
+            {line.length > 0 ? line : " "}
+          </div>
+        ))}
+      </div>
+      <MoreNote shown={shown} total={lines.length} noun="lines" />
+    </div>
+  );
+}
+
+/** code_shell → the command, its exit code (or timeout badge) and the
+ *  captured stdout/stderr excerpts. */
+export function CodeShellView({ data }: { data: Record<string, unknown> }) {
+  const command = typeof data.command === "string" ? data.command : "";
+  if (command === "") return null;
+  const ok = data.ok === true;
+  const exitCode = toNum(data.exitCode);
+  const timedOut = data.timedOut === true;
+  const truncated = data.truncated === true;
+  const stdout = typeof data.stdout === "string" ? data.stdout : "";
+  const stderr = typeof data.stderr === "string" ? data.stderr : "";
+  const durationMs = toNum(data.durationMs);
+  return (
+    <div className="space-y-2">
+      <div className="bg-card flex items-center gap-3 rounded-lg border px-3 py-2">
+        <Icon className={ok ? "text-success size-5 shrink-0" : "text-destructive size-5 shrink-0"} name="terminal" />
+        <code className="text-foreground min-w-0 flex-1 truncate font-mono text-xs" title={command}>
+          {command}
+        </code>
+        {timedOut ? (
+          <Pill tone="down">timeout</Pill>
+        ) : (
+          exitCode != null && <Pill tone={exitCode === 0 ? "neutral" : "down"}>exit {exitCode}</Pill>
+        )}
+        {durationMs != null && (
+          <span className="text-muted-foreground shrink-0 font-mono text-[0.625rem]">
+            {(durationMs / 1000).toFixed(1)}s
+          </span>
+        )}
+      </div>
+      {stdout !== "" && <ShellStream label="stdout" text={stdout} />}
+      {stderr !== "" && <ShellStream label="stderr" text={stderr} />}
+      {truncated && <SectionLabel>output truncated</SectionLabel>}
+    </div>
+  );
+}
+
+export function renderCodeShell(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_shell" ? <CodeShellView data={parsed} /> : null;
+}
+
 // ── code_subagent ───────────────────────────────────────────────────────────
 
 /** code_subagent → the child run's answer, the files it changed and the

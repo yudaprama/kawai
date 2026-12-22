@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # omp-resync.sh — keep the vendored oh-my-pi crates reproducible.
 #
-# The five engine crates behind `builtin.coder` live as kawai copies in
-# crates/vendor/omp-{edit,xfs,ast,vfs,diff} (tracked in the `crates`
-# submodule). A copy is reproducible when it equals:
+# The vendored oh-my-pi crates — the `builtin.coder` engines plus the
+# in-process shell and the pure-Rust web reader — live as kawai copies in
+# crates/vendor/omp-{edit,xfs,ast,vfs,diff,iso,builtins,shell,web} (tracked in
+# the `crates` submodule). A copy is reproducible when it equals:
 #
 #     upstream crate at the pinned commit  +  patches/omp/<crate>/**
 #
@@ -44,7 +45,7 @@ cd "$root"
 . scripts/omp-vendor.lock
 
 # crate:upstream-dir. Order matters only for output; every crate is independent.
-CRATES="omp-edit:edit omp-xfs:xfs omp-ast:ast omp-vfs:vfs omp-diff:diff omp-iso:iso"
+CRATES="omp-edit:edit omp-xfs:xfs omp-ast:ast omp-vfs:vfs omp-diff:diff omp-iso:iso omp-builtins:builtins omp-shell:shell omp-web:web omp-grep-searcher:vendor/grep-searcher omp-jaq-core:vendor/jaq-core omp-jaq-json:vendor/jaq-json omp-jaq-std:vendor/jaq-std"
 
 mode="check"
 target_ref=""
@@ -156,8 +157,8 @@ resolve_sha() {
 
 export_upstream() {
 	local sha="$1" paths=()
-	# One archive for all five crates keeps the blobless clone from fetching
-	# the same tree five times.
+	# One archive for all crates keeps the blobless clone from fetching the
+	# same tree once per crate.
 	for c in $CRATES; do paths+=("crates/${c##*:}"); done
 	git -C "$src" archive --format=tar "$sha" "${paths[@]}" | tar -x -C "$tmp"
 	[ -d "$tmp/crates/edit" ] || die "upstream archive for $sha did not contain crates/edit"

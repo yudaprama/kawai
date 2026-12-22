@@ -132,6 +132,7 @@ import {
   renderCodeGrep,
   renderCodeOutline,
   renderCodeRead,
+  renderCodeShell,
   renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
@@ -340,6 +341,7 @@ const registry: Record<string, StepView> = {
   code_glob: renderCodeGlob,
   code_edit: renderCodeEdit,
   code_write: renderCodeWrite,
+  code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
 
   // composio (tool discovery + execute) — execute/authorize carry the
