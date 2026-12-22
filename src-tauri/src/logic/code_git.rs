@@ -170,13 +170,15 @@ async fn git_available() -> bool {
 async fn worktree_tree(root: &Path) -> Result<String, String> {
 	let root = root.to_path_buf();
 	tokio::task::spawn_blocking(move || {
+		// pid + a process-wide counter: concurrent checkpoints (parallel tests,
+		// a restore's safety point racing a turn) must never share an index.
+		// A timestamp alone collides at clock-tick granularity, and two git
+		// processes on one index fail on the `.lock` file.
+		static NEXT_INDEX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 		let index = std::env::temp_dir().join(format!(
 			"kawai-index-{}-{}",
 			std::process::id(),
-			std::time::SystemTime::now()
-				.duration_since(std::time::UNIX_EPOCH)
-				.map(|d| d.as_nanos())
-				.unwrap_or(0),
+			NEXT_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
 		));
 		let staged = std::process::Command::new("git")
 			.args(["add", "-A", "--", "."])
