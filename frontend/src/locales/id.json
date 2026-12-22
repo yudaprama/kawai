@@ -112,6 +112,47 @@
       },
       "openReport": "Buka"
     },
+    "computer": {
+      "quickLabel": "Aksi komputer",
+      "quick": {
+        "summarizeActiveApp": {
+          "label": "Ringkas aplikasi aktif",
+          "prompt": "Baca aplikasi yang sedang aktif di desktop saya dan berikan ringkasan singkat tentang apa yang tampil di layar beserta maknanya."
+        },
+        "tidyClipboard": {
+          "label": "Rapikan teks clipboard",
+          "prompt": "Baca teks di clipboard saya, perbaiki ejaan, tanda baca, dan formatnya, lalu salin kembali versi yang sudah rapi ke clipboard."
+        },
+        "translateClipboard": {
+          "label": "Terjemahkan isi clipboard lalu salin balik",
+          "prompt": "Baca teks di clipboard saya, terjemahkan ke bahasa Indonesia (atau ke bahasa Inggris jika sudah berbahasa Indonesia), lalu salin hasil terjemahannya kembali ke clipboard."
+        },
+        "openFile": {
+          "label": "Cari dan buka file di Finder/Explorer",
+          "prompt": "Cari file bernama [nama file] di Finder/Explorer lalu buka file tersebut. Tanyakan nama atau lokasi file jika belum saya sebutkan."
+        },
+        "fillForm": {
+          "label": "Isi form dari teks yang saya tempel",
+          "prompt": "Isi form di aplikasi aktif menggunakan data berikut. Tanyakan detail yang kurang sebelum mengirim: [tempel data di sini]"
+        },
+        "moveBetweenApps": {
+          "label": "Pindahkan data dari aplikasi A ke aplikasi B",
+          "prompt": "Pindahkan data dari aplikasi A ke aplikasi B dan pastikan datanya diterima dengan benar. Aplikasi A: [aplikasi asal] · Aplikasi B: [aplikasi tujuan] · Data: [yang dipindahkan]"
+        }
+      },
+      "readiness": {
+        "title": "Akses komputer belum siap",
+        "defaultSuggestion": "Izinkan akses Accessibilitas agar kawai bisa membaca dan mengoperasikan aplikasi di desktop kamu.",
+        "setup": "Siapkan akses",
+        "guide": "Buka panduan",
+        "recheck": "Periksa lagi",
+        "requestNotice": "Setujui dialog izin sistem, lalu periksa lagi.",
+        "guideStarted": "Panduan izin terbuka — ikuti langkahnya di System Settings.",
+        "guideAlready": "Panduan izin sudah terbuka.",
+        "guideNotNeeded": "Izin kamu sudah aktif.",
+        "guideGeneric": "Panduan: {{guide}}"
+      }
+    },
     "composer": {
       "placeholderDefault": "Jelaskan tujuanmu…",
       "placeholderDrafting": "Susun tujuan berikutnya — kirim setelah jalankan ini selesai…",

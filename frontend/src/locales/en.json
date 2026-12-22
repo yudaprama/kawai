@@ -112,6 +112,47 @@
       },
       "openReport": "Open"
     },
+    "computer": {
+      "quickLabel": "Computer actions",
+      "quick": {
+        "summarizeActiveApp": {
+          "label": "Summarize active app",
+          "prompt": "Read the app that is currently active on my desktop and give me a concise summary of what is on screen and what it means."
+        },
+        "tidyClipboard": {
+          "label": "Tidy clipboard text",
+          "prompt": "Read the text in my clipboard, fix the spelling, punctuation and formatting, then put the cleaned version back on my clipboard."
+        },
+        "translateClipboard": {
+          "label": "Translate clipboard & copy back",
+          "prompt": "Read the text in my clipboard, translate it into English (or into Indonesian if it is already English), then put the translation back on my clipboard."
+        },
+        "openFile": {
+          "label": "Find and open a file in Finder/Explorer",
+          "prompt": "Use Finder/Explorer to find the file named [file name] and open it. Ask me for the file name or path if it is missing."
+        },
+        "fillForm": {
+          "label": "Fill a form from pasted text",
+          "prompt": "Fill in the form in the active app using the details below. Ask me for any missing values before submitting: [paste your details here]"
+        },
+        "moveBetweenApps": {
+          "label": "Move data from app A to app B",
+          "prompt": "Move the data from app A to app B and verify it arrived correctly. App A: [source app] · App B: [destination app] · Data: [what to move]"
+        }
+      },
+      "readiness": {
+        "title": "Computer access isn't ready yet",
+        "defaultSuggestion": "Allow Accessibility access so kawai can read and operate apps on your desktop.",
+        "setup": "Set up access",
+        "guide": "Open guide",
+        "recheck": "Check again",
+        "requestNotice": "Approve the system permission prompt, then check again.",
+        "guideStarted": "Permission guide opened — follow it in System Settings.",
+        "guideAlready": "The permission guide is already open.",
+        "guideNotNeeded": "Your permissions are already granted.",
+        "guideGeneric": "Guide: {{guide}}"
+      }
+    },
     "composer": {
       "placeholderDefault": "Describe your goal…",
       "placeholderDrafting": "Draft your next goal — submit after this run finishes…",

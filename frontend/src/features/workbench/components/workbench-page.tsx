@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { StockResearchForm } from "./analysis-desk-form";
 import { DeliverableViewer, EMPTY_RUNS_HINT, PastRunCanvas, RunHistory, RunSwitcher } from "./deliverable-viewer";
 import type { CanvasView } from "./deliverable-viewer";
+import { ComputerQuickActions } from "./computer-quick-actions";
+import { ComputerReadiness } from "./computer-readiness";
 import { ComposerQuoteBadge, FollowUpChips } from "./follow-up-composer";
 import { GoalComposer } from "./goal-composer";
 import {
@@ -782,6 +784,11 @@ export function WorkbenchPage({
                   </div>
                 </div>
               )}
+              <ComputerReadiness />
+              <ComputerQuickActions
+                disabled={composerStatus === "submitted"}
+                onPick={(text) => setChipDraft({ text, nonce: Date.now() })}
+              />
             </div>
             {workbench.runs.length > 0 ? (
               <div className="mx-auto w-full max-w-2xl text-left">

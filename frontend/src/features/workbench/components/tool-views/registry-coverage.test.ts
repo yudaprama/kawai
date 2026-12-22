@@ -2733,6 +2733,15 @@ const COMPUTER_ACTION_STALE = {
   disposition: { delivery: "not_delivered", retry: "safe" },
 };
 
+/** A successful action whose first attempt hit STALE_REF and was recovered by
+ *  re-identifying the element in a fresh snapshot (logic/computer.rs
+ *  `with_stale_ref_retry`). */
+const COMPUTER_ACTION_RETRIED = {
+  ...COMPUTER_ACTION,
+  auto_retried: true,
+  retried_from_ref: "@s8f3k2p9:e8",
+};
+
 const COMPUTER_APPS = {
   kind: "computer_apps",
   ok: true,
@@ -2914,6 +2923,12 @@ describe("dispatch gate: every computer tool claims its output", () => {
   it("computer_action renders through the chat registry too", () => {
     expect(renderComputerAction(COMPUTER_ACTION)).not.toBeNull();
     expect(renderComputerAction(COMPUTER_ACTION_STALE)).not.toBeNull();
+  });
+
+  it("an auto-recovered action names the stale ref it recovered from", () => {
+    const node = renderComputerAction(COMPUTER_ACTION_RETRIED);
+    expect(node).not.toBeNull();
+    expect(JSON.stringify(node)).toContain("@s8f3k2p9:e8");
   });
 
   it("computer apps and windows render through the chat registry too", () => {

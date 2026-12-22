@@ -351,6 +351,15 @@ async fn build_supervisor_toolset(
             None
         }
     };
+    let computer = || -> Option<kawai_tools::ToolSet> {
+        #[cfg(feature = "litert")]
+        { agent_registry::computer_tools_for_supervisor(&context, remote_configured) }
+        #[cfg(not(feature = "litert"))]
+        {
+            let _ = (&context, remote_configured);
+            None
+        }
+    };
     let generated = || -> Option<kawai_tools::ToolSet> {
         #[cfg(feature = "litert")]
         {
@@ -398,6 +407,7 @@ async fn build_supervisor_toolset(
             generator(),
             scout(),
             generated(),
+            computer(),
         ]
             .into_iter()
             .flatten() {
@@ -435,6 +445,7 @@ async fn build_supervisor_toolset(
         // targeting a random workspace is a misfire by construction. Plans
         // name `builtin.coder` explicitly.
         agent_registry::CODER_AGENT_ID => coder(),
+        agent_registry::COMPUTER_AGENT_ID => computer(),
         _ => None,
     }
 }

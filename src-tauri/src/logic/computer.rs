@@ -44,7 +44,7 @@ use agent_desktop_core::response::output::ErrorPayload;
 use agent_desktop_core::system::launch_options::LaunchOptions;
 use agent_desktop_core::{
     commands, Action, AppError, ClipboardFormat, CommandContext, Deadline, Direction,
-    InteractionPolicy, PlatformAdapter, SnapshotSurface,
+    InteractionPolicy, PlatformAdapter, RefEntry, RefStore, SnapshotSurface,
 };
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -334,6 +334,151 @@ async fn dispatch_async(
         .map_err(|e| format!("thread adapter desktop: {e}"))
 }
 
+// ── Reliability fallbacks ───────────────────────────────────────────────────
+
+/// A snapshot that found zero actionable refs on a Chromium/Electron app is
+/// usually the renderer-accessibility gate, not an empty window. Retry ONCE
+/// with `force_electron_a11y` when the caller did not ask for it and this is
+/// not a `--since` delta. Pure so the decision is unit-testable.
+fn snapshot_needs_forced_retry(response: &Value, request: &SnapshotRequest) -> bool {
+    if request.force_electron_a11y.unwrap_or(false) || request.since.is_some() {
+        return false;
+    }
+    response.get("ref_count").and_then(Value::as_u64) == Some(0)
+}
+
+fn snapshot_args(
+    request: &SnapshotRequest,
+    force_electron_a11y: bool,
+) -> Result<commands::snapshot::SnapshotArgs, AppError> {
+    Ok(commands::snapshot::SnapshotArgs {
+        app: request.app.clone(),
+        window_id: request.window_id.clone(),
+        max_depth: request.max_depth.unwrap_or(0),
+        include_bounds: request.include_bounds.unwrap_or(false),
+        interactive_only: request.interactive_only.unwrap_or(true),
+        compact: request.compact.unwrap_or(false),
+        surface: parse_surface(request.surface.as_deref())?,
+        skeleton: request.skeleton.unwrap_or(false),
+        root_ref: request.root_ref.clone(),
+        timeout_ms: request.timeout_ms,
+        force_electron_a11y,
+        since: request.since.clone(),
+    })
+}
+
+/// Pull the single qualified ref out of a `find --limit 2` response. More
+/// than one match is ambiguous and must NOT be guessed at.
+fn unique_ref_from_find_response(response: &Value) -> Option<String> {
+    if response.get("total_matches").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let matches = response.get("matches")?.as_array()?;
+    if matches.len() != 1 {
+        return None;
+    }
+    matches[0]
+        .get("ref_id")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
+fn identity_filter(entry: &RefEntry, include_value: bool) -> commands::find::FindFilterArgs {
+    commands::find::FindFilterArgs {
+        role: (!entry.identity.role.is_empty()).then(|| entry.identity.role.clone()),
+        name: entry.identity.name.clone(),
+        description: entry.identity.description.clone(),
+        native_id: entry.identity.native_id.as_ref().map(|id| id.value.clone()),
+        value: include_value
+            .then(|| entry.identity.value.clone())
+            .flatten(),
+        text: None,
+        exact: true,
+    }
+}
+
+fn find_unique_ref(
+    adapter: &dyn PlatformAdapter,
+    entry: &RefEntry,
+    filter: commands::find::FindFilterArgs,
+) -> Option<String> {
+    let ctx = context().ok()?;
+    let args = commands::find::FindArgs {
+        app: entry.source.source_app.clone(),
+        window_id: entry.source.source_window_id.clone(),
+        root: None,
+        surface: entry.source.source_surface,
+        filter,
+        states: Vec::new(),
+        selection: commands::find::FindSelectionArgs {
+            count: false,
+            first: false,
+            last: false,
+            nth: None,
+            limit: Some(2),
+        },
+        timeout_ms: None,
+    };
+    let response = commands::find::execute(args, adapter, &ctx).ok()?;
+    unique_ref_from_find_response(&response)
+}
+
+/// Re-locate a stale ref's element by its recorded identity in the same app /
+/// window / surface. A fresh observation produces a new snapshot id and a
+/// qualified ref; the action is retried on that ref only when exactly ONE
+/// element matches. The recorded value is tried first, then dropped (a typed
+/// field may have changed value) while keeping role/name/native id.
+fn relocate_ref(adapter: &dyn PlatformAdapter, old_ref: &str) -> Option<String> {
+    let store = RefStore::for_session(Some(session_id())).ok()?;
+    let entry = store.load_ref(old_ref).ok()?;
+    if let Some(found) = find_unique_ref(adapter, &entry, identity_filter(&entry, true)) {
+        return Some(found);
+    }
+    if entry.identity.value.is_some() {
+        if let Some(found) = find_unique_ref(adapter, &entry, identity_filter(&entry, false)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn is_stale_ref_error(error: &AppError) -> bool {
+    error.code() == "STALE_REF"
+}
+
+/// One automatic retry for a ref-based action whose ref went stale: relocate
+/// the element in a fresh observation and run the action once more. The
+/// original `STALE_REF` (with its suggestion) survives when the element can no
+/// longer be identified uniquely. A successful retry marks the envelope
+/// `auto_retried: true` so traces can tell it apart from a clean first try.
+fn with_stale_ref_retry<F>(
+    ref_id: &str,
+    adapter: &dyn PlatformAdapter,
+    mut run: F,
+) -> Result<Value, AppError>
+where
+    F: FnMut(&dyn PlatformAdapter, &str) -> Result<Value, AppError>,
+{
+    match run(adapter, ref_id) {
+        Err(original) if is_stale_ref_error(&original) => {
+            let Some(fresh) = relocate_ref(adapter, ref_id) else {
+                return Err(original);
+            };
+            match run(adapter, &fresh) {
+                Ok(mut value) => {
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("auto_retried".into(), json!(true));
+                        object.insert("retried_from_ref".into(), json!(ref_id));
+                    }
+                    Ok(value)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        other => other,
+    }
+}
+
 // ── Requests ────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, Deserialize, Default)]
@@ -615,21 +760,27 @@ pub async fn snapshot(request: SnapshotRequest) -> Result<Value, String> {
         "snapshot",
         Box::new(move |adapter| {
             check_timeout(request.timeout_ms, "snapshot")?;
-            let args = commands::snapshot::SnapshotArgs {
-                app: request.app,
-                window_id: request.window_id,
-                max_depth: request.max_depth.unwrap_or(0),
-                include_bounds: request.include_bounds.unwrap_or(false),
-                interactive_only: request.interactive_only.unwrap_or(true),
-                compact: request.compact.unwrap_or(false),
-                surface: parse_surface(request.surface.as_deref())?,
-                skeleton: request.skeleton.unwrap_or(false),
-                root_ref: request.root_ref,
-                timeout_ms: request.timeout_ms,
-                force_electron_a11y: request.force_electron_a11y.unwrap_or(false),
-                since: request.since,
-            };
-            commands::snapshot::execute(args, adapter, &context()?)
+            let forced = request.force_electron_a11y.unwrap_or(false);
+            let first = commands::snapshot::execute(
+                snapshot_args(&request, forced)?,
+                adapter,
+                &context()?,
+            )?;
+            if !snapshot_needs_forced_retry(&first, &request) {
+                return Ok(first);
+            }
+            match commands::snapshot::execute(snapshot_args(&request, true)?, adapter, &context()?)
+            {
+                Ok(mut retry)
+                    if retry.get("ref_count").and_then(Value::as_u64).unwrap_or(0) > 0 =>
+                {
+                    if let Some(object) = retry.as_object_mut() {
+                        object.insert("auto_forced_a11y".into(), json!(true));
+                    }
+                    Ok(retry)
+                }
+                _ => Ok(first),
+            }
         }),
     )
     .await
@@ -641,21 +792,24 @@ pub async fn click(request: ClickRequest) -> Result<Value, String> {
         "computer_action",
         "click",
         Box::new(move |adapter| {
-            let action = match request.action.as_deref() {
-                None | Some("click") => agent_desktop_core::Action::Click,
-                Some("double") => agent_desktop_core::Action::DoubleClick,
-                Some("right") => agent_desktop_core::Action::RightClick,
-                Some(other) => {
-                    return Err(AppError::invalid_input(format!(
-                        "aksi klik tidak dikenal: {other} (pakai click | double | right)"
-                    )))
-                }
+            let run = |adapter: &dyn PlatformAdapter, ref_id: &str| -> Result<Value, AppError> {
+                let action = match request.action.as_deref() {
+                    None | Some("click") => agent_desktop_core::Action::Click,
+                    Some("double") => agent_desktop_core::Action::DoubleClick,
+                    Some("right") => agent_desktop_core::Action::RightClick,
+                    Some(other) => {
+                        return Err(AppError::invalid_input(format!(
+                            "aksi klik tidak dikenal: {other} (pakai click | double | right)"
+                        )))
+                    }
+                };
+                let args = commands::helpers::RefArgs {
+                    ref_id: ref_id.to_string(),
+                    timeout_ms: request.timeout_ms,
+                };
+                commands::ref_action_command::execute(args, action, adapter, &context()?)
             };
-            let args = commands::helpers::RefArgs {
-                ref_id: request.ref_id,
-                timeout_ms: request.timeout_ms,
-            };
-            commands::ref_action_command::execute(args, action, adapter, &context()?)
+            with_stale_ref_retry(&request.ref_id, adapter, run)
         }),
     )
     .await
@@ -667,13 +821,16 @@ pub async fn type_text(request: TypeRequest) -> Result<Value, String> {
         "computer_action",
         "type",
         Box::new(move |adapter| {
-            let args = commands::type_text::TypeArgs {
-                ref_id: request.ref_id,
-                text: request.text,
-                timeout_ms: request.timeout_ms,
-                interval_ms: request.interval_ms,
+            let run = |adapter: &dyn PlatformAdapter, ref_id: &str| -> Result<Value, AppError> {
+                let args = commands::type_text::TypeArgs {
+                    ref_id: ref_id.to_string(),
+                    text: request.text.clone(),
+                    timeout_ms: request.timeout_ms,
+                    interval_ms: request.interval_ms,
+                };
+                commands::type_text::execute(args, adapter, &context()?)
             };
-            commands::type_text::execute(args, adapter, &context()?)
+            with_stale_ref_retry(&request.ref_id, adapter, run)
         }),
     )
     .await
@@ -685,12 +842,15 @@ pub async fn set_value(request: SetValueRequest) -> Result<Value, String> {
         "computer_action",
         "set_value",
         Box::new(move |adapter| {
-            let args = commands::set_value::SetValueArgs {
-                ref_id: request.ref_id,
-                value: request.value,
-                timeout_ms: request.timeout_ms,
+            let run = |adapter: &dyn PlatformAdapter, ref_id: &str| -> Result<Value, AppError> {
+                let args = commands::set_value::SetValueArgs {
+                    ref_id: ref_id.to_string(),
+                    value: request.value.clone(),
+                    timeout_ms: request.timeout_ms,
+                };
+                commands::set_value::execute(args, adapter, &context()?)
             };
-            commands::set_value::execute(args, adapter, &context()?)
+            with_stale_ref_retry(&request.ref_id, adapter, run)
         }),
     )
     .await
@@ -736,13 +896,16 @@ pub async fn scroll(request: ScrollRequest) -> Result<Value, String> {
         "computer_action",
         "scroll",
         Box::new(move |adapter| {
-            let args = commands::scroll::ScrollArgs {
-                ref_id: request.ref_id,
-                direction,
-                amount: request.amount.unwrap_or(3),
-                timeout_ms: request.timeout_ms,
+            let run = |adapter: &dyn PlatformAdapter, ref_id: &str| -> Result<Value, AppError> {
+                let args = commands::scroll::ScrollArgs {
+                    ref_id: ref_id.to_string(),
+                    direction: direction.clone(),
+                    amount: request.amount.unwrap_or(3),
+                    timeout_ms: request.timeout_ms,
+                };
+                commands::scroll::execute(args, adapter, &context()?)
             };
-            commands::scroll::execute(args, adapter, &context()?)
+            with_stale_ref_retry(&request.ref_id, adapter, run)
         }),
     )
     .await
@@ -807,38 +970,41 @@ pub async fn form_action(request: FormActionRequest) -> Result<Value, String> {
         "computer_action",
         "form_action",
         Box::new(move |adapter| {
-            let action = match request.action.as_str() {
-                "select" => {
-                    let value = request.value.ok_or_else(|| {
-                        AppError::invalid_input_with_suggestion(
-                            "action select butuh value",
-                            "Sertakan `value` (nilai opsi yang dipilih) untuk action select.",
-                        )
-                    })?;
-                    Action::Select(value)
-                }
-                "check" => Action::Check,
-                "uncheck" => Action::Uncheck,
-                "clear" => Action::Clear,
-                "toggle" => Action::Toggle,
-                "expand" => Action::Expand,
-                "collapse" => Action::Collapse,
-                "focus" => Action::SetFocus,
-                other => {
-                    return Err(AppError::invalid_input_with_suggestion(
-                        format!(
-                            "aksi form tidak dikenal: {other} \
-                             (pakai select | check | uncheck | clear | toggle | expand | collapse | focus)"
-                        ),
-                        "Pakai salah satu aksi form yang didukung.",
-                    ))
-                }
+            let run = |adapter: &dyn PlatformAdapter, ref_id: &str| -> Result<Value, AppError> {
+                let action = match request.action.as_str() {
+                    "select" => {
+                        let value = request.value.clone().ok_or_else(|| {
+                            AppError::invalid_input_with_suggestion(
+                                "action select butuh value",
+                                "Sertakan `value` (nilai opsi yang dipilih) untuk action select.",
+                            )
+                        })?;
+                        Action::Select(value)
+                    }
+                    "check" => Action::Check,
+                    "uncheck" => Action::Uncheck,
+                    "clear" => Action::Clear,
+                    "toggle" => Action::Toggle,
+                    "expand" => Action::Expand,
+                    "collapse" => Action::Collapse,
+                    "focus" => Action::SetFocus,
+                    other => {
+                        return Err(AppError::invalid_input_with_suggestion(
+                            format!(
+                                "aksi form tidak dikenal: {other} \
+                                 (pakai select | check | uncheck | clear | toggle | expand | collapse | focus)"
+                            ),
+                            "Pakai salah satu aksi form yang didukung.",
+                        ))
+                    }
+                };
+                let args = commands::helpers::RefArgs {
+                    ref_id: ref_id.to_string(),
+                    timeout_ms: request.timeout_ms,
+                };
+                commands::ref_action_command::execute(args, action, adapter, &context()?)
             };
-            let args = commands::helpers::RefArgs {
-                ref_id: request.ref_id,
-                timeout_ms: request.timeout_ms,
-            };
-            commands::ref_action_command::execute(args, action, adapter, &context()?)
+            with_stale_ref_retry(&request.ref_id, adapter, run)
         }),
     )
     .await
@@ -1112,5 +1278,61 @@ mod tests {
         assert!(check_timeout(Some(MAX_OP_TIMEOUT_MS), "wait").is_ok());
         assert!(check_timeout(Some(MAX_OP_TIMEOUT_MS + 1), "wait").is_err());
         assert!(check_timeout(None, "wait").is_ok());
+    }
+
+    #[test]
+    fn empty_snapshot_retries_once_with_forced_a11y() {
+        let empty = json!({ "ref_count": 0, "snapshot_id": "s1" });
+        let filled = json!({ "ref_count": 4, "snapshot_id": "s2" });
+        let request = SnapshotRequest::default();
+        assert!(snapshot_needs_forced_retry(&empty, &request));
+        assert!(!snapshot_needs_forced_retry(&filled, &request));
+
+        let already_forced = SnapshotRequest {
+            force_electron_a11y: Some(true),
+            ..request.clone()
+        };
+        assert!(!snapshot_needs_forced_retry(&empty, &already_forced));
+
+        let delta = SnapshotRequest {
+            since: Some("s1".into()),
+            ..request
+        };
+        assert!(!snapshot_needs_forced_retry(&empty, &delta));
+    }
+
+    #[test]
+    fn stale_ref_relocation_accepts_only_one_unique_ref() {
+        let one = json!({
+            "matches": [{ "ref_id": "@snew:e3", "role": "button", "name": "Send" }],
+            "total_matches": 1,
+            "truncated": false,
+        });
+        assert_eq!(
+            unique_ref_from_find_response(&one).as_deref(),
+            Some("@snew:e3")
+        );
+
+        let ambiguous = json!({
+            "matches": [
+                { "ref_id": "@snew:e3", "role": "button", "name": "Send" },
+                { "ref_id": "@snew:e4", "role": "button", "name": "Send" },
+            ],
+            "total_matches": 2,
+            "truncated": false,
+        });
+        assert_eq!(unique_ref_from_find_response(&ambiguous), None);
+
+        let missing = json!({
+            "matches": [{ "ref_id": null, "role": "text", "name": "Body" }],
+            "total_matches": 1,
+            "truncated": false,
+        });
+        assert_eq!(unique_ref_from_find_response(&missing), None);
+
+        assert_eq!(
+            unique_ref_from_find_response(&json!({ "count": 1 })),
+            None
+        );
     }
 }

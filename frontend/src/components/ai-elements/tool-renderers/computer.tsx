@@ -263,6 +263,7 @@ export function renderComputerSnapshot(output: unknown): ReactNode {
   const complete = typeof d.complete === "boolean" ? d.complete : null;
   const truncated = typeof d.truncated === "boolean" ? d.truncated : null;
   const observed = num(d.nodes_observed);
+  const forcedA11y = d.auto_forced_a11y === true;
   const root = d.tree ? node(d.tree) : null;
 
   const metrics: Metric[] = [
@@ -298,6 +299,11 @@ export function renderComputerSnapshot(output: unknown): ReactNode {
           take a new snapshot.
         </Footnote>
       )}
+      {forcedA11y && (
+        <Footnote>
+          The first pass found nothing — renderer accessibility was forced for this snapshot.
+        </Footnote>
+      )}
     </TextCard>
   );
 }
@@ -320,6 +326,8 @@ export function renderComputerAction(output: unknown): ReactNode {
   const retry = isRecord(d.disposition) ? str(d.disposition.retry) : null;
   const command = str(d.command);
   const postState = isRecord(d.post_state) ? d.post_state : null;
+  const autoRetried = d.auto_retried === true;
+  const retriedFrom = str(d.retried_from_ref);
   const steps = Array.isArray(d.steps)
     ? d.steps
         .map((s) => {
@@ -377,6 +385,12 @@ export function renderComputerAction(output: unknown): ReactNode {
             </div>
           ))}
         </div>
+      )}
+      {ok !== false && autoRetried && (
+        <Footnote>
+          Recovered automatically: {retriedFrom ? `ref ${retriedFrom}` : "the original ref"} had gone
+          stale — the element was re-identified in a fresh snapshot and the action retried once.
+        </Footnote>
       )}
       {ok !== false && (
         <Footnote>Verify the effect with a fresh computer_snapshot before the next action.</Footnote>
