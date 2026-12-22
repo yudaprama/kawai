@@ -1,0 +1,26 @@
+diff --git a/src/host.rs b/src/host.rs
+index 64584a9..f863e03 100644
+--- a/src/host.rs
++++ b/src/host.rs
+@@ -1905,7 +1905,20 @@ impl ChildEnv {
+ 			.envs(self.env.iter().map(|(k, v)| (k, v)))
+ 			.stderr(std::process::Stdio::piped());
+ 		#[cfg(unix)]
+-		std::os::unix::process::CommandExt::setsid(&mut command, true);
++		{
++			// Stable stand-in for the nightly `CommandExt::setsid`: the child
++			// starts its own session in pre_exec, so a `/dev/tty` open fails
++			// instead of prompting.
++			use std::os::unix::process::CommandExt as _;
++			unsafe {
++				command.pre_exec(|| {
++					if libc::setsid() == -1 {
++						return Err(std::io::Error::last_os_error());
++					}
++					Ok(())
++				});
++			}
++		}
+ 		crate::oom::prepare(&mut command);
+ 		Ok(command)
+ 	}

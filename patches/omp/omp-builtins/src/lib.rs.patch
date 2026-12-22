@@ -1,0 +1,12 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 13e14a3..cc66aa0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,7 +2,6 @@
+ //! (`cat`, `grep`, `sed`, `ls`, …) and the process builtins (`ps`, `top`,
+ //! `sleep`, `pgrep`, `pkill`, `pidwait`, `lsof`). Hosts run them through
+ //! [`extras`].
+-#![cfg_attr(unix, feature(process_setsid))]
+ 
+ /// Atomic whole-file replacement behind `sponge FILE` and the in-place edits
+ /// of `sd` and `perl -i`.

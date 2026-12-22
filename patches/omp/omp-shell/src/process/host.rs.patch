@@ -1,0 +1,13 @@
+diff --git a/src/process/host.rs b/src/process/host.rs
+index 27afb8c..00e9ad9 100644
+--- a/src/process/host.rs
++++ b/src/process/host.rs
+@@ -227,7 +227,7 @@ impl NativeHost {
+ 				.and_then(|(_, v)| v.to_str().ok())
+ 		};
+ 		let tools = ToolConfig {
+-			extras: crate::extras::ExtrasGate::from_switches(|name| crate::git::flag_on(var(name))),
++			extras: crate::extras::ExtrasGate::from_switches(|name| crate::tools::flag_on(var(name))),
+ 			..ToolConfig::default()
+ 		};
+ 		self.extras = Some(Extras { order, tools, spawns: SpawnLog::default(), runtime: None });

@@ -1,0 +1,51 @@
+diff --git a/src/shell.rs b/src/shell.rs
+index cd8dd7d..5cd841c 100644
+--- a/src/shell.rs
++++ b/src/shell.rs
+@@ -27,7 +27,37 @@ use tokio::io::AsyncReadExt as _;
+ use tokio::{sync::Mutex as TokioMutex, time};
+ use tokio_util::sync::CancellationToken;
+ 
+-pub use crate::git::GIT_REPO_LOCATION_ENV_VARS;
++/// The env vars that point git at another repository (`GIT_DIR` and
++/// friends) — the guard still refuses to pass them through to a child, so a
++/// caller's repo cannot be redirected. kawai keeps the guard, minus the
++/// in-process worktree layer the upstream `git` tool wraps.
++pub const GIT_REPO_LOCATION_ENV_VARS: [&str; 6] = [
++	"GIT_DIR",
++	"GIT_COMMON_DIR",
++	"GIT_WORK_TREE",
++	"GIT_INDEX_FILE",
++	"GIT_OBJECT_DIRECTORY",
++	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
++];
++
++/// Whether `key` is one of [`GIT_REPO_LOCATION_ENV_VARS`]. Windows
++/// environment lookups are case-insensitive, so `git_dir` binds there exactly
++/// like `GIT_DIR`; POSIX names are case-sensitive.
++#[cfg(windows)]
++pub fn is_git_repo_location_var(key: &str) -> bool {
++	GIT_REPO_LOCATION_ENV_VARS
++		.iter()
++		.any(|name| key.eq_ignore_ascii_case(name))
++}
++
++/// Whether `key` is one of [`GIT_REPO_LOCATION_ENV_VARS`]. Windows
++/// environment lookups are case-insensitive, so `git_dir` binds there exactly
++/// like `GIT_DIR`; POSIX names are case-sensitive.
++#[cfg(not(windows))]
++pub fn is_git_repo_location_var(key: &str) -> bool {
++	GIT_REPO_LOCATION_ENV_VARS.contains(&key)
++}
++
+ use crate::{
+ 	bash::{
+ 		JobToken, PipeMirror, PipeTap, TapSite, exported_function_name,
+@@ -35,7 +65,6 @@ use crate::{
+ 	},
+ 	cancel::{AbortReason, AbortToken, CancelToken},
+ 	commands::{RunLease, SessionCommands},
+-	git::is_git_repo_location_var,
+ 	minimizer,
+ 	mounts::Mounts,
+ 	output_decode::CaptureDecoder,

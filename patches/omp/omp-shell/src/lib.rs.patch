@@ -1,0 +1,12 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 003ef2a..5c3dee0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -37,7 +37,6 @@ extern crate alloc;
+ pub mod bash;
+ pub mod commands;
+ pub mod extras;
+-pub mod git;
+ pub mod host;
+ pub mod mounts;
+ pub mod session;

@@ -1,0 +1,29 @@
+diff --git a/src/extras.rs b/src/extras.rs
+index b15b3cd..494359e 100644
+--- a/src/extras.rs
++++ b/src/extras.rs
+@@ -108,7 +108,8 @@ pub struct ExtrasGate {
+ 
+ impl ExtrasGate {
+ 	/// The gate pi's switches set; `on` says whether the switch variable it
+-	/// names is on ([`flag_on`](crate::git::flag_on) of its value).
++	/// names is on (a truthy value: non-empty, not `0`, not case-insensitively
++	/// `false`).
+ 	pub fn from_switches(on: impl Fn(&str) -> bool) -> Self {
+ 		Self {
+ 			utilities_off:   on("PI_DISABLE_UUTILS_BUILTINS"),
+@@ -548,7 +549,13 @@ impl Task for Refusal {
+ #[cfg(test)]
+ mod tests {
+ 	use super::*;
+-	use crate::git::flag_on;
++
++	fn flag_on(value: Option<&str>) -> bool {
++		matches!(
++			value,
++			Some(value) if !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
++		)
++	}
+ 
+ 	#[test]
+ 	fn gates_follow_pis_switches() {

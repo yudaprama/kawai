@@ -1,0 +1,13 @@
+diff --git a/src/sys/spawn/unix/warm.rs b/src/sys/spawn/unix/warm.rs
+index f061f68..4b0f2ee 100644
+--- a/src/sys/spawn/unix/warm.rs
++++ b/src/sys/spawn/unix/warm.rs
+@@ -664,7 +664,7 @@ fn refuses(env: &EnvView) -> bool {
+ 	set(b"PYTHONINSPECT")
+ 		|| set(b"PYTHONVERBOSE")
+ 		|| set(b"PYTHONPROFILEIMPORTTIME")
+-		|| crate::git::flag_on(
++		|| crate::tools::flag_on(
+ 			env.get(b"PI_DISABLE_WARM_PYTHON")
+ 				.and_then(|v| v.to_str().ok()),
+ 		)
