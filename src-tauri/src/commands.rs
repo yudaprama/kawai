@@ -1576,6 +1576,60 @@ pub async fn computer_clipboard_clear(
     logic::computer::clipboard_clear(request).await
 }
 
+/// Minimize / maximize / restore / move / resize one window.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_window(
+    request: logic::computer::WindowOpRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::window_op(request).await
+}
+
+/// Attached displays (the coordinate space window placement uses).
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_list_displays(
+    request: logic::computer::DisplaysRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::list_displays(request).await
+}
+
+/// Move the pointer over a ref (or point) to reveal hover-only UI.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_hover(
+    request: logic::computer::HoverRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::hover(request).await
+}
+
+/// The user's visible notifications.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_list_notifications(
+    request: logic::computer::NotificationsRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::list_notifications(request).await
+}
+
+/// Dismiss one notification by index.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_dismiss_notification(
+    request: logic::computer::DismissNotificationRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::dismiss_notification(request).await
+}
+
+/// Dismiss every visible notification.
+#[cfg(feature = "computer")]
+#[tauri::command]
+pub async fn computer_dismiss_all_notifications(
+    request: logic::computer::DismissAllNotificationsRequest,
+) -> Result<serde_json::Value, String> {
+    logic::computer::dismiss_all_notifications(request).await
+}
+
 /// ── ManimGX animation lane (Generator panel) ────────────────────────────────
 /// Desktop-only (runtime-gated in `logic::manimgx`, never cfg-gated): first
 /// use provisions `uv` + managed CPython + ManimGX into the app data dir.

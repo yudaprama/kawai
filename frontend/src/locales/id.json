@@ -138,6 +138,14 @@
         "moveBetweenApps": {
           "label": "Pindahkan data dari aplikasi A ke aplikasi B",
           "prompt": "Pindahkan data dari aplikasi A ke aplikasi B dan pastikan datanya diterima dengan benar. Aplikasi A: [aplikasi asal] · Aplikasi B: [aplikasi tujuan] · Data: [yang dipindahkan]"
+        },
+        "tidyWindows": {
+          "label": "Rapikan jendela aplikasi",
+          "prompt": "Rapikan jendela aplikasi yang sedang terbuka di desktop saya: susun agar semuanya terlihat dan mudah dipakai berdampingan. Tanyakan dulu susunan yang saya mau kalau tidak jelas."
+        },
+        "clearNotifications": {
+          "label": "Bersihkan notifikasi",
+          "prompt": "Bersihkan notifikasi saya yang menumpuk. Tampilkan dulu daftarnya, lalu tutup hanya yang saya setujui."
         }
       },
       "readiness": {

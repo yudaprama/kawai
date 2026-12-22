@@ -356,6 +356,18 @@ pub fn run() {
         commands::computer_clipboard_set,
         #[cfg(feature = "computer")]
         commands::computer_clipboard_clear,
+        #[cfg(feature = "computer")]
+        commands::computer_window,
+        #[cfg(feature = "computer")]
+        commands::computer_list_displays,
+        #[cfg(feature = "computer")]
+        commands::computer_hover,
+        #[cfg(feature = "computer")]
+        commands::computer_list_notifications,
+        #[cfg(feature = "computer")]
+        commands::computer_dismiss_notification,
+        #[cfg(feature = "computer")]
+        commands::computer_dismiss_all_notifications,
         commands::binance_credentials_set,
         commands::binance_credentials_status,
         commands::binance_credentials_delete,

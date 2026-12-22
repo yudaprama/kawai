@@ -736,6 +736,157 @@ export function renderComputerWindows(output: unknown): ReactNode {
   );
 }
 
+// ── computer_displays ───────────────────────────────────────────────────────
+
+type DisplayRow = { id: string; primary: boolean; scale: number | null; bounds: string };
+
+/** `computer_displays` → {kind:"computer_displays", ok, command,
+ *  displays:[{id, bounds:{x,y,width,height}, is_primary, scale}]}. */
+export function renderComputerDisplays(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_displays") return null;
+  const displays = Array.isArray(d.displays) ? d.displays : [];
+  const rows: DisplayRow[] = displays.filter(isRecord).map((raw) => {
+    const bounds = isRecord(raw.bounds) ? raw.bounds : {};
+    const x = num(bounds.x);
+    const y = num(bounds.y);
+    const w = num(bounds.width);
+    const h = num(bounds.height);
+    return {
+      id: str(raw.id) ?? "display",
+      primary: raw.is_primary === true,
+      scale: num(raw.scale),
+      bounds:
+        x != null && y != null && w != null && h != null
+          ? `${fmtNum(x)},${fmtNum(y)} · ${fmtNum(w)}×${fmtNum(h)}`
+          : "—",
+    };
+  });
+  return (
+    <TextCard>
+      <MetricGrid items={[{ label: "Displays", value: fmtNum(rows.length) }]} />
+      <div className="space-y-1 rounded-lg border p-2">
+        {rows.length === 0 ? (
+          <div className="text-muted-foreground text-xs">No displays reported.</div>
+        ) : (
+          rows.map((row) => (
+            <div className="flex items-baseline justify-between gap-3 text-xs" key={row.id}>
+              <span className="text-foreground truncate">
+                {row.id}
+                {row.primary ? " · primary" : ""}
+              </span>
+              <span className="text-muted-foreground shrink-0 font-mono">
+                {row.bounds}
+                {row.scale != null ? ` @${row.scale}x` : ""}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+      <Footnote>computer_window move/resize and hover x/y use this coordinate space.</Footnote>
+    </TextCard>
+  );
+}
+
+// ── computer_notifications ──────────────────────────────────────────────────
+
+type NotificationRow = { index: number | null; app: string | null; title: string | null; body: string | null };
+
+/** `computer_notifications` → list: {count, notifications:[{index, app_name,
+ *  title, body?, actions?}]}; dismiss: {disposition, dismissed}; dismiss_all:
+ *  {disposition, dismissed_count, failures?, failed_count?}. */
+export function renderComputerNotifications(output: unknown): ReactNode {
+  const d = parse(output);
+  if (!isRecord(d) || d.kind !== "computer_notifications") return null;
+  const ok = typeof d.ok === "boolean" ? d.ok : null;
+  const code = str(d.code);
+  const message = str(d.message);
+  const command = str(d.command) ?? "notifications";
+  const rows: NotificationRow[] = Array.isArray(d.notifications)
+    ? d.notifications.filter(isRecord).map((raw) => ({
+        index: num(raw.index),
+        app: str(raw.app_name) ?? null,
+        title: str(raw.title) ?? null,
+        body: str(raw.body) ?? null,
+      }))
+    : [];
+  const dismissed = isRecord(d.dismissed) ? d.dismissed : null;
+  const dismissedCount = num(d.dismissed_count);
+  const failures = Array.isArray(d.failures)
+    ? d.failures.filter((f): f is string => typeof f === "string")
+    : [];
+  const delivery = isRecord(d.disposition) ? str(d.disposition.delivery) : null;
+
+  const metrics: Metric[] = [
+    { label: "Action", value: command },
+    {
+      label: "Verdict",
+      value:
+        ok === false
+          ? (code ?? "Failed")
+          : command === "list_notifications"
+            ? `${fmtNum(rows.length)} shown`
+            : "Done",
+      tone: ok === false ? "danger" : "ok",
+    },
+  ];
+  if (dismissedCount != null) {
+    metrics.push({ label: "Dismissed", value: fmtNum(dismissedCount) });
+  }
+  if (delivery && command !== "list_notifications") {
+    metrics.push({ label: "Delivery", value: delivery });
+  }
+
+  return (
+    <TextCard>
+      <MetricGrid items={metrics} />
+      {ok === false && message && (
+        <div className="text-destructive text-xs break-words">{message}</div>
+      )}
+      {rows.length > 0 && (
+        <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-2">
+          {rows.map((row, i) => (
+            <div className="text-xs" key={`${row.index ?? i}-${row.title ?? ""}`}>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-foreground truncate">
+                  {row.title ?? "(untitled)"}
+                </span>
+                <span className="text-muted-foreground shrink-0 font-mono">
+                  {[row.index != null ? `#${fmtNum(row.index)}` : null, row.app].filter(Boolean).join(" · ")}
+                </span>
+              </div>
+              {row.body && (
+                <div className="text-muted-foreground truncate">{row.body}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {dismissed && (
+        <div className="text-muted-foreground text-xs">
+          Dismissed:{" "}
+          {[str(dismissed.title), str(dismissed.app_name)].filter(Boolean).join(" · ") || "one notification"}
+        </div>
+      )}
+      {failures.length > 0 && (
+        <div className="space-y-1">
+          {failures.map((failure, i) => (
+            <div className="text-warning text-xs break-words" key={`${failure}-${i}`}>
+              {failure}
+            </div>
+          ))}
+        </div>
+      )}
+      {ok !== false && command === "list_notifications" && (
+        <Footnote>
+          Dismiss one with computer_dismiss_notification (index), or all with
+          computer_dismiss_all_notifications.
+        </Footnote>
+      )}
+    </TextCard>
+  );
+}
+
 // ── computer_status / computer_permissions ──────────────────────────────────
 
 function StatusCard({

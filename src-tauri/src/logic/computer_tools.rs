@@ -1,13 +1,16 @@
 //! Computer-use agent tools for the `builtin.computer` agent.
 //!
-//! Eighteen tools over the same `logic::computer` ops a panel would call:
+//! Twenty-four tools over the same `logic::computer` ops a panel would call:
 //! observe (`computer_snapshot`, `computer_find`, `computer_list_apps`,
-//! `computer_list_windows`, `computer_status`, `computer_wait`), app
-//! lifecycle (`computer_launch`, `computer_close_app`), act
-//! (`computer_click`, `computer_type`, `computer_set_value`,
-//! `computer_form_action`, `computer_key`, `computer_scroll`,
-//! `computer_focus_window`), and clipboard (`computer_clipboard_get`,
-//! `computer_clipboard_set`, `computer_clipboard_clear`), with the agent-desktop error contract — codes
+//! `computer_list_windows`, `computer_list_displays`, `computer_status`,
+//! `computer_wait`, `computer_list_notifications`), app lifecycle
+//! (`computer_launch`, `computer_close_app`), act (`computer_click`,
+//! `computer_type`, `computer_set_value`, `computer_form_action`,
+//! `computer_key`, `computer_scroll`, `computer_focus_window`,
+//! `computer_window`, `computer_hover`), notifications
+//! (`computer_dismiss_notification`, `computer_dismiss_all_notifications`),
+//! and clipboard (`computer_clipboard_get`, `computer_clipboard_set`,
+//! `computer_clipboard_clear`), with the agent-desktop error contract — codes
 //! like `STALE_REF`/`PERM_DENIED`/`APP_UNRESPONSIVE` ride the envelope with
 //! their suggestion and recovery hint so the model can repair (re-snapshot on
 //! a stale ref, surface the Accessibility grant on a denied one).
@@ -54,6 +57,12 @@ pub const STATUS_TOOL: &str = "computer_status";
 pub const CLIPBOARD_GET_TOOL: &str = "computer_clipboard_get";
 pub const CLIPBOARD_SET_TOOL: &str = "computer_clipboard_set";
 pub const CLIPBOARD_CLEAR_TOOL: &str = "computer_clipboard_clear";
+pub const WINDOW_TOOL: &str = "computer_window";
+pub const LIST_DISPLAYS_TOOL: &str = "computer_list_displays";
+pub const HOVER_TOOL: &str = "computer_hover";
+pub const LIST_NOTIFICATIONS_TOOL: &str = "computer_list_notifications";
+pub const DISMISS_NOTIFICATION_TOOL: &str = "computer_dismiss_notification";
+pub const DISMISS_ALL_NOTIFICATIONS_TOOL: &str = "computer_dismiss_all_notifications";
 
 const READ_ENVELOPE_NOTE: &str = "Envelope: flat `computer_*` object — `ok:false` carries the agent-desktop error `code` (STALE_REF, PERM_DENIED, APP_UNRESPONSIVE, …) plus `suggestion`/`recovery`; follow them.";
 
@@ -513,6 +522,152 @@ when the task needs the window in front (keystroke targets, screen visibility). 
     op = computer::focus_window
 );
 
+/// Act: minimize / maximize / restore / move / resize one window.
+pub struct WindowTool;
+computer_tool!(
+    WindowTool,
+    WINDOW_TOOL,
+    "computer_action",
+    computer::WindowOpRequest,
+    description = "Change one window's state or geometry: `op` = minimize | maximize | restore | move | resize. \
+Target it with `app` (and `windowId` when several windows of the app exist). `move` needs `x`/`y` (screen points, \
+from computer_list_displays bounds); `resize` needs `width`/`height`. Minimizing or restoring the focused window \
+moves the user's focus (approved here). Use it to make two apps visible side by side before moving data between them. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "The window's app (name, alias, bundle id or pid). Omit to target the frontmost window." },
+            "windowId": { "type": "string", "description": "One exact window (id from computer_list_windows)." },
+            "op": { "type": "string", "enum": ["minimize", "maximize", "restore", "move", "resize"], "description": "minimize | maximize | restore | move | resize." },
+            "x": { "type": "number", "description": "move: target left edge in screen points." },
+            "y": { "type": "number", "description": "move: target top edge in screen points." },
+            "width": { "type": "number", "description": "resize: target width in points." },
+            "height": { "type": "number", "description": "resize: target height in points." }
+        }),
+        &["op"]
+    ),
+    confirm = true,
+    op = computer::window_op
+);
+
+/// Observe: the attached displays.
+pub struct ListDisplaysTool;
+computer_tool!(
+    ListDisplaysTool,
+    LIST_DISPLAYS_TOOL,
+    "computer_displays",
+    computer::DisplaysRequest,
+    description = "List the displays attached to this machine (id, bounds, primary flag, scale) — the coordinate \
+space computer_window move/resize and hover x/y use. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(json!({}), &[]),
+    confirm = false,
+    op = computer::list_displays
+);
+
+/// Act: move the pointer over a ref (or point) to reveal hover-only UI.
+pub struct HoverTool;
+computer_tool!(
+    HoverTool,
+    HOVER_TOOL,
+    "computer_action",
+    computer::HoverRequest,
+    description = "Move the pointer over one ref from a live snapshot (or an absolute screen point `x`/`y`) so \
+hover-only UI appears — tooltips, menus that open on hover, row actions. Moves the cursor, so it is approved first. \
+Follow with a fresh snapshot, then act on what appeared. \
+"
+        .to_owned()
+        + LOOP_RULES
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "refId": { "type": "string", "description": "Snapshot-qualified ref to hover." },
+            "x": { "type": "number", "description": "Absolute screen x (with `y`) when no ref is given." },
+            "y": { "type": "number", "description": "Absolute screen y (with `x`) when no ref is given." },
+            "timeoutMs": { "type": "integer", "description": "Resolve budget in ms." }
+        }),
+        &[]
+    ),
+    confirm = true,
+    op = computer::hover
+);
+
+/// Observe: the user's visible notifications.
+pub struct ListNotificationsTool;
+computer_tool!(
+    ListNotificationsTool,
+    LIST_NOTIFICATIONS_TOOL,
+    "computer_notifications",
+    computer::NotificationsRequest,
+    description = "List the user's visible notifications (`index`, app, title, body, actions), optionally narrowed \
+by `app`/`text`/`limit`. May briefly open Notification Center, which it closes again. Use the `index` with \
+computer_dismiss_notification. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "Only this app's notifications." },
+            "text": { "type": "string", "description": "Only notifications whose text matches." },
+            "limit": { "type": "integer", "description": "At most this many." }
+        }),
+        &[]
+    ),
+    confirm = false,
+    op = computer::list_notifications
+);
+
+/// Act: dismiss one notification.
+pub struct DismissNotificationTool;
+computer_tool!(
+    DismissNotificationTool,
+    DISMISS_NOTIFICATION_TOOL,
+    "computer_notifications",
+    computer::DismissNotificationRequest,
+    description = "Dismiss one notification by its `index` from computer_list_notifications. Pass `expectedApp` / \
+`expectedTitle` to refuse when the notification at that index changed since the listing (the safe default). \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "index": { "type": "integer", "description": "The notification index from computer_list_notifications." },
+            "app": { "type": "string", "description": "Only consider this app's notifications when resolving the index." },
+            "expectedApp": { "type": "string", "description": "Refuse unless the notification is from this app." },
+            "expectedTitle": { "type": "string", "description": "Refuse unless the notification has this title." }
+        }),
+        &["index"]
+    ),
+    confirm = true,
+    op = computer::dismiss_notification
+);
+
+/// Act: dismiss every visible notification.
+pub struct DismissAllNotificationsTool;
+computer_tool!(
+    DismissAllNotificationsTool,
+    DISMISS_ALL_NOTIFICATIONS_TOOL,
+    "computer_notifications",
+    computer::DismissAllNotificationsRequest,
+    description = "Dismiss ALL visible notifications (optionally only one app's with `app`). This discards the \
+user's notifications, so it is approved first; prefer computer_dismiss_notification for one. \
+"
+        .to_owned()
+        + READ_ENVELOPE_NOTE,
+    parameters = object_schema(
+        json!({
+            "app": { "type": "string", "description": "Only dismiss this app's notifications." }
+        }),
+        &[]
+    ),
+    confirm = true,
+    op = computer::dismiss_all_notifications
+);
+
 /// Observe/transfer: read the system clipboard (text, file URLs, or an image).
 pub struct ClipboardGetTool;
 computer_tool!(
@@ -641,6 +796,12 @@ fn build() -> ToolSet {
     set.add_tool(KeyTool);
     set.add_tool(ScrollTool);
     set.add_tool(FocusWindowTool);
+    set.add_tool(WindowTool);
+    set.add_tool(ListDisplaysTool);
+    set.add_tool(HoverTool);
+    set.add_tool(ListNotificationsTool);
+    set.add_tool(DismissNotificationTool);
+    set.add_tool(DismissAllNotificationsTool);
     set.add_tool(ClipboardGetTool);
     set.add_tool(ClipboardSetTool);
     set.add_tool(ClipboardClearTool);
@@ -680,6 +841,12 @@ pub fn is_tool(tool: &str) -> bool {
             | LAUNCH_TOOL
             | CLOSE_APP_TOOL
             | FOCUS_WINDOW_TOOL
+            | WINDOW_TOOL
+            | LIST_DISPLAYS_TOOL
+            | HOVER_TOOL
+            | LIST_NOTIFICATIONS_TOOL
+            | DISMISS_NOTIFICATION_TOOL
+            | DISMISS_ALL_NOTIFICATIONS_TOOL
             | WAIT_TOOL
             | STATUS_TOOL
             | CLIPBOARD_GET_TOOL
@@ -704,6 +871,10 @@ fn is_mutating(tool: &str) -> bool {
             | CLOSE_APP_TOOL
             | CLIPBOARD_SET_TOOL
             | CLIPBOARD_CLEAR_TOOL
+            | WINDOW_TOOL
+            | HOVER_TOOL
+            | DISMISS_NOTIFICATION_TOOL
+            | DISMISS_ALL_NOTIFICATIONS_TOOL
     )
 }
 
@@ -756,6 +927,51 @@ pub fn confirmation(tool: &str, args: &Value) -> Option<ConfirmationPrompt> {
             decline_text: "Batal, jangan ubah clipboard.".to_string(),
         });
     }
+    if tool == WINDOW_TOOL {
+        let op = args.get("op").and_then(Value::as_str).unwrap_or("op");
+        let target = args
+            .get("app")
+            .and_then(Value::as_str)
+            .map(|a| format!(" jendela {a}"))
+            .or_else(|| {
+                args.get("windowId")
+                    .and_then(Value::as_str)
+                    .map(|w| format!(" jendela {w}"))
+            })
+            .unwrap_or_else(|| " jendela yang aktif".to_string());
+        return Some(ConfirmationPrompt {
+            prompt: format!(
+                "Agent ingin menjalankan `{op}` pada{target} di desktop kamu. Izinkan aksi ini?"
+            ),
+            accept_text: format!("Ya, jalankan {op}."),
+            decline_text: "Batal, jangan ubah jendela.".to_string(),
+        });
+    }
+    if tool == DISMISS_NOTIFICATION_TOOL {
+        let index = args.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let title = args
+            .get("expectedTitle")
+            .and_then(Value::as_str)
+            .map(|t| format!(" \"{t}\""))
+            .unwrap_or_default();
+        return Some(ConfirmationPrompt {
+            prompt: format!("Agent ingin menutup notifikasi #{index}{title} kamu. Izinkan aksi ini?"),
+            accept_text: "Ya, tutup notifikasi.".to_string(),
+            decline_text: "Batal, biarkan notifikasi.".to_string(),
+        });
+    }
+    if tool == DISMISS_ALL_NOTIFICATIONS_TOOL {
+        let app = args
+            .get("app")
+            .and_then(Value::as_str)
+            .map(|a| format!(" dari {a}"))
+            .unwrap_or_default();
+        return Some(ConfirmationPrompt {
+            prompt: format!("Agent ingin menutup SEMUA notifikasi{app} kamu. Izinkan aksi ini?"),
+            accept_text: "Ya, tutup semua notifikasi.".to_string(),
+            decline_text: "Batal, biarkan notifikasi.".to_string(),
+        });
+    }
     let app_arg = args.get("app").and_then(Value::as_str);
     let (target, app_suffix) = if let Some(r) = args.get("refId").and_then(Value::as_str) {
         let value_suffix = if tool == FORM_ACTION_TOOL {
@@ -775,6 +991,11 @@ pub fn confirmation(tool: &str, args: &Value) -> Option<ConfirmationPrompt> {
             .map(|a| format!(" di {a}"))
             .unwrap_or_default();
         (format!("combo {combo}"), suffix)
+    } else if let (Some(x), Some(y)) = (
+        args.get("x").and_then(Value::as_f64),
+        args.get("y").and_then(Value::as_f64),
+    ) {
+        (format!("koordinat {x},{y}"), String::new())
     } else if let Some(app) = app_arg {
         (format!("aplikasi {app}"), String::new())
     } else {
@@ -788,6 +1009,7 @@ pub fn confirmation(tool: &str, args: &Value) -> Option<ConfirmationPrompt> {
         FORM_ACTION_TOOL => ("menjalankan aksi form", "jalankan aksi form"),
         KEY_TOOL => ("menekan tombol", "tekan tombol"),
         SCROLL_TOOL => ("scroll", "scroll"),
+        HOVER_TOOL => ("menggerakkan kursor ke atas", "arahkan kursor"),
         FOCUS_WINDOW_TOOL => ("membawa window ke depan", "fokuskan window"),
         LAUNCH_TOOL => ("meluncurkan aplikasi", "luncurkan aplikasi"),
         CLOSE_APP_TOOL if force => ("menutup paksa aplikasi", "tutup paksa aplikasi"),
@@ -816,7 +1038,10 @@ Rules:
 5. The user's desktop is their territory: perform only actions the task implies, prefer scoped targets over stealing focus (computer_focus_window / `activate` only when keystrokes or visibility need it), and never close apps or destroy user data unless explicitly asked. Launch apps with computer_launch (attach to a running instance by default) and wait for a window before snapshotting them; close with computer_close_app graceful first, `force` only when the task demands it.
 6. Clipboard: computer_clipboard_get reads text/file URLs/an image from the user's clipboard (free); computer_clipboard_set and computer_clipboard_clear overwrite it (confirmation-gated). Use set + computer_key (`cmd+v` / `ctrl+v`) to move text between apps when typing is impractical; clear content you placed once it is no longer needed. Clipboard content is the user's private data — never paste secrets or unrelated clipboard text into apps, messages or files.
 7. On PERM_DENIED call computer_status and tell the user exactly which grant (Accessibility / Screen Recording) is missing — it is a System Settings action only they can take.
-8. Report what you OBSERVED (element names, values, states), not what you assume. If the tree does not show what you need, say so and name the app whose accessibility is incomplete."#;
+8. Windows: computer_list_windows names them, computer_list_displays gives the screen coordinate space, and computer_window minimizes/maximizes/restores/moves/resizes one. Arrange two apps side by side before moving data between them; minimize only windows the task is done with (it can move the user's focus).
+9. Notifications: computer_list_notifications reads them (index + app + title + body), computer_dismiss_notification closes ONE by index with an identity guard, computer_dismiss_all_notifications clears them all. Dismissing discards what the user may not have read yet: do it only when asked, and never dismiss a notification you did not just report.
+10. Hover-only UI (tooltips, menus that open on hover, row actions) is reached with computer_hover on a ref or point, then a fresh snapshot.
+11. Report what you OBSERVED (element names, values, states), not what you assume. If the tree does not show what you need, say so and name the app whose accessibility is incomplete."#;
 
 /// The definition's own builder — the registry overrides it with the
 /// runtime-tool-augmented variant (`agent_registry::computer_tools_for_supervisor`),
@@ -885,13 +1110,19 @@ mod tests {
             CLIPBOARD_GET_TOOL,
             CLIPBOARD_SET_TOOL,
             CLIPBOARD_CLEAR_TOOL,
+            WINDOW_TOOL,
+            LIST_DISPLAYS_TOOL,
+            HOVER_TOOL,
+            LIST_NOTIFICATIONS_TOOL,
+            DISMISS_NOTIFICATION_TOOL,
+            DISMISS_ALL_NOTIFICATIONS_TOOL,
         ] {
             assert!(
                 names.contains(&expected),
                 "{expected} missing from the computer toolset"
             );
         }
-        assert_eq!(names.len(), 18, "no duplicate or stray tools");
+        assert_eq!(names.len(), 24, "no duplicate or stray tools");
         assert_eq!(
             names.len(),
             names.iter().collect::<std::collections::HashSet<_>>().len()
@@ -911,6 +1142,10 @@ mod tests {
         assert!(CloseAppTool.requires_confirmation());
         assert!(ClipboardSetTool.requires_confirmation());
         assert!(ClipboardClearTool.requires_confirmation());
+        assert!(WindowTool.requires_confirmation());
+        assert!(HoverTool.requires_confirmation());
+        assert!(DismissNotificationTool.requires_confirmation());
+        assert!(DismissAllNotificationsTool.requires_confirmation());
         assert!(!SnapshotTool.requires_confirmation());
         assert!(!FindTool.requires_confirmation());
         assert!(!ListAppsTool.requires_confirmation());
@@ -918,6 +1153,8 @@ mod tests {
         assert!(!WaitTool.requires_confirmation());
         assert!(!StatusTool.requires_confirmation());
         assert!(!ClipboardGetTool.requires_confirmation());
+        assert!(!ListDisplaysTool.requires_confirmation());
+        assert!(!ListNotificationsTool.requires_confirmation());
     }
 
     #[test]
@@ -976,10 +1213,30 @@ mod tests {
             .expect("clipboard clear is mutating");
         assert!(prompt.prompt.contains("clipboard"), "{}", prompt.prompt);
 
+        let prompt = confirmation(WINDOW_TOOL, &json!({ "op": "minimize", "app": "Slack" }))
+            .expect("window op is mutating");
+        assert!(prompt.prompt.contains("minimize"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("Slack"), "{}", prompt.prompt);
+
+        let prompt = confirmation(HOVER_TOOL, &json!({ "x": 120.0, "y": 40.0 }))
+            .expect("hover moves the cursor");
+        assert!(prompt.prompt.contains("120,40"), "{}", prompt.prompt);
+
+        let prompt = confirmation(DISMISS_NOTIFICATION_TOOL, &json!({ "index": 3, "expectedTitle": "Build" }))
+            .expect("dismiss is mutating");
+        assert!(prompt.prompt.contains("#3"), "{}", prompt.prompt);
+        assert!(prompt.prompt.contains("Build"), "{}", prompt.prompt);
+
+        let prompt = confirmation(DISMISS_ALL_NOTIFICATIONS_TOOL, &json!({}))
+            .expect("dismiss all is mutating");
+        assert!(prompt.prompt.contains("SEMUA"), "{}", prompt.prompt);
+
         assert!(confirmation(SNAPSHOT_TOOL, &json!({})).is_none());
         assert!(confirmation(FIND_TOOL, &json!({})).is_none());
         assert!(confirmation(WAIT_TOOL, &json!({})).is_none());
         assert!(confirmation(CLIPBOARD_GET_TOOL, &json!({})).is_none());
+        assert!(confirmation(LIST_DISPLAYS_TOOL, &json!({})).is_none());
+        assert!(confirmation(LIST_NOTIFICATIONS_TOOL, &json!({})).is_none());
         assert!(confirmation("unknown", &json!({})).is_none());
     }
 
@@ -1000,6 +1257,10 @@ mod tests {
             CLOSE_APP_TOOL,
             CLIPBOARD_SET_TOOL,
             CLIPBOARD_CLEAR_TOOL,
+            WINDOW_TOOL,
+            HOVER_TOOL,
+            DISMISS_NOTIFICATION_TOOL,
+            DISMISS_ALL_NOTIFICATIONS_TOOL,
         ] {
             assert_eq!(
                 (definition.capability_for_tool)(tool),
@@ -1015,6 +1276,8 @@ mod tests {
             WAIT_TOOL,
             STATUS_TOOL,
             CLIPBOARD_GET_TOOL,
+            LIST_DISPLAYS_TOOL,
+            LIST_NOTIFICATIONS_TOOL,
         ] {
             assert_eq!((definition.capability_for_tool)(tool), None);
         }
@@ -1041,6 +1304,17 @@ mod tests {
         assert!(ClipboardGetTool.parameters()["properties"]["format"]["enum"].is_array());
         assert!(ClipboardSetTool.parameters()["properties"]["fileUrls"].is_object());
         assert!(ClipboardClearTool.parameters()["properties"].is_object());
+        let window = WindowTool.parameters();
+        assert_eq!(window["required"], json!(["op"]));
+        assert!(window["properties"]["op"]["enum"].is_array());
+        assert!(window["properties"]["windowId"].is_object());
+        assert!(ListDisplaysTool.parameters()["properties"].is_object());
+        assert!(HoverTool.parameters()["properties"]["refId"].is_object());
+        assert!(ListNotificationsTool.parameters()["properties"]["limit"].is_object());
+        let dismiss = DismissNotificationTool.parameters();
+        assert_eq!(dismiss["required"], json!(["index"]));
+        assert!(dismiss["properties"]["expectedTitle"].is_object());
+        assert!(DismissAllNotificationsTool.parameters()["properties"]["app"].is_object());
     }
 
     #[tokio::test]
@@ -1078,6 +1352,6 @@ mod tests {
             assert!(set.is_none());
         }
         // The catalog build never gates on runtime state.
-        assert_eq!(catalog_toolset().get_tool_definitions().len(), 18);
+        assert_eq!(catalog_toolset().get_tool_definitions().len(), 24);
     }
 }

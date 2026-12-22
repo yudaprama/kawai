@@ -16,7 +16,9 @@ export type ComputerQuickActionId =
   | "translateClipboard"
   | "openFile"
   | "fillForm"
-  | "moveBetweenApps";
+  | "moveBetweenApps"
+  | "tidyWindows"
+  | "clearNotifications";
 
 export interface QuickAction {
   id: ComputerQuickActionId;
@@ -64,6 +66,18 @@ export const COMPUTER_QUICK_ACTIONS: QuickAction[] = [
     icon: "arrow-right-left",
     labelKey: "workbench.computer.quick.moveBetweenApps.label",
     promptKey: "workbench.computer.quick.moveBetweenApps.prompt",
+  },
+  {
+    id: "tidyWindows",
+    icon: "app-window",
+    labelKey: "workbench.computer.quick.tidyWindows.label",
+    promptKey: "workbench.computer.quick.tidyWindows.prompt",
+  },
+  {
+    id: "clearNotifications",
+    icon: "bell-off",
+    labelKey: "workbench.computer.quick.clearNotifications.label",
+    promptKey: "workbench.computer.quick.clearNotifications.prompt",
   },
 ];
 

@@ -17,7 +17,7 @@ describe("computer quick actions", () => {
     expect(computerQuickActionsAvailable()).toBe(false);
   });
 
-  it("ships the six priority recipes with unique ids", () => {
+  it("ships the eight priority recipes with unique ids", () => {
     const ids = COMPUTER_QUICK_ACTIONS.map((a) => a.id);
     expect(ids).toEqual([
       "summarizeActiveApp",
@@ -26,6 +26,8 @@ describe("computer quick actions", () => {
       "openFile",
       "fillForm",
       "moveBetweenApps",
+      "tidyWindows",
+      "clearNotifications",
     ]);
     expect(new Set(ids).size).toBe(ids.length);
   });

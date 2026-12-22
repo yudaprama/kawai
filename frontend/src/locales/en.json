@@ -138,6 +138,14 @@
         "moveBetweenApps": {
           "label": "Move data from app A to app B",
           "prompt": "Move the data from app A to app B and verify it arrived correctly. App A: [source app] · App B: [destination app] · Data: [what to move]"
+        },
+        "tidyWindows": {
+          "label": "Tidy app windows",
+          "prompt": "Tidy the app windows open on my desktop: arrange them so everything is visible and usable side by side. Ask me for the layout you want if it is unclear."
+        },
+        "clearNotifications": {
+          "label": "Clear notifications",
+          "prompt": "Clear my piled-up notifications. Show me the list first, then dismiss only what I approve."
         }
       },
       "readiness": {

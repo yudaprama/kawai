@@ -2677,8 +2677,10 @@ import {
   renderComputerAction,
   renderComputerApps,
   renderComputerClipboard,
+  renderComputerDisplays,
   renderComputerFind,
   renderComputerLaunch,
+  renderComputerNotifications,
   renderComputerPermissions,
   renderComputerSnapshot,
   renderComputerStatus,
@@ -2761,6 +2763,45 @@ const COMPUTER_WINDOWS = {
     { id: "w-1", title: "Downloads", app: "Finder", pid: 412, state: "focused" },
     { id: "w-2", title: "#general", app: "Slack", pid: 900 },
   ],
+};
+
+const COMPUTER_DISPLAYS = {
+  kind: "computer_displays",
+  ok: true,
+  command: "list_displays",
+  displays: [
+    { id: "main", bounds: { x: 0, y: 0, width: 1728, height: 1117 }, is_primary: true, scale: 2 },
+    { id: "side", bounds: { x: 1728, y: 0, width: 2560, height: 1440 }, is_primary: false, scale: 1 },
+  ],
+};
+
+const COMPUTER_NOTIFICATIONS = {
+  kind: "computer_notifications",
+  ok: true,
+  command: "list_notifications",
+  count: 2,
+  notifications: [
+    { index: 0, app_name: "Slack", title: "#general", body: "3 new messages" },
+    { index: 1, app_name: "Calendar", title: "Standup in 10 minutes", actions: ["Snooze", "Dismiss"] },
+  ],
+};
+
+const COMPUTER_NOTIFICATION_DISMISSED = {
+  kind: "computer_notifications",
+  ok: true,
+  command: "dismiss_notification",
+  disposition: { delivery: "delivered_verified", retry: "unsafe" },
+  dismissed: { index: 0, app_name: "Slack", title: "#general" },
+};
+
+const COMPUTER_NOTIFICATIONS_ALL = {
+  kind: "computer_notifications",
+  ok: true,
+  command: "dismiss_all_notifications",
+  disposition: { delivery: "delivered_unverified", retry: "unsafe" },
+  dismissed_count: 3,
+  failed_count: 1,
+  failures: ["Calendar: notification vanished mid-dismiss"],
 };
 
 const COMPUTER_STATUS = {
@@ -2894,8 +2935,14 @@ const COMPUTER_DISPATCHABLE: [string, unknown][] = [
   ["computer_key", COMPUTER_ACTION],
   ["computer_scroll", COMPUTER_ACTION],
   ["computer_focus_window", COMPUTER_ACTION],
+  ["computer_window", COMPUTER_ACTION],
+  ["computer_hover", COMPUTER_ACTION],
   ["computer_list_apps", COMPUTER_APPS],
   ["computer_list_windows", COMPUTER_WINDOWS],
+  ["computer_list_displays", COMPUTER_DISPLAYS],
+  ["computer_list_notifications", COMPUTER_NOTIFICATIONS],
+  ["computer_dismiss_notification", COMPUTER_NOTIFICATION_DISMISSED],
+  ["computer_dismiss_all_notifications", COMPUTER_NOTIFICATIONS_ALL],
   ["computer_status", COMPUTER_STATUS],
   ["computer_permissions", COMPUTER_PERMISSIONS],
   ["computer_clipboard_get", COMPUTER_CLIPBOARD_TEXT],
@@ -2934,6 +2981,21 @@ describe("dispatch gate: every computer tool claims its output", () => {
   it("computer apps and windows render through the chat registry too", () => {
     expect(renderComputerApps(COMPUTER_APPS)).not.toBeNull();
     expect(renderComputerWindows(COMPUTER_WINDOWS)).not.toBeNull();
+    expect(renderComputerDisplays(COMPUTER_DISPLAYS)).not.toBeNull();
+  });
+
+  it("notification cards read the list, one dismissal and a bulk dismissal", () => {
+    const list = renderToStaticMarkup(renderComputerNotifications(COMPUTER_NOTIFICATIONS) as React.ReactElement);
+    expect(list).toContain("#general");
+    expect(list).toContain("Standup in 10 minutes");
+    expect(list).toContain("#0");
+    const one = renderToStaticMarkup(
+      renderComputerNotifications(COMPUTER_NOTIFICATION_DISMISSED) as React.ReactElement,
+    );
+    expect(one).toContain("Dismissed");
+    const all = renderToStaticMarkup(renderComputerNotifications(COMPUTER_NOTIFICATIONS_ALL) as React.ReactElement);
+    expect(all).toContain("Dismissed");
+    expect(all).toContain("Calendar");
   });
 
   it("status and permissions render through the chat registry too", () => {
@@ -3000,5 +3062,7 @@ describe("dispatch gate: every computer tool claims its output", () => {
     expect(renderComputerFind({ kind: "computer_wait" })).toBeNull();
     expect(renderComputerWait({ kind: "computer_find" })).toBeNull();
     expect(renderComputerLaunch({ kind: "computer_action" })).toBeNull();
+    expect(renderComputerDisplays({ kind: "computer_windows" })).toBeNull();
+    expect(renderComputerNotifications({ kind: "computer_action" })).toBeNull();
   });
 });

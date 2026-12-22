@@ -44,7 +44,7 @@ use agent_desktop_core::response::output::ErrorPayload;
 use agent_desktop_core::system::launch_options::LaunchOptions;
 use agent_desktop_core::{
     commands, Action, AppError, ClipboardFormat, CommandContext, Deadline, Direction,
-    InteractionPolicy, PlatformAdapter, RefEntry, RefStore, SnapshotSurface,
+    InteractionPolicy, PlatformAdapter, RefEntry, RefStore, SnapshotSurface, WindowOp,
 };
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -256,6 +256,13 @@ fn worker() -> Result<Arc<Worker>, String> {
 
 fn context() -> Result<CommandContext, AppError> {
     CommandContext::new(Some(session_id().to_string()), None, false)
+}
+
+/// A context that may take focus and move the pointer. Notification Center
+/// sessions and hover need it; the tool layer's confirmation is what the
+/// user approved, so the policy is the ceiling, not the permission.
+fn context_headed() -> Result<CommandContext, AppError> {
+    Ok(context()?.with_headed(true))
 }
 
 /// Post one job to the adapter thread and fold the outcome into a flat
@@ -702,6 +709,62 @@ pub struct ClipboardSetRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardClearRequest {}
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowOpRequest {
+    pub app: Option<String>,
+    pub window_id: Option<String>,
+    /// minimize | maximize | restore | move | resize.
+    pub op: String,
+    /// `move`: target left edge in screen points.
+    pub x: Option<f64>,
+    /// `move`: target top edge in screen points.
+    pub y: Option<f64>,
+    /// `resize`: target width in points.
+    pub width: Option<f64>,
+    /// `resize`: target height in points.
+    pub height: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplaysRequest {}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HoverRequest {
+    /// Snapshot-qualified ref to hover.
+    pub ref_id: Option<String>,
+    /// Absolute screen x (with `y`) when no ref is given.
+    pub x: Option<f64>,
+    /// Absolute screen y (with `x`) when no ref is given.
+    pub y: Option<f64>,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationsRequest {
+    pub app: Option<String>,
+    pub text: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DismissNotificationRequest {
+    pub index: usize,
+    pub app: Option<String>,
+    pub expected_app: Option<String>,
+    pub expected_title: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DismissAllNotificationsRequest {
+    pub app: Option<String>,
+}
+
 // ── Ops ─────────────────────────────────────────────────────────────────────
 
 /// Runtime + permission state for the lane. Answers even when the adapter
@@ -1101,6 +1164,159 @@ pub async fn wait(request: WaitRequest) -> Result<Value, String> {
     .await
 }
 
+/// Parse the window op from a request, refusing a malformed one with the
+/// repair contract instead of guessing coordinates.
+fn parse_window_op(request: &WindowOpRequest) -> Result<WindowOp, AppError> {
+    let require = |value: Option<f64>, what: &str, op: &str| {
+        value.ok_or_else(|| {
+            AppError::invalid_input_with_suggestion(
+                format!("op {op} butuh {what}"),
+                format!("Sertakan `{what}` untuk op {op}."),
+            )
+        })
+    };
+    match request.op.as_str() {
+        "minimize" => Ok(WindowOp::Minimize),
+        "maximize" => Ok(WindowOp::Maximize),
+        "restore" => Ok(WindowOp::Restore),
+        "move" => Ok(WindowOp::Move {
+            x: require(request.x, "x", "move")?,
+            y: require(request.y, "y", "move")?,
+        }),
+        "resize" => Ok(WindowOp::Resize {
+            width: require(request.width, "width", "resize")?,
+            height: require(request.height, "height", "resize")?,
+        }),
+        other => Err(AppError::invalid_input_with_suggestion(
+            format!("op jendela tidak dikenal: {other}"),
+            "Pakai minimize | maximize | restore | move | resize.",
+        )),
+    }
+}
+
+/// Run an operation on one window (or the frontmost one). `move`/`resize`
+/// change geometry; `minimize`/`maximize`/`restore` change the window order,
+/// so they run under the focus-steal-capable policy the user approved.
+pub async fn window_op(request: WindowOpRequest) -> Result<Value, String> {
+    let op = match parse_window_op(&request) {
+        Ok(op) => op,
+        Err(error) => return Ok(err_envelope("computer_action", "window_op", &error)),
+    };
+    dispatch_async(
+        "computer_action",
+        "window_op",
+        Box::new(move |adapter| {
+            let args = commands::helpers::AppArgs {
+                app: request.app,
+                window_id: request.window_id,
+            };
+            commands::window_op::execute(
+                args,
+                op,
+                adapter,
+                InteractionPolicy::focus_fallback(),
+            )
+        }),
+    )
+    .await
+}
+
+/// The displays attached to this machine (id, bounds, primary flag, scale) —
+/// what a window placement is expressed in.
+pub async fn list_displays(_request: DisplaysRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_displays",
+        "list_displays",
+        Box::new(|adapter| {
+            let displays = commands::list_displays::execute(adapter)?;
+            Ok(json!({ "displays": displays }))
+        }),
+    )
+    .await
+}
+
+/// The user's visible notifications (optionally filtered by app/text).
+pub async fn list_notifications(request: NotificationsRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_notifications",
+        "list_notifications",
+        Box::new(move |adapter| {
+            let args = commands::list_notifications::ListNotificationsArgs {
+                app: request.app,
+                text: request.text,
+                limit: request.limit,
+            };
+            commands::list_notifications::execute(args, adapter, &context_headed()?)
+        }),
+    )
+    .await
+}
+
+/// Dismiss one notification by index (an identity guard refuses a mismatch).
+pub async fn dismiss_notification(request: DismissNotificationRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_notifications",
+        "dismiss_notification",
+        Box::new(move |adapter| {
+            let args = commands::dismiss_notification::DismissNotificationArgs {
+                index: request.index,
+                app: request.app,
+                expected_app: request.expected_app,
+                expected_title: request.expected_title,
+            };
+            commands::dismiss_notification::execute(args, adapter, &context_headed()?)
+        }),
+    )
+    .await
+}
+
+/// Dismiss every visible notification (optionally one app's).
+pub async fn dismiss_all_notifications(
+    request: DismissAllNotificationsRequest,
+) -> Result<Value, String> {
+    dispatch_async(
+        "computer_notifications",
+        "dismiss_all_notifications",
+        Box::new(move |adapter| {
+            let args = commands::dismiss_all_notifications::DismissAllNotificationsArgs {
+                app: request.app,
+            };
+            commands::dismiss_all_notifications::execute(args, adapter, &context_headed()?)
+        }),
+    )
+    .await
+}
+
+/// Move the pointer over one ref (or an absolute screen point) so hover-only
+/// UI — tooltips, menus that open on hover — appears before the next action.
+/// Needs the headed policy: it moves the cursor.
+pub async fn hover(request: HoverRequest) -> Result<Value, String> {
+    dispatch_async(
+        "computer_action",
+        "hover",
+        Box::new(move |adapter| {
+            let xy = match (request.x, request.y) {
+                (Some(x), Some(y)) => Some((x, y)),
+                (None, None) => None,
+                _ => {
+                    return Err(AppError::invalid_input_with_suggestion(
+                        "hover dengan koordinat butuh x dan y",
+                        "Sertakan `x` dan `y` bersama, atau pakai `refId`.",
+                    ))
+                }
+            };
+            let args = commands::hover::HoverArgs {
+                ref_id: request.ref_id,
+                xy,
+                duration_ms: None,
+                timeout_ms: request.timeout_ms,
+            };
+            commands::hover::execute(args, adapter, &context_headed()?)
+        }),
+    )
+    .await
+}
+
 /// Find elements matching identity/state filters. Returns actionable refs
 /// without taking a whole tree.
 pub async fn find(request: FindRequest) -> Result<Value, String> {
@@ -1219,6 +1435,29 @@ mod tests {
             "session id must satisfy agent-desktop's charset rule"
         );
         assert_eq!(session_id(), id, "session id is process-stable");
+    }
+
+    #[test]
+    fn parse_window_op_requires_coordinates_per_op() {
+        let base = |op: &str| WindowOpRequest {
+            app: None,
+            window_id: None,
+            op: op.to_string(),
+            x: None,
+            y: None,
+            width: None,
+            height: None,
+        };
+        assert!(matches!(parse_window_op(&base("minimize")).unwrap(), WindowOp::Minimize));
+        assert!(matches!(parse_window_op(&base("maximize")).unwrap(), WindowOp::Maximize));
+        assert!(matches!(parse_window_op(&base("restore")).unwrap(), WindowOp::Restore));
+        assert!(parse_window_op(&base("move")).is_err(), "move needs x/y");
+        assert!(parse_window_op(&base("resize")).is_err(), "resize needs width/height");
+        assert_eq!(parse_window_op(&base("nope")).unwrap_err().code(), "INVALID_ARGS");
+        let moved = WindowOpRequest { x: Some(10.0), y: Some(20.0), ..base("move") };
+        assert!(matches!(parse_window_op(&moved).unwrap(), WindowOp::Move { .. }));
+        let resized = WindowOpRequest { width: Some(800.0), height: Some(600.0), ..base("resize") };
+        assert!(matches!(parse_window_op(&resized).unwrap(), WindowOp::Resize { .. }));
     }
 
     #[test]
