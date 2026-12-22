@@ -9394,6 +9394,48 @@ mod tests {
         assert!(names.contains(&"venue_fills_import".to_string()), "{names:?}");
     }
 
+    /// The Computer lane is reachable two ways and both must hold: a Workbench
+    /// run (`agentId "auto"`) only sees the tools because the AUTO merge carries
+    /// them, and `builtin.computer` resolves to the same lane directly. A
+    /// registry without them means a landing quick-action or an "operate my
+    /// desktop" goal dead-ends with `UnknownTool` — the exact WIRING gap that
+    /// looks like "the tool doesn't work".
+    #[cfg(feature = "computer")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_merged_registry_carries_the_computer_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        kawai_db::set_data_root(dir.path());
+        std::mem::forget(dir);
+        let user = format!("computer-tools-{}-{}", std::process::id(), kawai_db::unix_now());
+        let session = kawai_db::create_chat_session(&user).await.unwrap().id;
+
+        let merged = build_supervisor_toolset(&user, session, AUTO_AGENT_ID)
+            .await
+            .expect("supervisor toolset");
+        let names: Vec<String> = merged
+            .get_tool_definitions()
+            .into_iter()
+            .map(|d| d.name.to_string())
+            .collect();
+        for tool in [
+            "computer_snapshot",
+            "computer_click",
+            "computer_type",
+            "computer_clipboard_get",
+            "computer_clipboard_set",
+        ] {
+            assert!(names.contains(&tool.to_string()), "{tool} missing: {names:?}");
+        }
+
+        let direct = build_supervisor_toolset(&user, session, agent_registry::COMPUTER_AGENT_ID)
+            .await
+            .expect("computer agent toolset");
+        assert!(
+            direct.has_tool("computer_snapshot"),
+            "builtin.computer must serve its own lane"
+        );
+    }
+
     /// A venue-scoped review of an exchange whose fills must be FETCHED first
     /// (MEXC): the plan has to carry the venue's sync tool and the import has
     /// to depend on it, and every step must resolve in the REAL merged
