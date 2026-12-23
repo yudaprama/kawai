@@ -51,7 +51,7 @@ jobs:
       - name: Init submodules (src-tauri compile set + omni)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
-      # Bazel output-base cache — paths match ci.yml macos-smoke, but the key
+      # Bazel output-base cache — paths match macos-smoke.yml, but the key
       # carries an `-omni-` segment ON PURPOSE: actions/cache@v4 skips its
       # post-job save on an EXACT-key hit, so sharing ci.yml's key verbatim
       # would restore the litert-only graph and then THROW AWAY every omni

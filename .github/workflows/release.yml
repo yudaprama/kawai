@@ -292,7 +292,7 @@ jobs:
           bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
 
       # ── Cached LiteRT-LM dylib set (the expensive bazel artifact) ──
-      # Same key + path as ci.yml macos-smoke — repo-wide actions/cache
+      # Same key + path as macos-smoke.yml — repo-wide actions/cache
       # shares one entry, so the ~15-30 min bazel build only runs when the
       # engine source or its bundling moves.
       - name: LiteRT-LM dylib cache key
@@ -470,7 +470,7 @@ jobs:
           bash scripts/ffmpeg/fetch-shared.sh ffmpeg-dev linux64
           bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
 
-      # Cached LiteRT-LM .so set — same key scheme as ci.yml macos-smoke
+      # Cached LiteRT-LM .so set — same key scheme as macos-smoke.yml
       # (platform-specific suffix), so the ~15-30 min bazel build only runs
       # when the engine source moves.
       - name: LiteRT-LM dylib cache key

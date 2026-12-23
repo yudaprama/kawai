@@ -1,0 +1,267 @@
+name: macos-smoke
+
+# macOS on-device smoke gate — the full desktop gate (unit tests, on-device
+# streaming, cloud smokes, analytics, media-edit). Runs as its own workflow
+# (same split as evals.yml / windows-smoke.yml) so a queued macos-26 runner
+# never holds ci.yml — and therefore release.yml's workflow_run gate — while
+# macOS runner capacity is constrained.
+#
+# NOT a release gate: release.yml triggers on ci.yml only, so the draft
+# release is built while this runs. A red smoke never deletes the draft —
+# drafts are human-published, and this workflow's status is part of that
+# pre-publish check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos-smoke:
+    runs-on: macos-26
+    timeout-minutes: 120
+    # Bot bump commits (chore(release): vX) only move the version string —
+    # nothing to smoke. The bot's own bump commit is pushed with GITHUB_TOKEN
+    # (no push event), so this guard only ever skips for a hand-pushed
+    # chore(release) commit.
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
+    # CI runners are ephemeral: debuginfo and incremental artifacts lengthen
+    # cold Rust builds but do not change the test or smoke binaries' behavior.
+    # Keep source locations in normal compiler diagnostics; runtime backtraces
+    # are the only intentionally reduced diagnostic detail here.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # Default post-if is `success()`: a timed-out run saves no target
+          # dir, so the next run recompiles from cold (the 120/150-min loop).
+          cache-on-failure: true
+
+      # Tool-catalog embedded replica (headless data root = /tmp/kawai).
+      # planner_smoke opens the replica and a FRESH one full-downloads the
+      # whole ~46 MB catalog from the catalog sqld EVERY run — the
+      # syncs-quota drain. Static key: the save is skipped once the key
+      # exists, so the replica ages deliberately — staleness is safe because
+      # the supervisor's fingerprint gate detects a local-vs-remote mismatch
+      # and delta-syncs (KBs), a matching fingerprint skips the sync entirely
+      # (zero bytes), and a 24h ceiling forces a resync regardless.
+      - name: Cache tool-catalog replica
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kawai/tool-catalog
+          key: tool-catalog-replica-v1
+
+      - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
+
+      # ── Cached LiteRT-LM dylib set (the expensive bazel artifact) ─────────
+      # Keyed on the LiteRT-LM commit actually checked out (the fork branch —
+      # carries the macOS sentencepiece patch) + the bundling script that
+      # post-processes the dylibs, so the ~15-30 min bazel build only runs
+      # when the engine source or its packaging moves. actions/cache is
+      # repo-wide, not per-workflow: release.yml build-macos and evals.yml
+      # can restore the same key with the identical key + path pair.
+      # NO restore-keys on purpose: a partial hit would restore dylibs built
+      # from different sources.
+      - name: LiteRT-LM dylib cache key
+        id: litert-lib-key
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C cognee-litert-lm/vendor/LiteRT-LM rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore litert-lm dylibs
+        id: litert-lib
+        uses: actions/cache@v4
+        with:
+          path: cognee-litert-lm/native
+          key: litert-lib-macos26-arm64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('scripts/bundle-litert-dylibs.sh') }}
+
+      # Bazel is only needed on a dylib-cache miss — skip the multi-GB cache
+      # restore and the build together on a hit. Mounted below the submodule
+      # init so the WORKSPACE hash in the key actually resolves (the old
+      # pre-init position hashed an empty tree → constant key). Same
+      # per-runner-generation caveat as release.yml build-macos: objects built
+      # against an older Xcode's libc++ headers must not be reused after a
+      # toolchain jump.
+      - name: Mount bazel cache
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            /private/var/tmp/_bazel_runner
+          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-macos26-arm64-
+
+      - name: Build litert-lm dylib
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm --config=macos_arm64 --jobs=6
+          mkdir -p ../../native
+          cp bazel-bin/c/liblitert-lm.dylib ../../native/
+          install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
+          bash ../../../scripts/bundle-litert-dylibs.sh
+
+      # ── Unit tests (41: fence parsing, transcript compaction, draft JSON,
+      #    ooxml round-trips, rag FTS mirror, code_run loop + code_subagent …)
+      #    `code` rides along so the coding loop's tests (isolated subagent
+      #    clone, fence batches, persistence) run with the litert graph they
+      #    are gated on. ──
+      - name: cargo test (litert + code + office)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo test --features litert,code --lib
+
+      # ── Unit tests (local-llm: generation gate, FIFO queue, stateless
+      #    reset, tool-call parsing, message builder) ──
+      - name: cargo test (local-llm; generation gate + queue)
+        working-directory: local-llm
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+        run: cargo test --lib
+
+      # ── Smoke 1: on-device streaming (Roadmap MVP 3). The PRODUCTION model:
+      #    gemma-4-E4B-it (litert-community, public) — the same weights the
+      #    desktop bundles and evals.yml ship.
+      # Same quota rationale as linux-smokes: no model cache — the 3.5 GB
+      # entry was the largest eviction driver in the repo's 10 GB
+      # Actions-cache quota; the HuggingFace download costs ~2-3 min.
+      - name: Download smoke model fixture
+        run: |
+          mkdir -p smoke-model
+          curl -fL --retry 3 --retry-all-errors --continue-at - -o smoke-model/gemma-4-E4B-it.litertlm \
+            https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm
+
+      - name: local_llm_smoke (on-device streaming regression)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo run --example local_llm_smoke --features litert -- ${{ github.workspace }}/smoke-model/gemma-4-E4B-it.litertlm
+
+      # ── Smoke 2: hybrid cloud tier. The zai key comes from the compiled
+      #    kawai-vault constants (cargo git dep — authenticated via the PAT
+      #    rewrite above), so no extra secrets. Data goes to /tmp.
+      #    remote_smoke runs in linux-smokes — the OS-independent smokes are
+      #    partitioned across the two jobs so neither carries them all.
+      - name: draft_smoke (cloud → docx artifact + receipt)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo run --example draft_smoke --features litert
+
+      # ── Smoke 3b: planner quality. Cloud-only — no on-device model. Runs
+      #    the production supervisor planner (build_supervisor_registry +
+      #    plan_task) for a few multi-step goals and validates each returned
+      #    TaskPlan structurally (steps, tool names, shape).
+      - name: planner_smoke (supervisor planner quality)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+          KAWAI_BINANCE_REST_BASE: https://data-api.binance.vision
+          # NEVER sync the tool catalog from CI (syncs-quota drain): the
+          # planner reads the cached replica above; a cache miss degrades to
+          # core tools, which this smoke tolerates (structural validation).
+          KAWAI_TOOL_CATALOG_OFFLINE: "1"
+          # Dump up to 8k chars of any off-protocol planner reply — a
+          # recurring protocol drift (2026-10-25, 2026-10-26) is otherwise
+          # undebuggable from the 160-char excerpt alone.
+          KAWAI_PLANNER_DEBUG: "1"
+          # Dedicated smoke account (NOT a personal account) — the smoke
+          # signs in at runtime, which arms the gateway-*/candidates: GLM
+          # quality + capacity via kawai-server instead of the free-tier
+          # openrouter fallback whose weak model goes off-protocol mid-plan
+          # and rate-limits under repair rounds (2026-11-12 planner_smoke
+          # failures). Rotate only if the account is compromised.
+          KAWAI_SMOKE_EMAIL: ${{ secrets.KAWAI_SMOKE_EMAIL }}
+          KAWAI_SMOKE_PASSWORD: ${{ secrets.KAWAI_SMOKE_PASSWORD }}
+        run: cargo run --example planner_smoke --features litert,binance
+
+      
+
+      # ── Smoke (offline): analytics agent tools — csv + the xlsx bridge
+      #    (typed conversion, sidecar cache) through the office store.
+      #    No network, no model. (binance_smoke runs in linux-smokes.)
+      - name: analytics_smoke (data_schema/data_query + xlsx bridge)
+        run: cargo run --example analytics_smoke
+        working-directory: src-tauri
+
+      # ── media-edit: the FFmpeg seam compiles on macOS against the staged
+      #    Homebrew closure (the same rewrite the release bundle ships in
+      #    Contents/Frameworks). Last step on purpose: the staging exports
+      #    RUSTFLAGS with a link-time rpath for the @rpath dependencies, and
+      #    nothing after it should inherit that.
+      - name: Provision FFmpeg (media-edit)
+        run: |
+          set -euo pipefail
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          bash scripts/ffmpeg/stage-runtime.sh >> "$GITHUB_ENV"
+
+      - name: cargo check (media-edit)
+        working-directory: src-tauri
+        run: cargo check --features media-edit
+
+  # Hosted-runner reclaims can kill a long job mid-run (~47min in, "The
+  # runner has received a shutdown signal" — community discussion 209375;
+  # not a concurrency cancel and not a test failure). This job inspects the
+  # failed jobs' logs and retries ONLY when the infra-kill signature is
+  # present. A genuine test failure reruns NOTHING and stays red immediately.
+  auto-rerun:
+    needs: [macos-smoke]
+    # cancelled() is required: a runner-shutdown kill concludes the run
+    # "cancelled", not "failure".
+    if: (failure() || cancelled()) && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun only runner-shutdown kills
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          infra_killed=0
+          for job_id in $(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest" \
+              --jq '.jobs[] | select(.conclusion == "failure") | .id'); do
+            if gh api "repos/$REPO/actions/jobs/$job_id/logs" 2>/dev/null \
+               | grep -qi "runner has received a shutdown signal"; then
+              echo "job $job_id: infra kill (runner shutdown)"
+              infra_killed=1
+            else
+              echo "job $job_id: real failure — not retrying"
+            fi
+          done
+          if [ "$infra_killed" = "1" ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          else
+            echo "All failures are real; staying red."
+          fi

@@ -718,7 +718,8 @@ Packaging: `media-edit` sekarang masuk `release-desktop` (desktop saja).
 membundel closure dylib yang sudah di-rewrite ke `Contents/Frameworks`
 (resolve lewat `@executable_path/../Frameworks`), Linux menaruh objek runtime di
 `/usr/lib` (deb + AppImage), Windows menaruh DLL sebagai resource di samping
-exe. `macos-smoke` (ci) dan `windows-smoke` (nightly) kini juga mengompilasi
+exe. `macos-smoke` (own workflow) dan `windows-smoke` (nightly) kini juga
+mengompilasi
 `--features media-edit`, jadi ketiga platform punya gate compile sebelum
 release.
 
@@ -832,6 +833,6 @@ Kriteria "desktop jalan" untuk slice 1:
     exe), dan import archive MinGW `lib<name>.dll.a` disalin sebagai
     `<name>.lib` (nama yang dicari `link.exe`).
   Gate compile: `cargo check --features media-edit` di `linux-check` (ci),
-  `macos-smoke` (ci) dan `windows-smoke` (nightly); `media_edit_smoke` di
+  `macos-smoke` (own workflow) dan `windows-smoke` (nightly); `media_edit_smoke` di
   `media-smoke`. Bundling sebenarnya hanya bisa diverifikasi oleh run release
   pertama (resume retry tersedia).

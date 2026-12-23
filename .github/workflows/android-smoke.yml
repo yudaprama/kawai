@@ -174,7 +174,7 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       # Same recipe as release-android's build job. JAVA_HOME 17 for bazel,
-      # same as macos-smoke's desktop build. `--config=android_arm64` is a
+      # same as macos-smoke.yml's desktop build. `--config=android_arm64` is a
       # cross-compile config, so this works on any macOS host arch.
       - name: Build litert-lm for Android (arm64)
         run: |

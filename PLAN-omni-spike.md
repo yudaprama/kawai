@@ -38,7 +38,7 @@ overrides it (learned 2026-12-20: a capped local build still pushed load to 20
 and was aborted mid-run). The spike therefore runs ENTIRELY on the runner:
 `omni-spike.yml` (manual `workflow_dispatch` — the `android-smoke.yml`
 precedent for heavy one-off work) bazel-builds `//omni:omni_runner` on
-macos-26 against the repo-wide bazel cache (same key family as `macos-smoke`,
+macos-26 against the repo-wide bazel cache (same key family as `macos-smoke.yml`,
 so only the omni targets compile on top of the cached litert graph), downloads
 the ungated model, runs the measurement matrix, and prints RTF / peak RSS /
 transcripts in the step summary plus a results artifact; `otool -L` of the
