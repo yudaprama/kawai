@@ -429,3 +429,29 @@
 		}
 	}
 }
+
+/* ---- command line (shell) ---- */
+
+.tv-cmd {
+	display: flex;
+	gap: 7px;
+	font-family: var(--tv-mono, var(--font-mono, ui-monospace, monospace));
+	font-size: 11.5px;
+	line-height: 1.5;
+}
+
+.tv-cmd-prompt {
+	flex: none;
+	color: var(--tv-accent, var(--primary));
+	user-select: none;
+}
+
+.tv-cmd-text {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tv-cmd-env {
+	color: var(--tv-faint, var(--muted-foreground));
+}

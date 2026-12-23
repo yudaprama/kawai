@@ -16,11 +16,20 @@ export type CodeRunEvent =
   | { type: "round"; index: number; maxRounds: number }
   | { type: "textDelta"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "toolCall"; id: string; tool: string; args: string }
+  | { type: "toolCall"; id: string; tool: string; args: string; intent?: string | null }
   | { type: "toolResult"; id: string; tool: string; ok: boolean; elapsedMs: number; output: string }
   | { type: "answer"; text: string }
   | { type: "compacted"; summarized: number }
-  | { type: "finished"; stopReason: string; rounds: number; toolCalls: number; files: string[]; elapsedMs: number }
+  | {
+      type: "finished";
+      stopReason: string;
+      rounds: number;
+      toolCalls: number;
+      files: string[];
+      elapsedMs: number;
+      inputTokens: number;
+      outputTokens: number;
+    }
   | { type: "error"; message: string };
 
 /** Internal actions the page dispatches besides the wire events: the transport
@@ -31,6 +40,8 @@ export interface CodeToolEntry {
   id: string;
   tool: string;
   args: string;
+  /** Optional 2–6-word label the model gave the call (card title). */
+  intent?: string;
   state: "running" | "completed" | "failed";
   ok?: boolean;
   elapsedMs?: number;
@@ -43,6 +54,8 @@ export interface CodeRunSummary {
   toolCalls: number;
   files: string[];
   elapsedMs: number;
+  inputTokens: number;
+  outputTokens: number;
 }
 
 export interface CodeRunState {
@@ -109,7 +122,14 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
     case "toolCall": {
       // The reply turned out to be a call — any pre-marker prose goes with
       // the round; the cards carry the substance.
-      const entry: CodeToolEntry = { id: action.id, tool: action.tool, args: action.args, state: "running" };
+      const intent = action.intent?.trim();
+      const entry: CodeToolEntry = {
+        id: action.id,
+        tool: action.tool,
+        args: action.args,
+        ...(intent ? { intent } : {}),
+        state: "running",
+      };
       const existing = state.tools.findIndex((t) => t.id === action.id);
       const tools = [...state.tools];
       if (existing >= 0) {
@@ -121,10 +141,12 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
     }
     case "toolResult": {
       const idx = state.tools.findIndex((t) => t.id === action.id);
+      const prior = idx >= 0 ? state.tools[idx] : undefined;
       const updated: CodeToolEntry = {
         id: action.id,
         tool: action.tool,
-        args: idx >= 0 ? state.tools[idx].args : "",
+        args: prior?.args ?? "",
+        ...(prior?.intent ? { intent: prior.intent } : {}),
         state: action.ok ? "completed" : "failed",
         ok: action.ok,
         elapsedMs: action.elapsedMs,
@@ -154,6 +176,8 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
           toolCalls: action.toolCalls,
           files: action.files,
           elapsedMs: action.elapsedMs,
+          inputTokens: action.inputTokens ?? 0,
+          outputTokens: action.outputTokens ?? 0,
         },
       };
     case "error":
@@ -192,6 +216,8 @@ export interface CodeRunToolRecord {
   ok: boolean;
   elapsedMs: number;
   output: string;
+  /** Optional call intent. Older persisted turns lack the field. */
+  intent?: string;
 }
 
 /** Mirrors `logic::code_run::ChangedFileInfo` (created decides the revert mode). */
@@ -212,6 +238,12 @@ export interface CodeRunTurn {
   /** The last round's provider reasoning preview (cloud tier). Older
    *  persisted turns lack the field — absent reads as no thinking. */
   thinking?: string;
+  /** Provider-reported token usage over the turn's model calls. Older
+   *  persisted turns lack the field — absent reads as zero. */
+  inputTokens?: number;
+  outputTokens?: number;
+  /** Wall-clock turn duration. Older persisted turns lack the field. */
+  elapsedMs?: number;
 }
 
 /** Mirrors `logic::code_run::CodeRunSnapshot` — the newest persisted run for a workspace. */
@@ -219,6 +251,26 @@ export interface CodeRunSnapshot {
   runId: string;
   workspaceRoot: string;
   turns: CodeRunTurn[];
+  /** Journaled idle recap for the current turn count, when one was generated. */
+  recap?: string | null;
+}
+
+/** Compact token count (`71K`, `1.2K`, `842`) for the turn-stats footer. */
+export function formatTokenCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}K`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/** Turn duration (`14.9s`, `1m 04s`) for the turn-stats footer. */
+export function formatTurnDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSec = Math.round(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
 /** The settled outcome of a PERSISTED turn, derived the same way the live

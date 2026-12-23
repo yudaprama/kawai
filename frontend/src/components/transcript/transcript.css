@@ -296,3 +296,31 @@
 		display: none;
 	}
 }
+
+/* ---- turn stats & idle recap (omp footer / recap rows) ---- */
+
+.tr-stats {
+	color: var(--tr-faint);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	user-select: none;
+}
+
+.tr-recap {
+	color: var(--muted-foreground);
+	font-size: 12.5px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.tr-recap-mark {
+	color: var(--tr-faint);
+}
+
+.tr-recap-label {
+	color: var(--tr-faint);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+}

@@ -959,7 +959,10 @@
     "restoreConfirm": "Yakin?",
     "restoreFailed": "Restore gagal",
     "transcriptEmpty": "Jelaskan tugasnya di bawah — langkah, laporan tool, dan jawaban akan muncul di sini.",
-    "showEarlier": "Tampilkan {{count}} sebelumnya"
+    "showEarlier": "Tampilkan {{count}} sebelumnya",
+    "turnStats": "{{time}} · {{tokens}} tok giliran ini",
+    "turnStatsTimeOnly": "{{time}} giliran ini",
+    "recap": "ringkasan"
   },
   "analytics": {
     "deleteSourceAria": "Hapus sumber {{name}}",

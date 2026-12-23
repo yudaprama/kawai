@@ -638,6 +638,8 @@ pub mod code_git;
 // loop — model → tool call → result → repeat over the coder's workspace-bound
 // toolset. Needs the shared fence parser (`kawai-agent/litert`).
 #[cfg(all(feature = "code", feature = "litert"))]
+pub mod code_context;
+#[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_run;
 #[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_subagent;

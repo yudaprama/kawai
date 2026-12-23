@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::code_run::{CodeModel, LoopLimits, render_system, run_loop};
+use super::code_run::{CodeModel, LoopLimits, ModelReply, render_system, run_loop};
 
 /// Cap on the unified diff carried in the tool result. The loop caps the
 /// result again when feeding it back; this keeps the envelope itself bounded.
@@ -201,14 +201,14 @@ mod tests {
 			_task: &'a str,
 			_on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
 			_on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-		) -> Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>> {
+		) -> Pin<Box<dyn std::future::Future<Output = Result<ModelReply, String>> + Send + 'a>> {
 			let reply = self
 				.replies
 				.lock()
 				.unwrap()
 				.pop_front()
 				.unwrap_or_else(|| Err("script exhausted".to_string()));
-			Box::pin(async move { reply })
+			Box::pin(async move { reply.map(ModelReply::from) })
 		}
 	}
 

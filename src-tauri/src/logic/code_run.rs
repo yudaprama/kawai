@@ -97,9 +97,18 @@ Rules:
 - You MAY emit SEVERAL ```tool blocks in ONE reply to batch independent calls — but only tools that merely READ (code_read, code_outline, code_grep, code_glob, code_ast_grep) may be batched. A reply containing a write call (code_edit, code_write, code_ast_edit, code_shell) must carry exactly that one call.
 - The results arrive as \"STEPS SO FAR\"; then decide the next move.
 - `args` must match the tool's argument schema. A malformed call costs a round — read the error and fix the call.
+- Intent: every call should carry `\"intent\"` inside `args` — a capitalized 2–6-word present-participle label of what the call is doing (e.g. \"Reading model role settings\", \"Running type check\"). It is shown on the tool card, not passed to the tool.
+- Direct entry: when the request names a file, read it first. When it names a symbol or command, search for that symbol or run that command directly — do not spend a turn on exploratory `ls`, `find`, or broad repo scans.
+- Single-pass edits: batch every known edit, including tests that assert a value or symbol you changed, into one call. Never re-read or grep a file just to confirm an edit.
 - Every file you edit must have been read in this conversation first.
-- `code_shell` runs real commands in the workspace root (bounded timeout, capped output). Claim only what you actually ran: verify edited code by compiling or testing it through `code_shell` when one exists for the change, and never report a pass you did not observe.
-- When the goal is finished (or cannot proceed), reply with a short final answer in prose and NO fenced block. That ends the run.";
+
+<critical>
+- NEVER use `code_shell` (sed -i, patch, python, `cat >`) to edit project files — use `code_edit`/`code_write` so the user can review and undo every diff.
+- When the change has a check (typecheck, compile, lint, tests), verify it through `code_shell` and claim only what you actually observed. Never report a pass you did not see.
+- NEVER `grep`/`glob` for `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or similar context files — they are already in your context; others are noise.
+</critical>
+
+When the goal is finished (or cannot proceed), reply with a short final answer in prose and NO fenced block. That ends the run.";
 
 /// Per-run placeholders for the transcript header.
 const GOAL_HEADER: &str = "GOAL:\n";
@@ -180,11 +189,14 @@ pub enum CodeRunEvent {
     /// retained tail, throttled to at most one per 800 ms plus a final
     /// flush when content starts. Cleared when the next round opens.
     Thinking { text: String },
-    /// The model called one tool (the run dispatches it next).
+    /// The model called one tool (the run dispatches it next). `intent` is the
+    /// optional 2–6-word label the call carried, lifted out of `args` before
+    /// dispatch so card chrome can title the step without parsing JSON.
     ToolCall {
         id: String,
         tool: String,
         args: String,
+        intent: Option<String>,
     },
     /// The tool finished. `ok` is the tool's own success flag; an error is
     /// still fed back to the model as content (error-as-reply), never fatal.
@@ -201,13 +213,17 @@ pub enum CodeRunEvent {
     /// inside its budget (`summarized` = number of steps folded).
     Compacted { summarized: usize },
     /// Terminal success. `stop_reason`: `answered` | `maxRounds` |
-    /// `timeBudget` | `cancelled`.
+    /// `timeBudget` | `cancelled`. `input_tokens`/`output_tokens` are the
+    /// provider-reported usage summed over the turn's model calls (zeros on
+    /// the on-device tier or when a provider reports none).
     Finished {
         stop_reason: String,
         rounds: usize,
         tool_calls: usize,
         files: Vec<String>,
         elapsed_ms: u64,
+        input_tokens: u64,
+        output_tokens: u64,
     },
     /// Terminal failure (no model reachable, model call failed).
     Error { message: String },
@@ -223,6 +239,10 @@ pub struct CodeRunToolRecord {
     pub ok: bool,
     pub elapsed_ms: u64,
     pub output: String,
+    /// Optional call intent (lifted out of args). Older persisted turns lack
+    /// the field — absent reads as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 /// One workspace path a turn touched, with the created flag that decides
@@ -250,19 +270,50 @@ pub struct CodeRunTurn {
     /// persisted turns deserialize with `None` — the field postdates them.
     #[serde(default)]
     pub thinking: Option<String>,
+    /// Provider-reported token usage over the turn's model calls. Older
+    /// persisted turns deserialize as zero.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    /// Wall-clock duration of the turn. Older persisted turns deserialize
+    /// as zero (the stats row hides the time when it is unknown).
+    #[serde(default)]
+    pub elapsed_ms: u64,
 }
 
 /// `code_get_latest_run` payload: the newest persisted run for a workspace.
+/// `recap` is the journaled idle recap for the CURRENT number of turns (a
+/// recap of an older turn count is stale and not returned).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeRunSnapshot {
     pub run_id: String,
     pub workspace_root: String,
     pub turns: Vec<CodeRunTurn>,
+    #[serde(default)]
+    pub recap: Option<String>,
 }
 
 /// The loop's only model seam: one stateless completion per round. The
 /// production impl is [`RemoteCodeModel`]; tests script the replies.
+/// One model reply plus the provider-reported usage for that call. On-device
+/// completions report zero tokens (the local engine is unmetered).
+#[derive(Debug, Clone)]
+pub struct ModelReply {
+    pub text: String,
+    pub usage: remote_llm::RemoteUsage,
+}
+
+impl From<String> for ModelReply {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            usage: remote_llm::RemoteUsage::default(),
+        }
+    }
+}
+
 /// `on_delta` receives the reply's text chunks as they stream — the loop
 /// forwards them as `TextDelta` events through [`ProseDeltaFilter`].
 /// `on_thinking` receives the provider's reasoning preview (trailing slice,
@@ -275,7 +326,7 @@ pub trait CodeModel: Send + Sync {
         task: &'a str,
         on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
         on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>>;
 }
 
 /// The shared one-shot reason seam, bound to this run's user + conversation
@@ -304,11 +355,11 @@ impl CodeModel for RemoteCodeModel {
         task: &'a str,
         on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
         on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>> {
         let user_id = self.user_id.clone();
         let conversation_id = self.conversation_id.clone();
         Box::pin(async move {
-            remote_llm::reason::reason_in_recovered_stream(
+            remote_llm::reason::reason_in_recovered_stream_usage(
                 system,
                 task,
                 AGENT_ROLE,
@@ -318,6 +369,7 @@ impl CodeModel for RemoteCodeModel {
                 on_thinking,
             )
             .await
+            .map(|(text, usage)| ModelReply { text, usage })
             .map_err(|e| e.to_string())
         })
     }
@@ -392,6 +444,11 @@ pub(crate) struct LoopOutcome {
     /// model produced no reasoning (or the provider has no reasoning
     /// channel).
     thinking: Option<String>,
+    /// Provider-reported token usage summed over every model call of the
+    /// turn (round calls + compaction summarizer). Zeros on the on-device
+    /// tier and when a provider reports none.
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
 }
 
 /// Workspace paths a code tool's envelope touched: `code_edit` lists them in
@@ -544,7 +601,7 @@ async fn compact<M: CodeModel>(
     model: &M,
     steps: &[StepRecord],
     limits: &LoopLimits,
-) -> Result<String, String> {
+) -> Result<(String, remote_llm::RemoteUsage), String> {
     let mut body = String::new();
     for (i, step) in steps.iter().enumerate() {
         body.push_str(&step.render_full(i + 1, limits.result_chars));
@@ -554,12 +611,12 @@ async fn compact<M: CodeModel>(
     match tokio::time::timeout(limits.round_timeout, model.complete(SUMMARIZER_SYSTEM, &task, None, None))
         .await
     {
-        Ok(Ok(text)) => {
-            let text = kawai_agent::strip_markers(&text).trim().to_string();
+        Ok(Ok(reply)) => {
+            let text = kawai_agent::strip_markers(&reply.text).trim().to_string();
             if text.is_empty() {
                 Err("summarizer returned nothing".to_string())
             } else {
-                Ok(cap_text(&text, SUMMARY_MAX_CHARS))
+                Ok((cap_text(&text, SUMMARY_MAX_CHARS), reply.usage))
             }
         }
         Ok(Err(message)) => Err(message),
@@ -639,8 +696,9 @@ fn byte_of_char(s: &str, n: usize) -> usize {
 }
 
 /// The stable system prompt for one run: the coder persona, the workspace
-/// fact, the tool-call protocol and the tool manifest. Stable across every
-/// round of the run, so the prompt prefix is cache-friendly.
+/// fact, the tool-call protocol, the bounded project context (rule files +
+/// workspace tree) and the tool manifest. Stable across every round of the
+/// run, so the prompt prefix is cache-friendly.
 pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> String {
     let persona = code_tools::agent::definition().persona.trim();
     let mut out = String::new();
@@ -652,7 +710,13 @@ pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> Stri
          anything outside is refused.\n\n",
     );
     out.push_str(PROTOCOL);
-    out.push_str("\n\n## Tools\n");
+    out.push_str("\n\n");
+    let context = super::code_context::render_project_context(root);
+    if !context.is_empty() {
+        out.push_str(&context);
+        out.push('\n');
+    }
+    out.push_str("## Tools\n");
     for def in definitions {
         let schema = serde_json::to_string(&def.parameters).unwrap_or_else(|_| "{}".to_string());
         out.push_str(&format!(
@@ -662,6 +726,19 @@ pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> Stri
         ));
     }
     out
+}
+
+/// Lift the optional `intent` label out of a call's args before dispatch:
+/// tools see only their schema fields and persisted args stay clean. Bounded
+/// so a runaway string never bloats an event or a stored turn.
+fn take_intent(args: &mut serde_json::Value) -> Option<String> {
+    let map = args.as_object_mut()?;
+    let raw = map.remove("intent")?;
+    let text = raw.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(cap_text(text, 120))
 }
 
 /// One tool execution with its wall-clock time, shared by the sequential and
@@ -696,6 +773,8 @@ pub(crate) async fn run_loop<M: CodeModel>(
     let mut tool_records: Vec<CodeRunToolRecord> = Vec::new();
     let mut rounds = 0usize;
     let mut tool_calls = 0usize;
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
     // steps.len() at the last FAILED compaction attempt — no retry until a
     // new step arrives, so a dead summarizer costs one call, not one per round.
     let mut compact_block_at: Option<usize> = None;
@@ -719,7 +798,9 @@ pub(crate) async fn run_loop<M: CodeModel>(
         });
         if let Some(fold) = fold {
             match compact(model, &contiguous[..fold], &limits).await {
-                Ok(summary) => {
+                Ok((summary, usage)) => {
+                    input_tokens += usage.input_tokens;
+                    output_tokens += usage.output_tokens;
                     steps.drain(0..fold);
                     steps.push_front(StepRecord::Summary { text: summary });
                     compact_block_at = None;
@@ -794,6 +875,8 @@ pub(crate) async fn run_loop<M: CodeModel>(
                         limits.round_timeout.as_secs()
                     )),
                     thinking: last_thinking(),
+                    input_tokens,
+                    output_tokens,
                 };
             }
             Ok(Err(message)) => {
@@ -807,9 +890,15 @@ pub(crate) async fn run_loop<M: CodeModel>(
                     answer: None,
                     error: Some(message),
                     thinking: last_thinking(),
+                    input_tokens,
+                    output_tokens,
                 };
             }
-            Ok(Ok(text)) => text,
+            Ok(Ok(reply)) => {
+                input_tokens += reply.usage.input_tokens;
+                output_tokens += reply.usage.output_tokens;
+                reply.text
+            }
         };
 
         match kawai_agent::parse_tool_calls(&reply) {
@@ -826,6 +915,8 @@ pub(crate) async fn run_loop<M: CodeModel>(
                     answer: Some(text),
                     error: None,
                     thinking: last_thinking(),
+                    input_tokens,
+                    output_tokens,
                 };
             }
             Some(Err(detail)) => {
@@ -839,6 +930,16 @@ pub(crate) async fn run_loop<M: CodeModel>(
                 });
             }
             Some(Ok(calls)) => {
+                // Lift each call's optional `intent` label out of its args
+                // before the tool sees them; the label rides the events and
+                // the persisted tool record instead.
+                let calls: Vec<(String, serde_json::Value, Option<String>)> = calls
+                    .into_iter()
+                    .map(|(tool, mut args)| {
+                        let intent = take_intent(&mut args);
+                        (tool, args, intent)
+                    })
+                    .collect();
                 // Assign ids first so the UI can pair events; reads-only
                 // batches dispatch concurrently, everything else in order.
                 let mut ids = Vec::with_capacity(calls.len());
@@ -848,35 +949,37 @@ pub(crate) async fn run_loop<M: CodeModel>(
                 }
                 let all_read_only = calls
                     .iter()
-                    .all(|(tool, _)| READ_ONLY_TOOLS.contains(&tool.as_str()));
+                    .all(|(tool, _, _)| READ_ONLY_TOOLS.contains(&tool.as_str()));
                 let parallel = all_read_only && calls.len() > 1;
                 if parallel {
-                    for ((tool, args), id) in calls.iter().zip(&ids) {
+                    for ((tool, args, intent), id) in calls.iter().zip(&ids) {
                         let _ = tx.send(CodeRunEvent::ToolCall {
                             id: id.clone(),
                             tool: tool.clone(),
                             args: args.to_string(),
+                            intent: intent.clone(),
                         });
                     }
                 }
                 let results: Vec<(u64, kawai_tools::ToolResult)> = if parallel {
-                    futures_util::future::join_all(calls.iter().map(|(tool, args)| {
+                    futures_util::future::join_all(calls.iter().map(|(tool, args, _)| {
                         timed_execute(toolset, tool, args.to_string())
                     }))
                     .await
                 } else {
                     let mut out = Vec::with_capacity(calls.len());
-                    for ((tool, args), id) in calls.iter().zip(&ids) {
+                    for ((tool, args, intent), id) in calls.iter().zip(&ids) {
                         let _ = tx.send(CodeRunEvent::ToolCall {
                             id: id.clone(),
                             tool: tool.clone(),
                             args: args.to_string(),
+                            intent: intent.clone(),
                         });
                         out.push(timed_execute(toolset, tool, args.to_string()).await);
                     }
                     out
                 };
-                for (((tool, args), id), (elapsed_ms, result)) in
+                for (((tool, args, intent), id), (elapsed_ms, result)) in
                     calls.iter().zip(&ids).zip(results)
                 {
                     let ok = result.is_success();
@@ -908,6 +1011,7 @@ pub(crate) async fn run_loop<M: CodeModel>(
                         ok,
                         elapsed_ms,
                         output: cap_text(&body, EVENT_OUTPUT_CHARS),
+                        intent: intent.clone(),
                     });
                     steps.push_back(StepRecord::Call {
                         tool: tool.clone(),
@@ -934,6 +1038,8 @@ pub(crate) async fn run_loop<M: CodeModel>(
         // The cancelled/maxRounds exit: `thinking_tail` lives inside the
         // round body, so no reasoning preview survives here.
         thinking: None,
+        input_tokens,
+        output_tokens,
     }
 }
 
@@ -1036,12 +1142,129 @@ pub async fn latest_run(
     let run_id: String = row.get(0).map_err(|e| format!("read run: {e}"))?;
     let workspace_root: String = row.get(1).map_err(|e| format!("read run: {e}"))?;
     let turns_json: String = row.get(2).map_err(|e| format!("read run: {e}"))?;
-    let turns = serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
+    let turns: Vec<CodeRunTurn> =
+        serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
+    let recap = load_recap(&conn, &run_id, turns.len() as i64).await.ok().flatten();
     Ok(Some(CodeRunSnapshot {
         run_id,
         workspace_root,
         turns,
+        recap,
     }))
+}
+
+/// The journaled idle recap for one `(run_id, turn_count)` pair, if any.
+async fn load_recap(
+    conn: &libsql::Connection,
+    run_id: &str,
+    turn_count: i64,
+) -> Result<Option<String>, String> {
+    let mut rows = conn
+        .query(
+            "SELECT recap FROM code_recaps WHERE run_id = ? AND turn_count = ?",
+            libsql::params![run_id, turn_count],
+        )
+        .await
+        .map_err(|e| format!("read recap: {e}"))?;
+    let Some(row) = rows.next().await.map_err(|e| format!("read recap: {e}"))? else {
+        return Ok(None);
+    };
+    let recap: String = row.get(0).map_err(|e| format!("read recap: {e}"))?;
+    Ok((!recap.trim().is_empty()).then_some(recap))
+}
+
+/// System prompt for the idle recap — omp's `recap-user.md` contract: under
+/// 40 words, 1–2 plain sentences, no markdown; goal + current task, then one
+/// next action.
+const RECAP_SYSTEM: &str = "\
+You write a terse recap for a user returning to a coding session. Reply with \
+ONLY the recap: under 40 words, 1–2 plain sentences, no markdown. Lead with the \
+overall goal and current task; then name one next action. Skip root-cause \
+narrative, fix internals, secondary to-dos and tangents.";
+
+/// Tauri-only op `code_recap`: generate the idle recap of the newest
+/// persisted turn for a workspace (the active one when `workspace_root` is
+/// None), journal it per (run_id, turn count) and return it. `Ok(None)` when
+/// there is no run to recap. The caller's idle timer decides WHEN to ask —
+/// this op only generates and journals.
+pub async fn recap(user_id: &str, workspace_root: Option<String>) -> Result<Option<String>, String> {
+    let root = match workspace_root {
+        Some(root) if !root.trim().is_empty() => root,
+        _ => code::active_workspace_root(user_id)
+            .await
+            .ok_or_else(|| "no workspace picked — pick a project folder in the Coding tab first".to_string())?,
+    };
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, turns FROM code_runs \
+             WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT 1",
+            libsql::params![root.as_str()],
+        )
+        .await
+        .map_err(|e| format!("read run: {e}"))?;
+    let Some(row) = rows.next().await.map_err(|e| format!("read run: {e}"))? else {
+        return Ok(None);
+    };
+    let run_id: String = row.get(0).map_err(|e| format!("read run: {e}"))?;
+    let turns_json: String = row.get(1).map_err(|e| format!("read run: {e}"))?;
+    let turns: Vec<CodeRunTurn> =
+        serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
+    let Some(turn) = turns.last() else {
+        return Ok(None);
+    };
+    let turn_count = turns.len() as i64;
+    if let Some(existing) = load_recap(&conn, &run_id, turn_count).await? {
+        return Ok(Some(existing));
+    }
+    let mut task = format!("<recap>\nOverall goal: {}\n", cap_text(&turn.goal, 400));
+    if let Some(answer) = &turn.answer {
+        task.push_str(&format!("Current task result: {}\n", cap_text(answer, 500)));
+    }
+    if let Some(error) = &turn.error {
+        task.push_str(&format!("Blocked by: {}\n", cap_text(error, 300)));
+    }
+    if !turn.changed_files.is_empty() {
+        let paths: Vec<&str> = turn.changed_files.iter().map(|f| f.path.as_str()).collect();
+        task.push_str(&format!("Files changed: {}\n", paths.join(", ")));
+    }
+    task.push_str("</recap>");
+    let text = remote_llm::reason::reason_in_recovered(
+        RECAP_SYSTEM,
+        &task,
+        "code-recap",
+        None,
+        Some(user_id.to_string()),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let recap = cap_text(kawai_agent::strip_markers(&text).trim(), 400);
+    if recap.trim().is_empty() {
+        return Ok(None);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    // One recap per run is live: the newest turn count wins, older rows for
+    // the same run are stale by construction.
+    conn.execute(
+        "DELETE FROM code_recaps WHERE run_id = ? AND turn_count < ?",
+        libsql::params![run_id.as_str(), turn_count],
+    )
+    .await
+    .map_err(|e| format!("save recap: {e}"))?;
+    conn.execute(
+        "INSERT INTO code_recaps (run_id, turn_count, recap, created_at) VALUES (?, ?, ?, ?) \
+         ON CONFLICT(run_id, turn_count) DO UPDATE SET recap = excluded.recap, \
+         created_at = excluded.created_at",
+        libsql::params![run_id, turn_count, recap.as_str(), now],
+    )
+    .await
+    .map_err(|e| format!("save recap: {e}"))?;
+    Ok(Some(recap))
 }
 
 /// Stream one coding run: resolve the active workspace at this edge, build
@@ -1177,6 +1400,9 @@ async fn run_stream_inner(
             tools: outcome.tools,
             changed_files: changed,
             thinking: outcome.thinking,
+            input_tokens: outcome.input_tokens,
+            output_tokens: outcome.output_tokens,
+            elapsed_ms,
         });
         if let Err(message) = save_run_turns(user_id, &active_run_id, &root, &history).await {
             tracing::warn!(component = "code_run", error = %message, "run history not saved");
@@ -1214,6 +1440,8 @@ async fn run_stream_inner(
                 files = outcome.files.len(),
                 answer_chars = outcome.answer.as_ref().map(|a| a.chars().count()).unwrap_or(0),
                 elapsed_ms,
+                input_tokens = outcome.input_tokens,
+                output_tokens = outcome.output_tokens,
                 "run finished"
             );
             let _ = tx.send(CodeRunEvent::Finished {
@@ -1222,6 +1450,8 @@ async fn run_stream_inner(
                 tool_calls: outcome.tool_calls,
                 files: outcome.files,
                 elapsed_ms,
+                input_tokens: outcome.input_tokens,
+                output_tokens: outcome.output_tokens,
             });
         }
     }
@@ -1258,12 +1488,12 @@ mod tests {
             task: &'a str,
             _on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
             _on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>> {
             self.tasks.lock().unwrap().push(task.to_string());
             let reply = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| {
                 Err("script exhausted: the loop asked for more rounds than scripted".to_string())
             });
-            Box::pin(async move { reply })
+            Box::pin(async move { reply.map(ModelReply::from) })
         }
     }
 
@@ -1289,7 +1519,7 @@ mod tests {
             _task: &'a str,
             on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
             _on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>> {
             let (deltas, reply) = self
                 .turns
                 .lock()
@@ -1302,7 +1532,7 @@ mod tests {
                         cb(delta);
                     }
                 }
-                reply
+                reply.map(ModelReply::from)
             })
         }
     }
@@ -1330,7 +1560,7 @@ mod tests {
             _task: &'a str,
             on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
             on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>> {
             let (thinking, deltas, reply) = self
                 .turns
                 .lock()
@@ -1348,7 +1578,47 @@ mod tests {
                         cb(delta);
                     }
                 }
-                reply
+                reply.map(ModelReply::from)
+            })
+        }
+    }
+
+    /// Usage-carrying scripted model: each reply is `(text, input, output)`
+    /// so the loop's per-turn tally can be pinned.
+    struct UsageScriptedModel {
+        replies: Mutex<VecDeque<Result<(String, u64, u64), String>>>,
+    }
+
+    impl UsageScriptedModel {
+        fn new(replies: Vec<Result<(String, u64, u64), String>>) -> Self {
+            Self {
+                replies: Mutex::new(replies.into()),
+            }
+        }
+    }
+
+    impl CodeModel for UsageScriptedModel {
+        fn complete<'a>(
+            &'a self,
+            _system: &'a str,
+            _task: &'a str,
+            _on_delta: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+            _on_thinking: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+        ) -> Pin<Box<dyn Future<Output = Result<ModelReply, String>> + Send + 'a>> {
+            let reply = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err("script exhausted".to_string()));
+            Box::pin(async move {
+                reply.map(|(text, input_tokens, output_tokens)| ModelReply {
+                    text,
+                    usage: remote_llm::RemoteUsage {
+                        input_tokens,
+                        output_tokens,
+                    },
+                })
             })
         }
     }
@@ -1405,6 +1675,33 @@ mod tests {
         let events = drain(&mut rx).await;
         assert!(events.iter().any(|e| matches!(e, CodeRunEvent::Answer { .. })));
         assert!(events.iter().any(|e| matches!(e, CodeRunEvent::Round { index: 1, .. })));
+    }
+
+    #[tokio::test]
+    async fn token_usage_tallies_across_rounds_into_the_outcome() {
+        let (_dir, toolset) = workspace();
+        let model = UsageScriptedModel::new(vec![
+            Ok((fence("code_glob", serde_json::json!({ "pattern": "*.txt" })), 120, 30)),
+            Ok(("Found hello.txt.".into(), 200, 40)),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "find the file",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        assert_eq!(outcome.rounds, 2);
+        // Both the tool-call round and the answering round are tallied.
+        assert_eq!(outcome.input_tokens, 320);
+        assert_eq!(outcome.output_tokens, 70);
+        let _ = drain(&mut rx).await;
     }
 
     #[tokio::test]
@@ -1652,6 +1949,8 @@ mod tests {
         let system = render_system(Path::new("/tmp/project"), toolset.get_tool_definitions());
         assert!(system.contains("/tmp/project"));
         assert!(system.contains("```tool"));
+        assert!(system.contains("<critical>"));
+        assert!(system.contains("intent"));
         for name in [
             "code_read",
             "code_outline",
@@ -1664,6 +1963,83 @@ mod tests {
         ] {
             assert!(system.contains(&format!("### {name}")), "missing {name}");
         }
+    }
+
+    #[test]
+    fn render_system_injects_project_context_and_workspace_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "Rule one: be terse.\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn x() {}\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("frontend")).unwrap();
+        std::fs::write(dir.path().join("frontend/AGENTS.md"), "Frontend rule.\n").unwrap();
+        let ws = code_tools::CodeWorkspace::new(dir.path().to_path_buf()).unwrap();
+        let toolset = code_tools::code_toolset(ws);
+        let system = render_system(dir.path(), toolset.get_tool_definitions());
+        assert!(system.contains("<project-context>"), "system: {system}");
+        assert!(system.contains("<file path=\"AGENTS.md\">"));
+        assert!(system.contains("Rule one: be terse."));
+        assert!(system.contains("<dir-context>"));
+        assert!(system.contains("frontend/AGENTS.md"));
+        assert!(system.contains("<workspace-tree>"));
+        assert!(system.contains("src/"));
+        assert!(system.contains("NEVER `grep`/`glob` for `AGENTS.md`"));
+    }
+
+    #[test]
+    fn project_context_caps_huge_rule_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = "x".repeat(50_000);
+        std::fs::write(dir.path().join("AGENTS.md"), &huge).unwrap();
+        std::fs::write(dir.path().join("CLAUDE.md"), "second rule\n").unwrap();
+        let context = super::super::code_context::render_project_context(dir.path());
+        assert!(context.contains("truncated:"), "context should note truncation");
+        assert!(
+            context.chars().count() < 20_000,
+            "context must stay bounded, got {} chars",
+            context.chars().count()
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_intent_is_lifted_from_args_into_events_and_records() {
+        let (_dir, toolset) = workspace();
+        let model = ScriptedModel::new(vec![
+            Ok(fence(
+                "code_read",
+                serde_json::json!({ "path": "hello.txt", "intent": "Reading greeting file" }),
+            )),
+            Ok("Done.".into()),
+        ]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_loop(
+            &model,
+            &toolset,
+            "system",
+            "",
+            "read greeting",
+            limits(),
+            &CancellationToken::new(),
+            &tx,
+        )
+        .await;
+        assert_eq!(outcome.stop_reason, "answered");
+        let events = drain(&mut rx).await;
+        let (args, intent) = events
+            .iter()
+            .find_map(|e| match e {
+                CodeRunEvent::ToolCall { tool, args, intent, .. } if tool == "code_read" => {
+                    Some((args.clone(), intent.clone()))
+                }
+                _ => None,
+            })
+            .expect("toolCall event");
+        assert_eq!(intent.as_deref(), Some("Reading greeting file"));
+        assert!(!args.contains("intent"), "intent must be stripped from args: {args}");
+        assert_eq!(outcome.tools.len(), 1);
+        assert_eq!(outcome.tools[0].intent.as_deref(), Some("Reading greeting file"));
+        assert!(!outcome.tools[0].args.contains("intent"));
+        assert!(!model.tasks()[1].contains("intent"), "transcript carries clean args");
     }
 
     #[tokio::test]
@@ -1960,9 +2336,13 @@ mod tests {
                 ok: true,
                 elapsed_ms: 5,
                 output: "{}".to_string(),
+                intent: None,
             }],
             changed_files: vec![ChangedFileInfo { path: "src/a.ts".into(), created: true }],
             thinking: None,
+            input_tokens: 0,
+            output_tokens: 0,
+            elapsed_ms: 0,
         };
         let turns: Vec<CodeRunTurn> = (0..40).map(|i| turn(&format!("goal {i}"), &format!("answer {i}"))).collect();
         let text = render_history(&turns, 1_000);

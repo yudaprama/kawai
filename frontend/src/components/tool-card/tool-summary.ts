@@ -5,7 +5,7 @@
  */
 
 import { isRecord } from "@/lib/utils";
-import { num, str } from "./util";
+import { normalizeWs, num, str, truncate } from "./util";
 
 export interface ToolSummary {
   path?: string;
@@ -56,6 +56,11 @@ export function summarizeToolArgs(name: string, args: unknown): ToolSummary | nu
     case "code_outline": {
       const path = anchorPath(args);
       return path == null ? null : { path, note: str(args.lang) ?? undefined };
+    }
+    case "code_shell": {
+      const command = str(args.command);
+      if (command == null) return null;
+      return { pattern: truncate(normalizeWs(command) || "…", 80) };
     }
     case "code_write":
     case "code_edit": {

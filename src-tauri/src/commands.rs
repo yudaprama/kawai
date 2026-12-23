@@ -3075,6 +3075,20 @@ pub async fn code_get_latest_run(
     logic::code_run::latest_run(&user_id, workspace_root).await
 }
 
+/// Authenticated RPC: generate (or return the journaled) idle recap of the
+/// newest persisted turn for a workspace — the Coding page's idle timer calls
+/// it once the user has stepped away. Tauri only (same deliberate
+/// two-wrappers break as `code_run`).
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_recap(
+    session: State<'_, Session>,
+    workspace_root: Option<String>,
+) -> Result<Option<String>, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_run::recap(&user_id, workspace_root).await
+}
+
 #[tauri::command]
 pub async fn codegraph_is_available() -> bool {
     logic::codegraph::codegraph_is_available().await

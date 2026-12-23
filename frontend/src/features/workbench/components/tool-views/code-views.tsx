@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@/components/shared/icon";
 import { Pill, SectionLabel } from "./atoms";
 import { fmtBytes, isRecord, toNum } from "./format";
@@ -62,6 +62,8 @@ interface CodeEntry {
 export function CodeReadView({ data }: { data: Record<string, unknown> }) {
   const path = typeof data.path === "string" ? data.path : "";
   const truncated = data.truncated === true;
+  // Declared before the early returns below (hooks run in a fixed order).
+  const [expanded, setExpanded] = useState(false);
 
   if (data.binary === true) {
     const bytes = toNum(data.bytes);
@@ -125,10 +127,13 @@ export function CodeReadView({ data }: { data: Record<string, unknown> }) {
     const count = toNum(entry.lines);
     if (start != null && count != null) elidedByStart.set(start, count);
   }
-  const shown = 500;
+  const preview = 12;
+  const collapsible = lines.length > preview + 1;
+  const shown = expanded ? 500 : preview;
+  const visibleLines = lines.slice(0, shown);
   const rows: ReactNode[] = [];
   let previous = 0;
-  for (const l of lines.slice(0, shown)) {
+  for (const l of visibleLines) {
     if (l.n > previous + 1) {
       const gap = elidedByStart.get(previous + 1) ?? l.n - previous - 1;
       rows.push(
@@ -155,9 +160,26 @@ export function CodeReadView({ data }: { data: Record<string, unknown> }) {
         {summaryApplied && <Pill>summary</Pill>}
         {language && <Pill>{language}</Pill>}
       </div>
-      <div className={CODE_BLOCK} style={{ maxHeight: "24rem" }}>
+      <div className={CODE_BLOCK} style={{ maxHeight: expanded ? "24rem" : undefined }}>
         {rows}
       </div>
+      {collapsible && !expanded ? (
+        <button
+          className="text-muted-foreground hover:text-foreground self-start font-mono text-[10.5px] hover:underline"
+          onClick={() => setExpanded(true)}
+          type="button"
+        >
+          ⋯ {lines.length - preview} more lines
+        </button>
+      ) : collapsible ? (
+        <button
+          className="text-muted-foreground hover:text-foreground self-start font-mono text-[10.5px] hover:underline"
+          onClick={() => setExpanded(false)}
+          type="button"
+        >
+          collapse
+        </button>
+      ) : null}
       <MoreNote shown={shown} total={lines.length} noun="lines" />
     </div>
   );
@@ -715,30 +737,48 @@ export function CodeWriteView({ data }: { data: Record<string, unknown> }) {
 
 // ── code_shell ──────────────────────────────────────────────────────────────
 
-/** One output stream excerpt — the code_shell stdout/stderr block, collapsed
- *  to its first lines when the command was chatty. */
-function ShellStream({ label, text }: { label: string; text: string }) {
-  const shown = 12;
-  const lines = text.split("\n");
-  const visible = lines.slice(0, shown);
+/** ms → `10ms` / `1.2s` for the shell footer. */
+function fmtDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** One output stream excerpt — the code_shell stdout/stderr block, previewed
+ *  to its first lines and expandable in place (omp's Output affordance). */
+function ShellStream({ label, text, error }: { label: string; text: string; error?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = 12;
+  const lines = text.replace(/\n+$/, "").split("\n");
+  const collapsible = lines.length > preview + 1;
+  const visible = collapsible && !expanded ? lines.slice(0, preview) : lines;
   return (
     <div className="space-y-1">
       <SectionLabel>{label}</SectionLabel>
-      <div className={CODE_BLOCK + " max-h-48 px-3 py-2"}>
+      <div className={`${CODE_BLOCK} max-h-96 overflow-y-auto px-3 py-2`}>
         {visible.map((line, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: command output repeats identical text lines verbatim
-          <div key={`${i}:${line.slice(0, 40)}`} className="text-foreground whitespace-pre">
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: command output repeats identical text lines verbatim
+            key={`${i}:${line.slice(0, 40)}`}
+            className={error ? "text-destructive whitespace-pre" : "text-foreground whitespace-pre"}
+          >
             {line.length > 0 ? line : " "}
           </div>
         ))}
       </div>
-      <MoreNote shown={shown} total={lines.length} noun="lines" />
+      {collapsible && (
+        <button
+          className="text-muted-foreground hover:text-foreground self-start font-mono text-[10.5px] hover:underline"
+          onClick={() => setExpanded((v) => !v)}
+          type="button"
+        >
+          {expanded ? "collapse" : `⋯ ${lines.length - preview} more lines`}
+        </button>
+      )}
     </div>
   );
 }
 
-/** code_shell → the command, its exit code (or timeout badge) and the
- *  captured stdout/stderr excerpts. */
+/** code_shell → the command line, captured stdout/stderr excerpts (expandable
+ *  previews, truncation notice) and a status/time footer. */
 export function CodeShellView({ data }: { data: Record<string, unknown> }) {
   const command = typeof data.command === "string" ? data.command : "";
   if (command === "") return null;
@@ -751,25 +791,23 @@ export function CodeShellView({ data }: { data: Record<string, unknown> }) {
   const durationMs = toNum(data.durationMs);
   return (
     <div className="space-y-2">
-      <div className="bg-card flex items-center gap-3 rounded-lg border px-3 py-2">
-        <Icon className={ok ? "text-success size-5 shrink-0" : "text-destructive size-5 shrink-0"} name="terminal" />
-        <code className="text-foreground min-w-0 flex-1 truncate font-mono text-xs" title={command}>
-          {command}
-        </code>
-        {timedOut ? (
-          <Pill tone="down">timeout</Pill>
-        ) : (
-          exitCode != null && <Pill tone={exitCode === 0 ? "neutral" : "down"}>exit {exitCode}</Pill>
-        )}
-        {durationMs != null && (
-          <span className="text-muted-foreground shrink-0 font-mono text-[0.625rem]">
-            {(durationMs / 1000).toFixed(1)}s
-          </span>
-        )}
+      <div className="tv-cmd bg-card rounded-lg border px-3 py-2">
+        <span className="tv-cmd-prompt">$</span>
+        <span className="tv-cmd-text text-xs">{command}</span>
       </div>
       {stdout !== "" && <ShellStream label="stdout" text={stdout} />}
-      {stderr !== "" && <ShellStream label="stderr" text={stderr} />}
-      {truncated && <SectionLabel>output truncated</SectionLabel>}
+      {stderr !== "" && <ShellStream error label="stderr" text={stderr} />}
+      <div className="text-muted-foreground flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+        {timedOut ? (
+          <Pill tone="down">timeout</Pill>
+        ) : exitCode != null ? (
+          <Pill tone={exitCode === 0 ? "neutral" : "down"}>exit {exitCode}</Pill>
+        ) : (
+          <Pill tone={ok ? "neutral" : "down"}>{ok ? "ok" : "failed"}</Pill>
+        )}
+        {durationMs != null && <span>{fmtDuration(durationMs)}</span>}
+        {truncated && <span className="text-warning">output truncated</span>}
+      </div>
     </div>
   );
 }

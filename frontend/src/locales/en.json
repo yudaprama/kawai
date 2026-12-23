@@ -959,7 +959,10 @@
     "restoreConfirm": "Confirm?",
     "restoreFailed": "Restore failed",
     "transcriptEmpty": "Describe a task below — the run's steps, tool reports and answer land here.",
-    "showEarlier": "Show {{count}} earlier"
+    "showEarlier": "Show {{count}} earlier",
+    "turnStats": "{{time}} · {{tokens}} tok this turn",
+    "turnStatsTimeOnly": "{{time}} this turn",
+    "recap": "recap"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

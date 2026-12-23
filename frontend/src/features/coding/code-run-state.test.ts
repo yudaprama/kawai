@@ -3,6 +3,8 @@ import {
   codeRunReducer,
   codeRunOutcome,
   codeTurnOutcome,
+  formatTokenCount,
+  formatTurnDuration,
   initialCodeRunState,
   type CodeRunAction,
   type CodeRunState,
@@ -147,6 +149,8 @@ describe("codeRunReducer", () => {
         toolCalls: 1,
         files: ["a.ts"],
         elapsedMs: 1500,
+        inputTokens: 1200,
+        outputTokens: 300,
       },
     ]);
     expect(state.summary).toEqual({
@@ -155,6 +159,8 @@ describe("codeRunReducer", () => {
       toolCalls: 1,
       files: ["a.ts"],
       elapsedMs: 1500,
+      inputTokens: 1200,
+      outputTokens: 300,
     });
     expect(state.done).toBe(true);
   });
@@ -276,5 +282,37 @@ describe("thinking preview (cloud reasoning)", () => {
       { type: "round", index: 2, maxRounds: 6 },
     ]);
     expect(s.thinking).toBe("");
+  });
+});
+
+describe("turn stats formatting", () => {
+  it("formats token counts compactly", () => {
+    expect(formatTokenCount(0)).toBe("0");
+    expect(formatTokenCount(842)).toBe("842");
+    expect(formatTokenCount(1200)).toBe("1.2K");
+    expect(formatTokenCount(71_400)).toBe("71K");
+    expect(formatTokenCount(2_400_000)).toBe("2.4M");
+  });
+
+  it("formats turn durations", () => {
+    expect(formatTurnDuration(520)).toBe("520ms");
+    expect(formatTurnDuration(14_900)).toBe("14.9s");
+    expect(formatTurnDuration(64_000)).toBe("1m 04s");
+  });
+});
+
+describe("tool intent", () => {
+  it("rides the toolCall and survives into the settled entry", () => {
+    const state = fold([
+      started(),
+      { type: "toolCall", id: "call-1", tool: "code_read", args: "{}", intent: "  read the config  " },
+      { type: "toolResult", id: "call-1", tool: "code_read", ok: true, elapsedMs: 3, output: "{}" },
+    ]);
+    expect(state.tools[0].intent).toBe("read the config");
+  });
+
+  it("an empty intent is dropped", () => {
+    const state = fold([started(), { type: "toolCall", id: "call-1", tool: "code_read", args: "{}", intent: "   " }]);
+    expect(state.tools[0].intent).toBeUndefined();
   });
 });

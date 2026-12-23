@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/shared/icon";
 import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
+import type { TranslationKey, TranslationParams } from "@/lib/i18n";
 import { call, errText } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform, runningInTauri } from "@/platform";
@@ -23,6 +24,8 @@ import {
   codeRunOutcome,
   codeRunReducer,
   codeTurnOutcome,
+  formatTokenCount,
+  formatTurnDuration,
   initialCodeRunState,
   type CodeRunAction,
   type CodeRunChangedFile,
@@ -147,6 +150,8 @@ export function CodingPage({ active }: { active: boolean }) {
   const runRef = useRef<CodeRunState>(run);
   const [outcome, setOutcome] = useState<CodeRunOutcome | null>(null);
   const [phase, setPhase] = useState<RunPhase>("idle");
+  /** Journaled idle recap of the current run's newest turn (omp's recap row). */
+  const [recap, setRecap] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const streamCtrl = useRef<StreamControl | null>(null);
   const stoppingRef = useRef(false);
@@ -222,6 +227,7 @@ export function CodingPage({ active }: { active: boolean }) {
       runIdRef.current = snap.runId;
       if (snap.turns.length > turnsBeforeRunRef.current) {
         setTurns(snap.turns.map(withId));
+        setRecap(snap.recap ?? null);
         setCurrentGoal(null);
         setOutcome(null);
         runRef.current = initialCodeRunState();
@@ -261,18 +267,54 @@ export function CodingPage({ active }: { active: boolean }) {
         if (cancelled) return;
         runIdRef.current = snap?.runId ?? null;
         setTurns(snap?.turns.map(withId) ?? []);
+        setRecap(snap?.recap ?? null);
         setCurrentGoal(null);
         setOutcome(null);
         runRef.current = initialCodeRunState();
         setRun(runRef.current);
       } catch {
-        if (!cancelled) setTurns([]);
+        if (!cancelled) {
+          setTurns([]);
+          setRecap(null);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [active, workspacePath]);
+
+  // Idle recap (omp's idle-maintenance): once the page has been quiet for a
+  // stretch after a settled turn, ask the backend for a terse recap of where
+  // the session stands. It is journaled per (run, turn count) backend-side,
+  // so a reload restores it without a model call; new activity resets the
+  // timer and drops the stale row.
+  const turnCount = turns.length;
+  // Typing is activity: it restarts the quiet window (biome can't know that
+  // `input` is read through the render closure on purpose).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: input resets the idle window
+  useEffect(() => {
+    if (!active || !runningInTauri || !workspacePath || phase !== "idle") return;
+    // A stopped run was never persisted, so a recap of the older stored turn
+    // would describe something other than what is on screen.
+    if (outcome?.kind === "stopped") return;
+    if (turnCount === 0 || recap) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || phaseRef.current !== "idle") return;
+      void call<string | null>("code_recap", { workspaceRoot: workspacePath })
+        .then((next) => {
+          if (!cancelled && next) setRecap(next);
+        })
+        .catch(() => {
+          // Best-effort: no recap row rather than an error banner.
+        });
+    }, RECAP_IDLE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [active, input, outcome, phase, recap, turnCount, workspacePath]);
 
   // Post-hoc review instead of a write gate: undo one rail row. `remove`
   // rides the code_write envelope's `stats.created` — a created file is
@@ -356,6 +398,7 @@ export function CodingPage({ active }: { active: boolean }) {
           args: record.args,
           elapsedMs: record.elapsedMs,
           id: `${turn.id}:t${i}`,
+          ...(record.intent ? { intent: record.intent } : {}),
           ok: record.ok,
           output: record.output,
           state: record.ok ? "completed" : "failed",
@@ -410,6 +453,8 @@ export function CodingPage({ active }: { active: boolean }) {
           ),
         );
       }
+      const stats = statsRow(`${turn.id}:stats`, turn.elapsedMs ?? 0, turn.inputTokens ?? 0, turn.outputTokens ?? 0, t);
+      if (stats) out.push(stats);
     }
 
     if (currentGoal) out.push({ content: currentGoal, id: "live:goal", kind: "user" });
@@ -457,15 +502,33 @@ export function CodingPage({ active }: { active: boolean }) {
     } else if (outcome?.kind === "stopped") {
       out.push(stopRow("live:outcome", "warn", t("coding.stopped")));
     }
+    if (run.summary) {
+      const stats = statsRow("live:stats", run.summary.elapsedMs, run.summary.inputTokens, run.summary.outputTokens, t);
+      if (stats) out.push(stats);
+    }
+    if (recap) {
+      out.push({
+        content: (
+          <div className="tr-recap">
+            <span className="tr-recap-mark">※</span> <span className="tr-recap-label">{t("coding.recap")}:</span>{" "}
+            {recap}
+          </div>
+        ),
+        id: "recap",
+        kind: "marker",
+      });
+    }
     return out;
   }, [
     currentGoal,
     outcome,
     persistedTools,
+    recap,
     run.answer,
     run.changedFiles,
     run.compactions,
     run.streamText,
+    run.summary,
     run.thinking,
     run.tools,
     t,
@@ -494,6 +557,7 @@ export function CodingPage({ active }: { active: boolean }) {
     if (!goal || phaseRef.current !== "idle" || !hasWorkspace) return;
     setInput("");
     setOutcome(null);
+    setRecap(null);
     setUndoError(null);
     stoppingRef.current = false;
     turnsBeforeRunRef.current = turns.length;
@@ -695,6 +759,34 @@ export function CodingPage({ active }: { active: boolean }) {
   );
 }
 
+/** omp's idle-recap default: wait 240 s of quiet before recapping. */
+const RECAP_IDLE_MS = 240_000;
+
+/** Per-turn stats footer row (`14.9s · 71K tok this turn`), omp's footer
+ *  line; hidden when neither duration nor usage is known. */
+function statsRow(
+  id: string,
+  elapsedMs: number,
+  inputTokens: number,
+  outputTokens: number,
+  t: (key: TranslationKey, params?: TranslationParams) => string,
+): TranscriptRow | null {
+  const totalTokens = inputTokens + outputTokens;
+  if (elapsedMs <= 0 && totalTokens <= 0) return null;
+  const time = elapsedMs > 0 ? formatTurnDuration(elapsedMs) : null;
+  const label =
+    time && totalTokens > 0
+      ? t("coding.turnStats", { time, tokens: formatTokenCount(totalTokens) })
+      : time
+        ? t("coding.turnStatsTimeOnly", { time })
+        : t("coding.turnStats", { time: "0ms", tokens: formatTokenCount(totalTokens) });
+  return {
+    content: <div className="tr-stats">{label}</div>,
+    id,
+    kind: "marker",
+  };
+}
+
 /** Stop/marker row: a status chip, optionally with the failure message. */
 function stopRow(id: string, tone: "err" | "warn", label: string, message?: string): TranscriptRow {
   return {
@@ -732,6 +824,7 @@ const CodeToolCard = memo(function CodeToolCard({ entry }: { entry: CodeToolEntr
       defaultOpen={entry.state !== "running"}
       error={entry.state === "failed"}
       hasResult={entry.state !== "running"}
+      intent={entry.intent}
       meta={entry.elapsedMs != null ? <Badge>{`${entry.elapsedMs} ms`}</Badge> : undefined}
       name={entry.tool}
       running={entry.state === "running"}
