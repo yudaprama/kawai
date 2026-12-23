@@ -46,19 +46,40 @@ function statusOf(running?: boolean, error?: boolean, hasResult?: boolean): Tool
   return "pending";
 }
 
-/** Summary slot: explicit prop, else the code-tier arg summary, else the
- *  compact JSON digest. */
+/** Summary slot: the model's call intent first (omp titles a tool box with
+ *  it), then the explicit prop, the code-tier arg summary, or the compact
+ *  JSON digest. */
 function SummaryView({
   args,
   argsText,
   name,
   summary,
+  intent,
 }: {
   args?: unknown;
   argsText?: string;
   name: string;
   summary?: ReactNode;
+  intent?: string;
 }): ReactNode {
+  const intentLabel = intent?.trim();
+  const rest = summaryContent(args, argsText, name, summary);
+  if (!intentLabel) return rest;
+  return (
+    <span className="tv-trunc">
+      <span className="tv-intent-label">{intentLabel}</span>
+      {rest != null && <span className="tv-faint"> · </span>}
+      {rest}
+    </span>
+  );
+}
+
+function summaryContent(
+  args: unknown,
+  argsText: string | undefined,
+  name: string,
+  summary: ReactNode | undefined,
+): ReactNode {
   if (summary != null) return <>{summary}</>;
   const parsed = args ?? parseArgsText(argsText);
   const derived = summarizeToolArgs(name, parsed);
@@ -125,14 +146,13 @@ export function ToolCard({
         )}
         <span className="tv-name">{name}</span>
         <span className="tv-sum">
-          <SummaryView args={args} argsText={argsText} name={name} summary={summary} />
+          <SummaryView args={args} argsText={argsText} intent={intent} name={name} summary={summary} />
           {meta}
         </span>
         <span aria-hidden="true" className="tv-chev" />
       </button>
       {open && (
         <div className="tv-body">
-          {intentLabel && <div className="tv-intent">{intentLabel}</div>}
           {argsLine && (
             <div className="tv-faint tv-trunc" title={argsLine}>
               {argsLine}

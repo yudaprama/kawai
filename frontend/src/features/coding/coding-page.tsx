@@ -9,6 +9,8 @@ import { Icon } from "@/components/shared/icon";
 import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
 import type { TranslationKey, TranslationParams } from "@/lib/i18n";
+import { RECAP_IDLE_MAX_SECONDS, RECAP_IDLE_MIN_SECONDS } from "./coding-settings";
+import { useCodingSettings } from "./use-coding-settings";
 import { call, errText } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform, runningInTauri } from "@/platform";
@@ -152,6 +154,9 @@ export function CodingPage({ active }: { active: boolean }) {
   const [phase, setPhase] = useState<RunPhase>("idle");
   /** Journaled idle recap of the current run's newest turn (omp's recap row). */
   const [recap, setRecap] = useState<string | null>(null);
+  // Device preferences for the idle recap (on/off + quiet window).
+  const { settings, update } = useCodingSettings();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const streamCtrl = useRef<StreamControl | null>(null);
   const stoppingRef = useRef(false);
@@ -298,7 +303,7 @@ export function CodingPage({ active }: { active: boolean }) {
     // A stopped run was never persisted, so a recap of the older stored turn
     // would describe something other than what is on screen.
     if (outcome?.kind === "stopped") return;
-    if (turnCount === 0 || recap) return;
+    if (!settings.recap || turnCount === 0 || recap) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       if (cancelled || phaseRef.current !== "idle") return;
@@ -309,12 +314,12 @@ export function CodingPage({ active }: { active: boolean }) {
         .catch(() => {
           // Best-effort: no recap row rather than an error banner.
         });
-    }, RECAP_IDLE_MS);
+    }, settings.recapIdleSeconds * 1000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active, input, outcome, phase, recap, turnCount, workspacePath]);
+  }, [active, input, outcome, phase, recap, settings, turnCount, workspacePath]);
 
   // Post-hoc review instead of a write gate: undo one rail row. `remove`
   // rides the code_write envelope's `stats.created` — a created file is
@@ -719,13 +724,56 @@ export function CodingPage({ active }: { active: boolean }) {
               <span className="truncate font-mono">{workspace?.active?.label}</span>
               {desktopPicker && <span aria-hidden="true">⌄</span>}
             </button>
-            {busy && (
-              <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                <Icon className="size-3.5 animate-spin" name="loader-circle" />
-                {t("coding.running")}
-              </span>
-            )}
+            <span className="flex items-center gap-1.5">
+              {busy && (
+                <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                  <Icon className="size-3.5 animate-spin" name="loader-circle" />
+                  {t("coding.running")}
+                </span>
+              )}
+              <Button
+                aria-expanded={settingsOpen}
+                aria-label={t("coding.settings")}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => setSettingsOpen((v) => !v)}
+                size="sm"
+                title={t("coding.settings")}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="settings" />
+              </Button>
+            </span>
           </div>
+          {settingsOpen && (
+            <div className="bg-card mx-auto mb-1.5 flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2 text-xs">
+              <label className="flex items-center gap-1.5">
+                <input
+                  checked={settings.recap}
+                  className="accent-primary size-3.5"
+                  onChange={(e) => update({ recap: e.target.checked })}
+                  type="checkbox"
+                />
+                {t("coding.recapEnabled")}
+              </label>
+              <span className={cn("flex items-center gap-1.5", !settings.recap && "opacity-50")}>
+                {t("coding.recapIdleSeconds")}
+                <Input
+                  aria-label={t("coding.recapIdleSeconds")}
+                  className="h-6 w-16 text-xs"
+                  defaultValue={settings.recapIdleSeconds}
+                  disabled={!settings.recap}
+                  key={settings.recapIdleSeconds}
+                  max={RECAP_IDLE_MAX_SECONDS}
+                  min={RECAP_IDLE_MIN_SECONDS}
+                  onBlur={(e) => update({ recapIdleSeconds: Number(e.target.value) })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  type="number"
+                />
+              </span>
+            </div>
+          )}
           <div className="mx-auto flex max-w-3xl items-end gap-2">
             <Textarea
               className="min-h-9 flex-1 resize-none"
@@ -758,9 +806,6 @@ export function CodingPage({ active }: { active: boolean }) {
     </div>
   );
 }
-
-/** omp's idle-recap default: wait 240 s of quiet before recapping. */
-const RECAP_IDLE_MS = 240_000;
 
 /** Per-turn stats footer row (`14.9s · 71K tok this turn`), omp's footer
  *  line; hidden when neither duration nor usage is known. */

@@ -145,6 +145,13 @@
 	color: var(--tv-faint);
 }
 
+/* The model's call intent in the header: the primary label ahead of the
+ * derived summary (omp's intent-titled tool box). */
+.tv-intent-label {
+	color: var(--tv-fg);
+	font-weight: 500;
+}
+
 .tv-partial {
 	margin: 0;
 	padding: 6px 10px;

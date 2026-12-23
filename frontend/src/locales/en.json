@@ -962,7 +962,10 @@
     "showEarlier": "Show {{count}} earlier",
     "turnStats": "{{time}} · {{tokens}} tok this turn",
     "turnStatsTimeOnly": "{{time}} this turn",
-    "recap": "recap"
+    "recap": "recap",
+    "settings": "Coding settings",
+    "recapEnabled": "Idle recap",
+    "recapIdleSeconds": "after (seconds)"
   },
   "analytics": {
     "deleteSourceAria": "Delete source {{name}}",

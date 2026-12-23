@@ -24,16 +24,27 @@ describe("ToolCard", () => {
     expect(html).not.toContain("body");
   });
 
-  it("defaultOpen reveals the body with the intent line", () => {
+  it("titles the header with the intent and opens the body on demand", () => {
     const html = render(
       <ToolCard defaultOpen intent="read the config" name="code_read">
         <div>registry view</div>
       </ToolCard>,
     );
     expect(html).toContain("tv-body");
-    expect(html).toContain("tv-intent");
+    expect(html).toContain("tv-intent-label");
     expect(html).toContain("read the config");
     expect(html).toContain("registry view");
+  });
+
+  it("intent leads the derived summary in the header", () => {
+    const html = render(
+      <ToolCard argsText='{"path":"src/app.ts","offset":10,"limit":20}' intent="read the config" name="code_read" />,
+    );
+    const header = html.slice(0, html.indexOf("</button>"));
+    expect(header).toContain("read the config");
+    expect(header).toContain("src/app.ts");
+    expect(header).toContain(":10-29");
+    expect(html).not.toContain('tv-intent"');
   });
 
   it("derives status classes: running spins, settled ok, error tints", () => {

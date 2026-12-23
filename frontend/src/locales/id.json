@@ -962,7 +962,10 @@
     "showEarlier": "Tampilkan {{count}} sebelumnya",
     "turnStats": "{{time}} · {{tokens}} tok giliran ini",
     "turnStatsTimeOnly": "{{time}} giliran ini",
-    "recap": "ringkasan"
+    "recap": "ringkasan",
+    "settings": "Setelan coding",
+    "recapEnabled": "Recap saat idle",
+    "recapIdleSeconds": "setelah (detik)"
   },
   "analytics": {
     "deleteSourceAria": "Hapus sumber {{name}}",
