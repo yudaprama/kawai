@@ -1,0 +1,10 @@
+# Native build configuration shared by every workspace in this repo.
+#
+# pcre2-sys (linked by omp-builtins/omp-shell from the vendored omp crates)
+# builds its bundled PCRE2 statically instead of binding the host's system
+# libpcre2-8. omp-builtins calls pcre2_get_match_data_heapframes_size_8,
+# which the bundled PCRE2 provides but older distro packages do not
+# (ubuntu-22.04 ships 10.39 → undefined symbol at link time for any binary
+# that links omp-builtins, e.g. the `code` feature / agent_eval harness).
+[env]
+PCRE2_SYS_STATIC = "1"
