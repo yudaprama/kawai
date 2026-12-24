@@ -759,9 +759,17 @@ jobs:
           # loading and the bundle manifest resolve them.
           cp prebuilt/windows_x86_64/*.dll ../../native/
 
-      # Stage the captions-seam DLL (unconditional, see the macOS step for
-      # why). Runtime-only: LoadLibrary beside the exe, no import library.
+      # Stage the captions-seam DLL. Unlike macOS/Linux this runs ONLY on a
+      # dylib-cache miss: their keys omit the omni marker (a hit may predate
+      # the shim), but the Windows key carries `-omni-`, so a hit already
+      # restored litert-omni.dll into native/. Re-copying it there fails
+      # (`cp: cannot create regular file ... Permission denied` — the cache
+      # restores the file non-writable) and, worse, the miss-gated bazel cache
+      # is absent on a hit, so the rebuild would be a full ~50-min cold graph.
+      # Runtime-only: LoadLibrary beside the exe, no import library.
       - name: Stage litert-omni (captions seam)
+        id: litert-omni
+        if: steps.litert-lib.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -776,7 +784,7 @@ jobs:
       # build itself fails — a partial set under the canonical key would
       # poison every future hit.
       - name: Save litert-lm shared library
-        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
+        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success' && steps.litert-omni.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: cognee-litert-lm/native
