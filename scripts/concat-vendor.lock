@@ -1,6 +1,7 @@
 # Pinned upstream commit for the vendored Concat engine crates
-# (crates/vendor/concat-{core,stretch,media}, consumed by
-# crates/engines/media-codec).
+# (crates/vendor/concat-{core,stretch,media,text,doc,render,effects,export,
+# vision,log}, consumed by crates/engines/media-codec and
+# crates/engines/media-compose).
 #
 # CONCAT_REF is the identity we pin — a commit SHA, never a tag: the Concat
 # repository carries no release tags, so the commit is the only stable

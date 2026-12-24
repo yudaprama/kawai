@@ -1913,6 +1913,101 @@ pub async fn media_title(
     logic::media_title::title(&user_id, request).await
 }
 
+/// ── NLE compose lane (timeline editor) ─────────────────────────────────────
+/// A project is the concat-doc JOSS document text; the frontend owns it and
+/// every op is text-in/text-out. No web routes on purpose: the shipped
+/// `kawai-web` shape compiles no `media-compose` (wgpu graph), so routes
+/// would be dead code — the same deliberate two-wrappers break as
+/// `media_edit`.
+
+/// Auth RPC: the compose lane's gates in one answer (build support, export
+/// codecs, CPU-preview fallback).
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub fn media_compose_status() -> logic::media_compose::ComposeStatus {
+    logic::media_compose::status()
+}
+
+/// Public RPC: the built-in visual effect packages attachable to a clip
+/// (`setClipEffects`), with their knobs. Static catalogue — no user scope.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub fn media_compose_effects() -> Vec<logic::media_compose::EffectPackageInfo> {
+    logic::media_compose::effect_catalog()
+}
+
+/// Public RPC: a fresh one-timeline project. Static data — no user scope.
+/// Answers the document text the caller stores plus its inspection.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub fn media_compose_create(
+    options: logic::media_compose::CreateOptions,
+) -> Result<logic::media_compose::CreateOutcome, String> {
+    logic::media_compose::create(&options)
+}
+
+/// Public RPC: inspect a project's document text. Static data — no user
+/// scope, the document carries no identity.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub fn media_compose_inspect(document: String) -> Result<logic::media_compose::ProjectInfo, String> {
+    logic::media_compose::inspect(&document)
+}
+
+/// Public RPC: apply a batch of edits, answering the new document text.
+/// Static data — no user scope; media paths were resolved when added.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub fn media_compose_apply(
+    request: logic::media_compose::ApplyRequest,
+) -> Result<logic::media_compose::ApplyOutcome, String> {
+    logic::media_compose::apply(request)
+}
+
+/// Auth RPC: add a Library file as timeline media — the fileId resolves to
+/// its stored path server-side, so the browser never sees the filesystem.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub async fn media_compose_add_media(
+    session: State<'_, Session>,
+    request: logic::media_compose::AddMediaRequest,
+) -> Result<logic::media_compose::ApplyOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    tokio::task::spawn_blocking(move || logic::media_compose::add_media(&user_id, request))
+        .await
+        .map_err(|e| format!("add media failed: {e}"))?
+}
+
+/// Auth RPC: one preview frame of the showing timeline, RGBA base64. The
+/// caller sizes the canvas; blocking compositor work runs off the tokio
+/// workers.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub async fn media_compose_preview_frame(
+    request: logic::media_compose::PreviewRequest,
+) -> Result<logic::media_compose::PreviewFrame, String> {
+    logic::media_compose::preview_frame(request).await
+}
+
+/// Auth streaming op: export the showing timeline to one MP4 through the
+/// concat compositor, streaming progress; `cancel_stream` stops the encode at
+/// the next frame boundary.
+#[cfg(feature = "media-compose")]
+#[tauri::command]
+pub async fn media_compose_render(
+    stream_id: String,
+    session: State<'_, Session>,
+    document: String,
+    request: logic::media_compose::RenderRequest,
+    on_event: Channel<logic::media_compose::ComposeEvent>,
+    registry: State<'_, StreamRegistry>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let token = CancellationToken::new();
+    let stream = logic::media_compose::render_stream(&user_id, document, request, token.clone());
+    run_streaming(stream_id, on_event, &registry, stream, Some(token), "rendering timeline").await
+}
+
 /// Auth streaming op: the captions lane — a Library audio/video file decoded
 /// to 16 kHz mono by the media-edit seam and transcribed on-device by
 /// LiteRT-LM Omni (qwen3-asr) through the `liblitert-omni` C shim. Streams

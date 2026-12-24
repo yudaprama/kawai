@@ -252,6 +252,25 @@ pub fn run() {
         // feature is what links the engine.
         #[cfg(feature = "title")]
         commands::media_title,
+        // The NLE compose lane — timeline project + GPU compositor preview
+        // and MP4 export. Desktop-only at RUNTIME (see logic/media_compose.rs);
+        // the feature is what links the wgpu graph.
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_status,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_effects,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_create,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_inspect,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_apply,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_add_media,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_preview_frame,
+        #[cfg(feature = "media-compose")]
+        commands::media_compose_render,
         commands::logout,
         commands::whoami,
         commands::check_email_exists,

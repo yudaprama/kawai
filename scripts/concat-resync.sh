@@ -2,8 +2,9 @@
 # concat-resync.sh — keep the vendored Concat engine crates reproducible.
 #
 # The Concat crates behind the `media-edit` lane live as kawai copies in
-# crates/vendor/concat-{core,stretch,media} (tracked in the `crates`
-# submodule). A copy is reproducible when it equals:
+# crates/vendor/concat-{core,stretch,media,text,doc,render,effects,export,
+# vision,log} (tracked in the `crates` submodule). A copy is reproducible
+# when it equals:
 #
 #     upstream crate at the pinned commit  +  patches/concat/<crate>/**
 #
@@ -44,7 +45,7 @@ cd "$root"
 
 # crate:upstream-dir (under src/crates/<dir> of the Concat repo).
 # Order matters only for output; every crate is independent.
-CRATES="concat-core:concat-core concat-stretch:concat-stretch concat-media:concat-media"
+CRATES="concat-core:concat-core concat-stretch:concat-stretch concat-media:concat-media concat-doc:concat-doc concat-render:concat-render concat-effects:concat-effects concat-export:concat-export concat-vision:concat-vision concat-log:concat-log"
 
 mode="check"
 target_ref=""

@@ -845,6 +845,14 @@ pub mod media_isolate_tools;
 pub mod media_title;
 #[cfg(feature = "title")]
 pub mod media_title_tools;
+// The NLE compose lane: a timeline project (the concat-doc JOSS document
+// text, owned by the frontend) edited/previewed/rendered through the vendored
+// concat compositor — wgpu/naga GPU graph + concat-media FFmpeg, in-process,
+// no sidecar. Desktop-only at RUNTIME (`supported()` answers no in a
+// web-bearing process); `release-desktop` only, so Android and web never
+// compile the GPU graph.
+#[cfg(feature = "media-compose")]
+pub mod media_compose;
 // The computer-use lane of the agent tier: the vendored agent-desktop
 // accessibility engines in-process — desktop apps read as JSON snapshots with
 // actionable refs, clicked/typed/verified by the agent. Desktop-only at

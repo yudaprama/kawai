@@ -10,17 +10,38 @@ fase adopsi kemampuan edit tanpa melanggar invariant kawai (`logic.rs` pure,
 dua wrapper, feature gate + `supported()` runtime, web lean, Android tanpa
 sidecar writable).
 
-**Crate Concat internal yang dipakai langsung (§4.1):** `concat-media` +
-`concat-core` + `concat-stretch` (Fase 1), `concat-vision` **tanpa fitur
-`infer`** (Fase 3), `concat-text` (Fase 4), serta `concat-doc` +
-`concat-render` + `concat-effects` + `concat-export` (Fase 5).
+**Crate Concat internal yang di-vendor (§4.1):** `concat-core` +
+`concat-stretch` + `concat-media` + `concat-text` + `concat-vision` (tanpa
+`infer`) + `concat-log` + `concat-doc` + `concat-render` + `concat-effects` +
+`concat-export` — sepuluh crate di `crates/vendor/concat-*` (manifest milik
+kawai, edition 2024), dipakai lewat seam `crates/engines/media-codec`,
+`media-title`, dan `media-compose`.
 `concat-infer` **tidak** di-vendor: API-nya bertipe ONNX Runtime, dan kawai
-memakai jalur inferensi yang sudah ada (§1.2 #3, §7.1).
+memakai jalur inferensi yang sudah ada (§1.2 #3, §7.1). `concat-host` **tidak**
+di-vendor: glue session/document/preview-nya ditulis ulang di seam
+`media-compose` (referensi baca-saja di
+`concat/src/crates/concat-host/src/media.rs`).
 
 **Keputusan yang menunggu user (gerbang fase):** apakah targetnya
 *editor penuh* (timeline + preview GPU) atau *kemampuan edit lanjutan* di
 lane Generator (trim/split/merge, captions, voice isolation, title). Plan ini
 menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
+
+**Status (2026-12-24):** Fase 1–4 ✅ selesai — jalur incremental sudah hidup
+(`media_edit`, `media_caption`, `media_cutout`/`media_enhance`/`media_isolate`,
+`media_title`). Fase 5 (timeline + preview GPU) 🚧 wiring lengkap — vendor
+sepuluh crate compile-green, seam `crates/engines/media-compose`, lane
+`src-tauri/src/logic/media_compose.rs` (op + streaming render), panel React
+`compose-generator.tsx`, dan UI efek visual dari katalog `concat-effects`
+(`media_compose_effects` + edit `setClipEffects`) terpasang (§3 Fase 5); bukti
+end-to-end = `media_compose_smoke` (jalan lokal saat build hangat / di CI).
+Fase 6 (API/MCP) ❌ belum. Swap Android ke FFmpeg statis (§7.1 opsi A) juga
+belum — setelah slice desktop hijau.
+
+**Keputusan scope (2026-12-24):** **NLE penuh** — Fase 5 dikerjakan. Model AI
+diunduh dari HuggingFace on-demand; toolchain stable (≥1.95, crate vendored
+tetap edition 2024); konsolidasi `model-store`/`heavy`/`frame`/`audio` tetap
+ditunda (§7.2).
 
 ---
 
@@ -55,7 +76,7 @@ menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
 | # | Cluster | Crate yang harus masuk | Dipakai Concat untuk | Catatan kawai |
 |---|---|---|---|---|
 | 1 | **FFmpeg in-process** | `ffmpeg-the-third 6` (codec/filter/format/software-resampling/software-scaling, tanpa `libavdevice`), **butuh FFmpeg ≥7 dev libs** (`brew` / `FFMPEG_DIR`) | decode/encode semua codec, filter graph (`overlay/xfade/drawtext/...`), trim/split/speed, scale/resample | in-process lewat `media-codec` (dipakai `media_edit` + lane storyboard/video desktop); tanpa sidecar |
-| 2 | **GPU compositor** | `wgpu 30`, `naga 30`, `pollster 0.4`, `ash 0.38` (linux/android), `objc2-metal 0.3.2` (macOS), `windows 0.62` Direct3D12 | preview + export compositing, shader WGSL | tidak ada pipeline GPU sama sekali di kawai |
+| 2 | **GPU compositor** | `wgpu 30`, `naga 30`, `pollster 0.4`, `ash 0.38` (linux/android), `objc2-metal 0.3.2` (macOS), `windows 0.62` Direct3D12 | preview + export compositing, shader WGSL | ✅ masuk graph via vendor `concat-render`/`concat-effects`/`concat-export` — fitur `media-compose`, `release-desktop` saja |
 | 3 | **Inferensi (reuse, bukan cluster baru)** | **LiteRT-LM Omni** (`omni/` di vendor tree LiteRT-LM yang sudah ditaut — `OmniEngine`/`OmniSession`, target bazel `//omni:...`) + **MNN** yang sudah ada (`rust-paddle-ocr`, `crates/foundation/vision`, Supertonic) | ASR (Qwen3-ASR-0.6B, Whisper, Parakeet, Moonshine), TTS (Kokoro, Qwen3-TTS), any2any; di Concat semuanya lewat ONNX Runtime | **ONNX Runtime ditolak** — `ort`/`ort-sys` tidak masuk graph kawai. Concat memakainya di `concat-infer`, `concat-vision` (`infer`), dan `concat-speech` (Parakeet/Chatterbox), jadi ketiga permukaan itu di-port ke seam kawai, bukan di-vendor mentah |
 | 4 | **STT** | bundle `.litertlm` dari `litert-community` (`qwen3_asr_0.6b_5s_i8.litertlm` 960 MB, `moonshine-tiny`/`whisper-tiny` ~30–42 MB) dijalankan **LiteRT-LM Omni**; `realfft 3.5` untuk STFT isolasi suara (Fase 3) | auto-captions Whisper + Parakeet fast-captions | belum ada STT di kawai; **tanpa `whisper-rs`/cmake** dan tanpa `ort` — memakai engine yang sudah ditaut |
 | 5 | **Audio playback/DSP** | `cpal 0.18` | scrubbing/preview audio, sinkron timeline | audio kawai saat ini diputar `<audio>` React saja |
@@ -125,9 +146,9 @@ tumpang-tindih), tapi menunjukkan biaya marginal tiap cluster:
 | `cpal` | 108 | **12** | sedang |
 | `concat-media` | 129 | **16** | sedang (tarik ffmpeg) |
 | `uniffi` | 90 | **20** | **tolak** (mobile shell Concat) |
-| `wgpu` | 154 | **35** | **tunda** Fase 5 |
+| `wgpu` | 154 | **35** | ✅ Fase 5 — graph `media-compose` (release-desktop) |
 | `winit` | 202 | **37** | **tolak** (UI Slint) |
-| `concat-render` | 277 | **48** | tunda Fase 5 |
+| `concat-render` | 277 | **48** | ✅ Fase 5 — di-vendor |
 | `concat-host` | 382 | **82** | adopsi konsep, bukan crate |
 | `concat-speech` | 426 | **102** | **tidak** — monolitik; STT lewat Omni, TTS tetap Supertonic |
 | `concat-api/server/mcp` | ~428 | **103–105** | opsional, akhir |
@@ -145,15 +166,15 @@ wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
 
 | Fitur | Status kawai | Fase |
 |---|---|---|
-| Multi-track timeline, undo, project file | ❌ (hanya storyboard JSON/manifest) | 5 |
-| Trim/split/merge/ripple, speed ramp | ❌ | 1 |
-| Transisi/efek (100+ shader) | ❌ | 5 |
+| Multi-track timeline, undo, project file | ✅ (`media_compose` — dokumen concat-doc, desktop release) | 5 |
+| Trim/split/merge/ripple, speed ramp | ✅ (`media_edit`, desktop) | 1 |
+| Transisi/efek (100+ shader) | ✅ efek visual klip (`media_compose_effects` + `setClipEffects`, katalog 104 paket `effect`/`filter` + slider knob); transisi cut-in & filter audio menyusul | 5 |
 | Auto-caption (Qwen3-ASR via LiteRT-LM Omni) | ✅ (`media_caption`, desktop release) | 2 |
-| Voice isolation, enhance/upscale, denoise | ❌ | 3 |
-| Background removal / chroma key / mask | ❌ | 3 |
+| Voice isolation, enhance/upscale, denoise | ✅ sebagian (`media_isolate`, `media_enhance`; denoise belum) | 3 |
+| Background removal / chroma key / mask | ✅ sebagian (`media_cutout` selfie; chroma key belum) | 3 |
 | TTS multi-voice | ✅ (`speech_synthesize`, Supertonic MNN) | — |
-| Title/shape RTL/CJK | ❌ | 4 |
-| Export H.264/AAC MP4 | ⚠️ sebagian (manifest → MP4) | 1 |
+| Title/shape RTL/CJK | ✅ (`media_title`) | 4 |
+| Export H.264/AAC MP4 | ✅ (`media_edit` + lane storyboard/video) | 1 |
 | Record voiceover | ❌ | 4 |
 | MCP/JSON-RPC API | ⚠️ agent tools/supervisor, bukan MCP editor | 6 (opsional) |
 
@@ -204,6 +225,23 @@ berbasis file Library.
 
 **Risiko:** build C FFmpeg 7 di macOS/Linux/Windows CI; aturan AGENTS.md
 melarang build berat lokal — semua verifikasi FFmpeg via CI.
+
+**Status: ✅ selesai (slice desktop; Android menyusul).** Vendor
+`crates/vendor/concat-{core,stretch,media}` @ `08b59d7…` (+ `concat-text`,
+Fase 4) lewat `scripts/concat-vendor.lock` + `scripts/concat-resync.sh`;
+`crates/engines/media-codec` (FFmpeg in-process via `ffmpeg-the-third`,
+**tanpa** `std::process::Command`) adalah satu-satunya batas FFmpeg.
+`logic/media_edit.rs` + `media_edit_tools.rs` (envelope `media_edit`) dan lane
+storyboard/video desktop (`logic/video_encode.rs`) memakainya; fitur
+`media-edit` masuk `release-desktop` + `catalog-seed` + dev, **tidak**
+`release-android`/`web`; `logic::media_edit::supported()` desktop-only.
+Packaging desktop selesai: `scripts/ffmpeg/{fetch-shared,stage-runtime}.sh`
+menyiapkan runtime per platform dan menulis `ffmpeg-runtime/bundle.json` yang
+di-merge sebagai `--config` kedua (macOS `Contents/Frameworks`, Linux
+`/usr/lib`, Windows resources di samping exe). Bukti: `media_edit_smoke` di
+`media-smoke`, `video_smoke` (probe MP4 via `media_codec::probe`), gate compile
+`--features media-edit` di `linux-check`/`macos-smoke`/`windows-smoke`. Sisa:
+swap Android ke FFmpeg statis (opsi A, §7.1) — pra-rilis, tanpa migrasi.
 
 ### Fase 2 — Captions (STT on-device, LiteRT-LM Omni)
 
@@ -313,6 +351,21 @@ membangun shim, menjalankan matriks ukur, lalu `media_caption_smoke`
 - Catatan versi: `concat-vision` memakai `png 0.17` (kawai 0.18.1) — samakan ke
   0.18 atau biarkan Cargo memuat keduanya.
 
+**Status: ✅ selesai (slice desktop, 2026-12-20) — dengan catatan: `concat-vision`
+TIDAK di-vendor.** Tidak ada crate Concat di cluster ini; ketiga lane memanggil
+seam MNN kawai langsung (`ocr_rs::mnn::InferenceEngine` / `run_dynamic_raw`)
+dengan model `.mnn` yang di-pin di `src-tauri/tests/fixtures/` (sha256
+diverifikasi tiap load): `media_cutout` (selfie-segmentation
+`selfie-segmentation.mnn`), `media_enhance` (Real-ESRGAN
+`realesr-general-x4v3.mnn`), `media_isolate` (Spleeter 2-stem
+`spleeter-2stems-*.mnn` + `realfft` STFT). DSP-nya di-port dari
+`concat-vision`/`concat-speech` ke seam kawai — jadi tabel port
+`runtime/segment/brush/faces/enhance` di atas tidak dieksekusi sebagai vendoring.
+Semua di `builtin.generator`, `produces() = ["fileId"]`, Tauri-only (tanpa web
+route); gate fitur `vision-ai` (release-desktop saja) + `supported()` runtime.
+Bukti: `media_cutout_smoke` / `media_enhance_smoke` / `media_isolate_smoke`.
+Belum: `denoise` (DeepFilterNet) dan chroma key.
+
 ### Fase 4 — Titles & text renderer
 - **Vendor langsung `concat-text`** (standalone: hanya `fontdb 0.23`,
   `rustybuzz 0.20`, `ttf-parser 0.25`, `memmap2 0.9`, `unicode-bidi 0.3`,
@@ -327,22 +380,72 @@ membangun shim, menjalankan matriks ukur, lalu `media_caption_smoke`
   (`cpal` input, Fase 4b) dengan envelope `media_voiceover`.
 - UI: editor teks judul di panel Generator + preview PNG.
 
-### Fase 5 — GPU compositor & timeline (opsional, butuh keputusan user)
-- **Vendor** `concat-doc` (standalone: serde + rustix macOS; model project,
-  transaksi, undo) + `concat-core`; untuk render/preview: `concat-render`
-  (wgpu/naga/half/ash/objc2-metal/windows), `concat-effects` (manifest efek
-  WGSL), `concat-export`. Dep baru: `wgpu 30`, `naga 30`, `pollster 0.4`,
-  `ash`, `objc2-metal`, `windows 0.62`, `cpal 0.18`.
-- `crates/engines/media-compose` = seam kawai di atas vendor (compositor +
-  shader WGSL); `logic` tetap pure, stream frame lewat `StreamRegistry`.
-- Preview layer di React (canvas/WebGPU atau frame stream via
-  `StreamRegistry`), audio sync `cpal 0.18`.
-- Gate keras: `supported()` = `!cfg!(feature = "web")`; build web tetap tanpa
-  wgpu; Android harus lolos `cargo ndk check` + uji perangkat.
-- Ini adalah lompatan terbesar (setara "NLE di dalam kawai"); jangan mulai
-  sebelum Fase 1–4 stabil dan user meminta eksplisit.
+**Status: ✅ selesai (2026-12-21).** `crates/vendor/concat-text` di-vendor (nol
+dependensi Concat internal), `crates/engines/media-title` adalah seam tipis di
+atasnya (shaping/layout/wrap UAX#14/bidi → PNG transparan via tiny-skia),
+`logic/media_title.rs` + `media_title_tools.rs` (envelope `media_title`) di
+`builtin.generator`, Tauri-only (tanpa web route). Fitur `title` masuk
+`release-desktop` saja; `supported()` = `cfg!(all(feature = "title",
+not(feature = "web")))`. Bukti: `media_title_smoke`. **Voiceover (Fase 4b,
+`cpal`) belum** — `media_voiceover` tidak ada.
+
+### Fase 5 — GPU compositor & timeline
+
+**Status: 🚧 wiring lengkap (2026-12-24); bukti end-to-end =
+`media_compose_smoke`.** Scope NLE penuh (§7.2 #1). UI efek visual sudah
+terhubung: `media_compose_effects` mengekspos 104 paket `effect`/`filter` dari
+`Catalogue::builtin()` beserta knobnya, edit `setClipEffects` menulis rantai
+`item.effects` lewat `UpdateClip` (validasi paket + clamp knob ke rentang
+manifest, id efek dipertahankan), dan `ProjectInfo.clips[].effects` mengembalikan
+rantai itu ke panel untuk toggle/urutan/slider. Transisi (`cutIn`) dan filter
+audio (`filters`) masih jalur terpisah.
+
+- **Vendor** di `crates/vendor/concat-*` (manifest milik kawai, edition 2024,
+  resync `scripts/concat-resync.sh`): `concat-doc` (model project, transaksi,
+  undo), `concat-render` (compositor wgpu/naga), `concat-effects` (manifest
+  efek WGSL), `concat-export` (preview frame + render MP4), `concat-log`, dan
+  `concat-vision` tanpa `infer` (ditarik `concat-export` secara tak bersyarat).
+  Dep baru di graph: `wgpu 30`, `naga 30`, `pollster`, `ash`/`objc2-metal`/
+  `windows` (target-gated). Patch: `png 0.18` di manifest `concat-vision` +
+  satu baris `mask.rs` (`patches/concat/concat-vision/src/mask.rs.patch`);
+  patch memori Vulkan `wgpu-hal` upstream di-skip (crates.io `wgpu-hal`
+  tidak memerlukannya di graph kawai). `cpal` **tidak** diadopsi — audio
+  preview lewat `<audio>` React.
+- `crates/engines/media-compose` = seam stateless **text-in/text-out** di atas
+  vendor: `create`/`inspect`/`apply` (teks dokumen JOSS = proyek; edit
+  bertag `op` camelCase: addMedia/addClip/addClipAtFirstFree/moveClips/
+  trimClip/splitClips/removeClips/setClipSpeed/setClipTransform/…), satu
+  frame preview RGBA (`preview_frame`), dan render MP4 (`render` dengan
+  `Reporter{progress,cancel}`). `concat-host` tidak di-vendor — glue-nya
+  ditulis ulang di sini (referensi: `concat-host/src/media.rs`).
+- `src-tauri/src/logic/media_compose.rs` = lane kawai (`media-compose`,
+  `release-desktop` saja): RPC `media_compose_status` (gate + codec + flag
+  CPU-preview), `media_compose_create`, `media_compose_inspect`,
+  `media_compose_apply`, `media_compose_add_media` (fileId Library → path
+  server-side), `media_compose_preview_frame` (RGBA base64,
+  `spawn_blocking`), dan streaming `media_compose_render` (progress via
+  `StreamRegistry`; token → poller task → `AtomicBool` render loop, jadi
+  `cancel_stream` berhenti di frame berikut; MP4 hasil juga diimpor ke
+  Library). Tauri-only tanpa web route — dua wrapper sengaja putus, pola
+  `media_edit`.
+- Preview layer di React:
+  `frontend/src/features/generator/compose-generator.tsx` (section
+  collapsible di lane video, desktop-gated): buat proyek, tambah media
+  Library (`addClipAtFirstFree`), daftar klip + hapus, kanvas RGBA
+  `media_compose_preview_frame` dengan scrub + play rAF, audio sync lewat
+  `<audio>` (bytes Library `office_read_file`), ekspor `media_compose_render`
+  dengan progress live + stop; hasil ditampilkan via view registry
+  `media-edit.tsx` (`<video>` inline).
+- Gate keras: `supported()` =
+  `cfg!(all(feature = "media-compose", not(feature = "web")))`; fitur hanya
+  di `release-desktop` — `release-android` dan kedua shape web tidak
+  mengompilasi graph wgpu. Bila kelak masuk Android (setelah FFmpeg statis,
+  §7.1 opsi A), gate-nya tetap `cargo ndk check` + uji perangkat.
 
 ### Fase 6 — API/MCP (opsional)
+
+**Status: ❌ belum dimulai** (opsional; butuh keputusan user).
+
 - Bila editor perlu dikendalikan agen eksternal: adapter tipis di atas
   `logic` kawai (bukan `concat-server`), atau `concat-mcp` bila memakai
   engine Concat langsung. Tidak menyentuh UI.
@@ -372,16 +475,17 @@ dan sesuai fase; sisanya konsep atau tidak dipakai.
 | `concat-vision` | 7.123 | `concat-core`, `concat-doc`; `ort` opsional (`infer`) | ✅ **vendor, tanpa `infer`** | Fase 3 — mask/stroke/apply/compact/stabilize; modul model (`segment`/`brush`/`faces`/`runtime`/`enhance`) di-port ke `ocr_rs::mnn` (tabel Fase 3); `int8.rs` di-drop; `png 0.17` vs 0.18 kawai |
 | `concat-infer` | 348 | `concat-vision` (`infer`), `ort` | ❌ **tidak** | API-nya `&ort::Session` + `ort::inputs!` — tidak ada titik tukar backend. Perannya diganti seam inferensi MNN kawai di atas `ocr_rs::mnn` (§1.2 #3, Fase 3) |
 | `concat-doc` | 23.086 | — (`serde`, `rustix` macOS) | ✅ **vendor** | Fase 5 — model project/timeline, transaksi, undo (standalone) |
-| `concat-render` | 13.547 | `concat-core`/`concat-doc` (cek saat mulai) | ⏸ **Fase 5** | compositor GPU (wgpu/naga) |
-| `concat-effects` | 8.244 | manifest efek WGSL | ⏸ **Fase 5** | ikut render |
-| `concat-export` | 9.089 | — | ⏸ **Fase 5** | ikut render/timeline |
+| `concat-render` | 13.547 | `concat-core`/`concat-doc` | ✅ **vendor** | Fase 5 — compositor GPU (wgpu/naga) di balik fitur `media-compose` |
+| `concat-effects` | 8.244 | manifest efek WGSL | ✅ **vendor** | Fase 5 — ikut render |
+| `concat-export` | 9.089 | `concat-log`, `concat-vision` | ✅ **vendor** | Fase 5 — preview frame + render MP4 |
 | `concat-import`, `concat-footage` | 3.299 / 8.668 | `concat-core`/`doc` | ❌ | auto-edit/beat/impor — ikut timeline; kawai impor lewat office store |
 | `concat-speech` | 17.824 | `concat-host`, `worker`, `media`, `log`, `core`, `vision`, `infer` | ❌ **tidak** | monolitik + host; STT lewat LiteRT-LM Omni (Fase 2), TTS tetap Supertonic MNN |
 | `concat-sched`, `concat-worker` | 3.917 / 1.158 | `worker` → `concat-core` | ❌ konsep | tokio `spawn_blocking` + cancel/registry kawai |
 | `concat-host` | 30.686 | seluruh app + `ureq 2`, `cpal` | ❌ **tidak** | app host/state Slint; kawai punya `kawai-http-client` + Tauri |
 | `concat-api`, `concat-server`, `concat-mcp`, `concat-cli` | 9.811 / 2.782 / 3.309 / 668 | app/engine | ❌ (Fase 6 opsional) | kawai punya tool registry/agent; adapter tipis bila perlu |
 | `concat-mobile` | 3.345 | `uniffi`, `ndk`, `jni` | ❌ **tolak** | kawai Tauri Android + JNI native |
-| `concat-log`, `concat-corpus` | 2.696 / 7.413 | — | ❌ **tolak** | logging kawai (`tracing`/Loki); corpus = fixture test |
+| `concat-log` | 2.696 | — | ✅ **vendor** | ikut `concat-render`/`concat-export` (logging internal engine; Loki kawai tetap terpisah) |
+| `concat-corpus` | 7.413 | — | ❌ **tolak** | fixture test upstream |
 | `concat` (app + Slint UI) | — | `slint`, `winit`, `skia-safe` | ❌ **tolak** | UI tetap React + Tauri |
 
 Mekanik vendor untuk baris ✅: salin crate ke `crates/vendor/concat-*` dengan
@@ -404,7 +508,7 @@ Pin upstream (`concat` @ `08b59d72020972f5a4b31b2aa9c2ca268c5fdb25`,
 |---|---|---|
 | Manifest | Milik kawai: `workspace = true` di-inline, `[lints]` dibuang, dep bisa diselaraskan (`png`, `resvg`, `ndk`), dep tak terpakai bisa dibuang | Milik upstream; terikat `[workspace.dependencies]`, `[workspace.lints]`, `rust-version = 1.95`, resolver 3 milik Concat |
 | Patch kawai | Langsung di tree; terlihat di review/test | Harus lewat fork branch (`yudaprama/concat` `kawai/core`) atau wrapper crate — Cargo `[patch]` tidak berlaku untuk path dep |
-| Footprint | Hanya 3 crate Fase 1 (≈26k LOC), +3 Fase 3/4, +4 Fase 5 | Seluruh repo: 24 crate / 269k LOC + 78 `.slint` (butuh sparse-checkout) |
+| Footprint | Sepuluh crate di-vendor (≈98k LOC) di `crates/vendor/concat-*` | Seluruh repo: 24 crate / 269k LOC + 78 `.slint` (butuh sparse-checkout) |
 | CI | Tidak berubah — job yang parse manifest sudah jalan | Setiap job yang build harus menambah `git submodule update --init concat` (dan akses repo `jub0t/concat`); `concat/` saat ini clone lokal, belum submodule kawai |
 | Upstream sync | Eksplisit via lock + resync script (diff + re-apply header, `--check` di CI bila perlu) | Bump pointer 1 commit; tapi rawan drift versi manifest |
 | Edition 2024 | Tetap 2024 (toolchain stable ≥1.95) atau bisa diturunkan per-crate bila perlu | Terpaksa 2024 + MSRV 1.95 |
@@ -432,9 +536,11 @@ pernah ditimpa script.
     kawai (flag drift saat upstream menambah/menghapus dep).
 - `--src` default ke checkout `./concat` (upstream = `src/crates/<crate>`),
   atau cache blobless di `~/.cache/kawai/concat` seperti omp.
-- Peta crate: `concat-core`, `concat-stretch`, `concat-media` (Fase 1),
-  `concat-vision` tanpa fitur `infer` (Fase 3), `concat-text` (Fase 4),
-  `concat-doc` (Fase 5) — masing-masing upstream `src/crates/<crate>`.
+- Peta crate: `concat-core`, `concat-stretch`, `concat-media`, `concat-text`,
+  `concat-vision`, `concat-log`, `concat-doc`, `concat-render`,
+  `concat-effects`, `concat-export` — masing-masing upstream
+  `src/crates/<crate>`. `concat-infer`, `concat-host`, `concat-speech`,
+  `concat-corpus`, `concat-mobile`, dan UI/API tetap tidak di-vendor (§4.1).
 - Karena vendor tinggal di submodule `crates/` (`crates/vendor/concat-*`),
   resync menghasilkan dua commit: tree vendor di repo `crates`, patch + lock +
   skrip di repo kawai — sama seperti omp. Awalnya patch series untuk baris ✅
@@ -473,14 +579,14 @@ sekarang tersebar.
 | TTS multi-voice | `concat-speech` TTS + ort (Kokoro/Chatterbox/Pocket) | `speech_synthesize` + Supertonic MNN — satu TTS sudah cukup |
 | STT / captions | `concat-speech` (`whisper-rs`, Parakeet via `ort`) | LiteRT-LM Omni yang sudah ditaut — `qwen3-asr-0.6b` (Indonesia resmi) + `moonshine-tiny` untuk RAM kecil; satu engine untuk desktop + Android, tanpa runtime baru |
 | 3D/model generation | (Concat tidak punya) | `jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`, `rootcause`, `bonedry` |
-| Document / timeline | `concat-doc` untuk lane generator; host/UI Slint | `StoryboardManifest` v2 (shots = klip) untuk lane Generator; Fase 5 vendor `concat-doc` + `concat-core` (closure +4, standalone) untuk transaksi/undo/timeline |
+| Document / timeline | `concat-doc` untuk lane generator; host/UI Slint | `StoryboardManifest` v2 (shots = klip) untuk lane Generator; `concat-doc` + `concat-core` di-vendor untuk transaksi/undo/timeline — seam `media-compose` + lane `logic/media_compose.rs` |
 | Scheduler / worker / cancel | `concat-sched`, `concat-worker` | `tokio::spawn_blocking` + `CancellationToken` + `StreamRegistry` + `RunGuard`; bungkus jadi satu helper job |
 | HTTP + downloader model | `concat-host` (ureq 2 + rustls/ring sendiri) | `kawai-http-client` (PQ TLS, reqwest 0.13) + pola `ensure_models` yang ada → jadikan satu `model-store` |
 | Text raster/shaping | — (`concat-text` di-vendor, bukan ditulis ulang) | vendor `concat-text` di atas `tiny-skia 0.12`, `fontdb`, `ttf-parser` yang sudah ada (tambah `rustybuzz`/`unicode-*`) |
 | Image decode / PNG | — | `image 0.25.10`, `png 0.18.1` — versi identik |
 | Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process melayani `media_edit` + lane storyboard/video desktop; shell-out `knowledge/media.rs` belum dimigrasi; Android nanti memakai backend FFmpeg statis yang sama (opsi A, §7.1) — **tanpa sidecar**, bridge MediaCodec dihapus saat swap (§5.5) |
 | OCR / vision | `concat-vision` + `concat-infer` (ort) | OCR tetap MNN (`rust-paddle-ocr`); vendor `concat-vision` **tanpa `infer`** untuk mask/stroke/apply, model matting/upscale lewat MNN |
-| Preview / efek / UI | `slint`, `skia-safe`, `winit`, `wayland`, `arboard` | React + Tauri; `wgpu`/`naga` hanya Fase 5 |
+| Preview / efek / UI | `slint`, `skia-safe`, `winit`, `wayland`, `arboard` | React + Tauri; `wgpu`/`naga` masuk via vendor `concat-render` (fitur `media-compose`, desktop) |
 | API / MCP | `concat-api/server/mcp` | agent tool registry + supervisor kawai; wrapper tipis bila perlu |
 | Android | `uniffi`, `concat-mobile` | Tauri Android + JNI; `KawaiVideoEncoder.kt` hanya interim sampai FFmpeg statis (opsi A) menggantikannya |
 
@@ -590,21 +696,23 @@ Konsekuensi yang harus dijaga:
 
 - **Fase 1**: `media-codec` (vendor `concat-media` + `concat-core` +
   `concat-stretch`) in-process melayani `media_edit` + lane storyboard/video
-  desktop, dan menggantikan shell-out `knowledge/media.rs` → satu dependency
-  (`ffmpeg-the-third` transitif, +16 crate closure termasuk 3 internal) membayar
-  edit, knowledge decode, dan video export.
+  desktop. Shell-out `knowledge/media.rs` **belum** dipindah ke seam ini —
+  `crates/engines/knowledge/src/media.rs` masih `tokio::process::Command`
+  (ditunda bersama konsolidasi `frame`/`audio`, §5.3).
 - **Fase 2**: STT = LiteRT-LM Omni (`qwen3-asr-0.6b`, fallback `moonshine-tiny`)
   lewat seam C + `.so` omni baru (macOS + android_arm64); `concat-speech`
   tidak di-vendor, `whisper-rs`/`ort` tidak dipakai. Pakai `model-store` untuk
   bundle `.litertlm`.
-- **Fase 3**: vendor `concat-vision` **tanpa `infer`** untuk mask/stroke/apply,
-  model matting/upscale lewat MNN (konversi `.onnx` → `.mnn` = spike); TTS
-  tetap Supertonic; `model-store` untuk model.
+- **Fase 3**: ✅ selesai TANPA `concat-vision` — seam MNN kawai langsung
+  (`ocr_rs::mnn`) untuk matting/upscale/voice-isolation, model `.mnn` ter-pin
+  di `src-tauri/tests/fixtures/`; TTS tetap Supertonic.
 - **Fase 4**: vendor `concat-text` langsung (nol dependensi internal) di atas
   `tiny-skia`/`fontdb` yang sudah ada; reusable ke office.
-- **Fase 5**: vendor `concat-doc` + `concat-core` + `concat-render` +
-  `concat-effects` + `concat-export`; baru tambah `wgpu`/`naga` (+35 crate) +
-  `cpal` (+12); tetap `supported()`-gated dan tidak masuk `kawai-web`.
+- **Fase 5**: 🚧 wiring lengkap — sepuluh crate tambahan di-vendor (termasuk
+  `concat-log` + `concat-vision` tanpa `infer`), seam `media-compose` + lane
+  `logic/media_compose.rs` + panel React terpasang; `wgpu`/`naga` masuk graph
+  via `concat-render`; `cpal` tidak diadopsi; `supported()`-gated, tidak masuk
+  `kawai-web` dan tidak masuk `release-android`.
 
 ---
 
@@ -626,7 +734,7 @@ Konsekuensi yang harus dijaga:
   atau bridge MediaCodec), bukan di seam `media-codec`
 - `bun run build` + `bun run typecheck` untuk perubahan frontend
 - smoke khusus: `media_edit_smoke`, `media_caption_smoke`,
-  `media_cutout_smoke`, `media_title_smoke`
+  `media_cutout_smoke`, `media_title_smoke`, `media_compose_smoke`
 - `registry-coverage.test.ts` untuk tiap view envelope baru
 - CI matrix: FFmpeg 7 dev libs + Rust ≥1.95 di semua runner; build `.so`
   omni (bazel `//omni/...`, macOS + android_arm64) masuk cache CI yang sama
@@ -638,7 +746,8 @@ Konsekuensi yang harus dijaga:
 
 - **Reuse runtime yang sudah ditaut — tidak ada runtime inferensi baru.**
   ONNX Runtime ditolak (`ort`/`ort-sys` tidak masuk graph kawai; `concat-infer`
-  tidak di-vendor dan `concat-vision` di-vendor tanpa fitur `infer`). LLM +
+  tidak di-vendor — `concat-vision` di-vendor **tanpa** fitur `infer`-nya, dan
+  Fase 3 memakai seam MNN kawai langsung). LLM +
   embedding tetap LiteRT-LM, OCR + TTS tetap MNN, **STT = LiteRT-LM Omni**
   (`qwen3_asr_0.6b_5s_i8.litertlm`, fallback `moonshine-tiny`/`whisper-tiny`
   untuk RAM kecil) — bukan `whisper-rs` (tanpa cmake/build C baru). Fase 3
@@ -659,21 +768,20 @@ Konsekuensi yang harus dijaga:
   bila melewati anggaran ukuran. **Eksekusi tetap setelah slice desktop
   hijau.**
 
-### 7.2 Masih terbuka (butuh keputusan user)
+### 7.2 Keputusan (diputuskan 2026-12-24)
 
-1. Scope: *kapabilitas edit di Generator* (Fase 1–4) atau *NLE penuh*
-   (termasuk Fase 5 timeline + preview GPU)?
-2. Model AI (cutout/captions/voice) diunduh on-demand seperti Concat —
-   sumber mirror (repo kawai) atau HuggingFace langsung?
-3. Toolchain: apakah kawai boleh mengikuti stable (≥1.95) dengan crate
-   vendored tetap `edition = "2024"` (rekomendasi, seperti `omp-*`), atau ada
-   target yang butuh MSRV < 1.95 sehingga crate harus diturunkan ke 2021?
-4. Seam omni: `cc_shared_library` + header C tipis di fork LiteRT-LM yang
-   sudah ada, atau crate `cxx` baru? (Rekomendasi: header C tipis — pola yang
-   sama dengan `c/litert_lm_c_api` yang sudah di-bind, tanpa dependency baru.)
-5. Konsolidasi: `media-codec` masuk slice pertama Fase 1; `model-store` +
-   `heavy` job helper + `frame`/`audio` ditunda sampai consumer keduanya ada
-   (rekomendasi §8). Setuju?
+1. **Scope: NLE penuh.** Fase 5 (timeline + preview GPU) terpasang — vendor
+   sepuluh crate, seam `media-compose`, lane `logic/media_compose.rs`, panel
+   React (§3 Fase 5); Fase 6 opsional.
+2. **Sumber model AI: HuggingFace langsung**, unduh on-demand (pola Concat);
+   tanpa mirror di repo kawai.
+3. **Toolchain: stable (≥1.95)**, crate vendored tetap `edition = "2024"`
+   (pola `omp-*`); tidak ada target yang butuh MSRV < 1.95.
+4. **Seam omni** — terjawab oleh Fase 2: header C tipis di fork LiteRT-LM
+   (`omni/c/`, target `//omni/c:litert-omni`), bukan crate `cxx`, tanpa
+   dependency baru; Rust mem-*dlopen* dylib saat runtime.
+5. **Konsolidasi ditunda** sampai consumer kedua ada (§8); `media-codec` sudah
+   masuk slice Fase 1.
 
 ---
 
@@ -776,10 +884,11 @@ release.
    view, section panel, staging release per platform.
 3. **Konsolidasi** `model-store` + `heavy` job helper + `FrameSource` — baru
    saat consumer kedua (Omni + OCR/TTS) ada.
-4. **Fase 3** (`concat-vision` tanpa `infer` + model `.mnn` lewat MNN; spike
-   konversi model di awal fase) → **Fase 4** (`concat-text`).
-5. **Fase 5** (timeline + GPU) hanya bila user meminta eksplisit; Fase 6
-   opsional.
+4. **Fase 3 → Fase 4 — ✅ selesai.** Fase 3 TIDAK memakai `concat-vision`:
+   lane vision memanggil seam MNN kawai (`ocr_rs::mnn`) dengan model `.mnn`
+   ter-pin di `src-tauri/tests/fixtures/`. Fase 4 memakai `concat-text`
+   di-vendor (`crates/vendor/concat-text` → `crates/engines/media-title`).
+5. **Fase 5** (timeline + GPU) terpasang (§3 Fase 5); Fase 6 opsional.
 
 ### 8.4 Gerbang desktop-first (Android menyusul)
 
