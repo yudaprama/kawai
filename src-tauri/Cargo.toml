@@ -41,9 +41,11 @@ tower-http = { version = "0.6", optional = true, features = ["fs"] }
 local-llm = { path = "../local-llm", optional = true }
 # Agent-tier runtime (tool dispatch, tool loop) + hybrid cloud-subagent
 # streaming client (the remote-llm crate — hand-written OpenAI-compatible SSE).
-# default-features=false keeps only the local-SQLite core: replication/remote
-# would pull tonic 0.11 + hyper 0.14 + axum 0.6 + rustls 0.22 (dead weight —
-# every call site uses Builder::new_local; re-add "remote" with sqld sync).
+# default-features=false keeps THIS crate's libsql to the local-SQLite core
+# (every call site uses Builder::new_local). The replication/remote stack —
+# tonic 0.11 + hyper 0.14 + axum 0.6 + rustls 0.22 — still rides the unified
+# graph through kawai-tool-catalog, whose remote sqld replica needs libsql's
+# replication/remote/sync/tls features.
 libsql = { version = "0.9.30", default-features = false, features = ["core"] }
 jsonwebtoken = "9"
 # rustls (not default features) keeps the TLS stack aligned with libsql and
@@ -64,8 +66,6 @@ kawai-email-verify = { path = "../crates/foundation/email-verify" }
 # Lock guards without poison-unwrap boilerplate (repo rule: parking_lot over
 # std::sync::{Mutex, RwLock} whenever a lock result is immediately unwrapped).
 parking_lot = "0.12"
-# Loads KAWAI_AUTH_* from the project-root .env in dev (no-op if absent).
-dotenvy = "0.15"
 # Obfuscated constants (Cloudflare, LLM keys, Treasury, etc.) — local vault
 # submodule (build-first; the git release lags the checkout).
 kawai-constants = { path = "../kawai-vault/constants" }
@@ -84,9 +84,6 @@ kawai-embedding = { path = "../kawai-embedding", optional = true }
 # markdown/PDF/office-aware loader. Pulls jigsawstack (reqwest 0.12)
 # transitively for image description (DescriberChain).
 ragloader = { path = "../crates/integrations/ragloader", optional = true }
-# YouTube transcript fetching for knowledge ingestion (office feature).
-# Uses reqwest 0.13 — coexists with our direct 0.12 (like the rustls pair).
-youtube_transcript = { path = "../crates/integrations/youtube-transcript", optional = true }
 # Pure-Rust office create/read/edit (vendored submodule): markdown → IR →
 # docx/xlsx/pptx (in-process), raw-part surgery for in-place edits. PDF
 # operations via pdf_oxide (yudaprama fork — same source as the other crates
@@ -332,7 +329,7 @@ analytics-sql = ["kawai-analytics/analytics-sql"]
 # office_oxide and PDF via pdf_oxide (both in-process) — plus the knowledge
 # pipeline (crates/engines/knowledge: kawai-embedding + libsql vector/FTS)
 # for idle-time knowledge indexing.
-office = ["dep:base64", "dep:kawai-embedding", "dep:ragloader", "dep:youtube_transcript", "dep:office_oxide", "dep:pdf_oxide", "dep:browser", "dep:url", "kawai-agent/office"]
+office = ["dep:base64", "dep:kawai-embedding", "dep:ragloader", "dep:office_oxide", "dep:pdf_oxide", "dep:browser", "dep:url", "kawai-agent/office"]
 # Binance agent (logic::agent BINANCE_AGENT_ID): read-only public market-data +
 # technical-analysis tools. Independent of `office`; needs a tool-loop runtime.
 binance = ["dep:binance", "kawai-agent/binance"]
@@ -709,3 +706,11 @@ name = "neurosploit_live_smoke"
 # §8.4 acceptance: one REAL eco-budget run against a user-owned target —
 # spends gateway tokens, runs for many minutes. Manual, dev-only, never CI.
 required-features = ["litert", "security", "neurosploit"]
+# Release profile mirrors kawai-web/Cargo.toml (the shipped web binary's
+# shape): thin LTO + one codegen unit for runtime perf, stripped symbols for
+# bundle size, abort on panic. Dev/test profiles keep unwind.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

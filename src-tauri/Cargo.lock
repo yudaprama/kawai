@@ -7642,7 +7642,6 @@ dependencies = [
  "codegraph",
  "coinmarketcap",
  "composio",
- "dotenvy",
  "entertainment",
  "finance",
  "flate2",
@@ -7747,7 +7746,6 @@ dependencies = [
  "weather_geo",
  "webread",
  "whatlang",
- "youtube_transcript",
  "zip 8.6.0",
 ]
 
@@ -7791,7 +7789,6 @@ version = "0.1.0"
 dependencies = [
  "kawai-api-types",
  "kawai-tools",
- "serde",
  "serde_json",
 ]
 
@@ -7874,7 +7871,6 @@ dependencies = [
  "kawai-paths",
  "libsql",
  "rand 0.9.5",
- "reqwest 0.13.4",
  "serde",
  "serde_json",
  "tokio",
@@ -8026,7 +8022,6 @@ dependencies = [
  "kawai-tools",
  "libsql",
  "log",
- "rand 0.9.5",
  "remote-llm",
  "serde",
  "serde_json",
@@ -8117,9 +8112,7 @@ dependencies = [
  "kawai-api-types",
  "kawai-db",
  "libsql",
- "rand 0.9.5",
  "serde",
- "serde_json",
  "tokio",
 ]
 
@@ -8128,11 +8121,8 @@ name = "kawai-telemetry"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "env_logger 0.11.11",
- "futures-executor",
  "kawai-constants",
  "kawai-http-client",
- "log",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
