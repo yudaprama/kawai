@@ -33,10 +33,11 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use media_compose::{
-    ApplyOutcome, CreateOptions, CreateOutcome, Edit, EffectPackageInfo, ProjectInfo, RenderRequest,
-    RenderResult,
-};
+// Seam types named in command/web signatures are re-exported so wrappers can
+// write `logic::media_compose::<T>`; `Edit`/`RenderResult` stay private.
+pub use media_compose::{ApplyOutcome, CreateOptions, CreateOutcome, EffectPackageInfo,
+    ProjectInfo, RenderRequest};
+use media_compose::{Edit, RenderResult};
 
 /// Returned instead of composing when the process cannot run the lane.
 pub const UNSUPPORTED_MESSAGE: &str = "the timeline editor is not available in this build";
