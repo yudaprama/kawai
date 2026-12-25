@@ -472,7 +472,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
 release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "voiceover", "media-compose"]
-release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
+release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
 # through Play Billing, so this build's UI swaps the QRIS panel for the IAP

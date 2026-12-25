@@ -723,13 +723,10 @@ pub mod motion;
 // Jolteon call is feature-gated inside, the runtime gate answers per process.
 pub mod storyboard;
 pub mod storyboard_tools;
-// The video-encoder seam: in-process `media_codec` on desktop (feature
-// `media-edit`), the platform MediaCodec + MediaMuxer backend
-// (`video_encoder`) on Android — both behind the one `encode` call shape.
-// `video_encode` owns the frame-count/motion caps and the desktop encode;
-// it delegates to `video_encoder` on Android, where no FFmpeg prefix exists.
+// The video-encoder seam: in-process `media_codec` on desktop and Android
+// (feature `media-edit`, static arm64 FFmpeg prefix on the phone), behind one
+// `encode` call shape. `video_encode` owns the frame count and motion caps.
 pub mod video_encode;
-pub mod video_encoder;
 // The video lane: a storyboard manifest becomes one MP4 (H.264 + AAC,
 // fast-start) in the office Library — the composition step after the
 // storyboard. Runtime gate = the storyboard's (speech; per-shot frame rules).
@@ -793,9 +790,10 @@ pub mod bonedry_tools;
 pub mod rootcause_tools;
 // The video-editing lane of the Generator panel: Library clips (stills held,
 // video trimmed) compose into one MP4 with optional audio overlays through the
-// in-process FFmpeg seam (`media-codec`). Desktop-only at RUNTIME
-// (`supported()` answers no on web and on mobile); the feature is what LINKS
-// FFmpeg, so the declarations are cfg-gated.
+// in-process FFmpeg seam (`media-codec`). Desktop + Android at RUNTIME
+// (`supported()` answers no on web and iOS); Android links a static arm64
+// FFmpeg prefix, and the feature is what LINKS FFmpeg, so the declarations are
+// cfg-gated.
 #[cfg(feature = "media-edit")]
 pub mod media_edit;
 #[cfg(feature = "media-edit")]

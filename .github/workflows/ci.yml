@@ -452,6 +452,33 @@ jobs:
           path: ~/.cargo/bin/cargo-ndk
           key: cargo-ndk-${{ runner.os }}
 
+      # Static arm64 FFmpeg for `media-edit` (now in release-android): cached
+      # by the build script's hash, so the ~10-15 min cross-build happens on a
+      # script change or cold cache, not every push. No runtime .so to stage —
+      # the archives link into libkawai_lib.so.
+      - name: Restore static FFmpeg (arm64)
+        id: ffmpeg-android
+        uses: actions/cache/restore@v4
+        with:
+          path: .ffmpeg-android/aarch64-linux-android
+          key: ffmpeg-android-aarch64-${{ hashFiles('scripts/ffmpeg/build-android.sh') }}
+      - name: Build static FFmpeg (arm64)
+        if: steps.ffmpeg-android.outputs.cache-hit != 'true'
+        run: scripts/ffmpeg/build-android.sh aarch64-linux-android
+      - name: Save static FFmpeg (arm64)
+        if: steps.ffmpeg-android.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ffmpeg-android/aarch64-linux-android
+          key: ${{ steps.ffmpeg-android.outputs.cache-primary-key }}
+      - name: Export Android FFmpeg env
+        run: |
+          eval "$(scripts/ffmpeg/export-android-env.sh aarch64-linux-android)"
+          {
+            echo "FFMPEG_DIR=$FFMPEG_DIR"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=$BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android"
+          } >> "$GITHUB_ENV"
+
       - name: Install cargo-ndk
         if: steps.cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --locked

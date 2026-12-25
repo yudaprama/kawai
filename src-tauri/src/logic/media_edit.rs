@@ -42,13 +42,12 @@ pub const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "m4v"];
 pub const AUDIO_EXTS: &[&str] = &["wav", "m4a", "mp3", "aac", "ogg", "oga", "flac"];
 
 /// Whether this process can edit video: the feature is linked AND the process
-/// is neither the web server nor a mobile build. Desktop-only for now; Android
-/// needs an FFmpeg prefix first (PLAN-concat-editor.md §8.4).
+/// is neither the web server nor iOS. Android links the same in-process
+/// `media_codec` against a static arm64 FFmpeg prefix (PLAN-concat-editor.md §7.1).
 pub fn supported() -> bool {
     cfg!(all(
         feature = "media-edit",
         not(feature = "web"),
-        not(target_os = "android"),
         not(target_os = "ios"),
     ))
 }

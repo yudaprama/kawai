@@ -6,11 +6,10 @@
 //! ENCODE only — the posed stills and narration clips are never re-rendered;
 //! they come from the Library by id.
 //!
-//! The encoder is platform-shaped behind one call (`video_encode::encode`):
-//! on desktop it runs in-process through the shared `media_codec` FFmpeg seam
-//! (the same in-process engine the editing lane uses — no subprocess), while
-//! Android uses the platform MediaCodec + MediaMuxer bridge
-//! (`logic::video_encoder`).
+//! The encoder is the same in-process `media_codec` FFmpeg seam on desktop and
+//! Android (`video_encode::encode`, feature `media-edit`, no subprocess):
+//! desktop links FFmpeg shared libraries, Android links a static arm64 prefix
+//! with MediaCodec JNI (`scripts/ffmpeg/build-android.sh`).
 //!
 //! The default clip is the slideshow: one still per shot held for the
 //! narration's duration at 24 fps. A shot that declares `motion` (v2

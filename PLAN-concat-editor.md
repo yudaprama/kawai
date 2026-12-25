@@ -36,8 +36,10 @@ sepuluh crate compile-green, seam `crates/engines/media-compose`, lane
 `concat-effects` (rantai visual, transisi cut-in, filter audio + knob majemuk)
 terpasang (§3 Fase 5); bukti end-to-end = `media_compose_smoke` (jalan lokal
 saat build hangat / di CI).
-Fase 6 (API/MCP) ❌ belum. Swap Android ke FFmpeg statis (§7.1 opsi A) juga
-belum — setelah slice desktop hijau.
+Fase 6 (API/MCP) ❌ belum. Android memakai FFmpeg statis arm64 in-process lewat
+`media-codec` (`media-edit` masuk `release-android`, `scripts/ffmpeg/build-android.sh`,
+§7.1 opsi A); build statis di-cache per hash skrip di `android-check` /
+`android-smoke` / `release-android-build.yml`.
 
 **Keputusan scope (2026-12-24):** **NLE penuh** — Fase 5 dikerjakan. Model AI
 diunduh dari HuggingFace on-demand; toolchain stable (≥1.95, crate vendored
@@ -62,7 +64,7 @@ ditunda (§7.2).
 | Umum | `serde`, `serde_json`, `toml 1.1`, `thiserror 2`, `clap 4.6`, `rayon 1.12`, `half 2.7.1`, `ndarray 0.17`, `memmap2 0.9`, `rustix`, `crossbeam-channel`, `parking_lot`, `uuid`, `glob`, `walkdir`, `dirs`, `getrandom 0.3/0.4`, `tempfile` | — | normatif sama |
 | Android/OS | `ndk 0.9`, `jni 0.22`, `ndk-context`, `windows-sys 0.61`, `objc2 0.6`, `libc` | — | sama |
 | TTS | `crates/integrations/supertonic` (MNN) + `logic/tts_tools.rs` `speech_synthesize` | — | fungsional; engine beda (bukan ONNX) — **tidak perlu diganti** |
-| Encode video | `logic/video.rs` + `logic/video_encode.rs` (desktop in-process `media-codec`; Android MediaCodec via `logic/video_encoder.rs` + `KawaiVideoEncoder.kt`) | — | satu-jalan dari manifest storyboard |
+| Encode video | `logic/video.rs` + `logic/video_encode.rs` (in-process `media-codec` di desktop dan Android) | — | satu-jalan dari manifest storyboard |
 | Decode media | `crates/engines/knowledge/src/media.rs` shell-out ke `ffmpeg` OS | — | bukan library; gagal tanpa ffmpeg |
 | 3D/2D generator | `jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`, `rootcause`, `bonedry` | — | keunggulan kawai, tidak ada di Concat |
 | Infrastruktur | `libsql` SQLite, auth worker, office/PDF stack, agent/supervisor/tool-catalog, Loki, Tauri multi-platform, React workbench | — | tidak dimiliki Concat |
@@ -102,16 +104,12 @@ ditunda (§7.2).
   - **Tanpa sidecar.** Android tidak boleh menjalankan proses dari writable
     storage (W^X sejak Android 10), jadi arsitektur edit tidak boleh berupa
     subprocess: `media-codec` menaut FFmpeg **in-process**
-    (`ffmpeg-the-third`), persis seperti `concat-media` — di Android nanti ia
-    memakai arsip FFmpeg **statis** hasil `ffmpeg-mobile.sh` (LGPL, MediaCodec
-    JNI aktif) plus MediaCodec NDK untuk AAC. Satu-satunya jalur codec adalah
-    `media-codec` in-process: `logic/media_edit.rs` dan lane storyboard/video
-    desktop (`logic/video_encode.rs`) memanggilnya langsung; tidak ada script
-    atau binary sidecar FFmpeg di repo. **Android masih pra-rilis** (belum
-    dirilis ke pengguna), jadi tidak ada kewajiban kompatibilitas: bridge
-    MediaCodec (`KawaiVideoEncoder.kt` + `video_encoder.rs`) hanya interim
-    sampai diganti langsung FFmpeg statis (opsi A, §7.1), lalu dihapus bersama
-    `logic/video_encoder.rs` (§5.5).
+    (`ffmpeg-the-third`), persis seperti `concat-media` — di Android ia memakai
+    arsip FFmpeg **statis** hasil `scripts/ffmpeg/build-android.sh` (LGPL 8.1.4,
+    PIC, API 26, MediaCodec JNI aktif, 16 KB pages). Satu-satunya jalur codec
+    adalah `media-codec` in-process: `logic/media_edit.rs` dan lane
+    storyboard/video (`logic/video_encode.rs`) memanggilnya langsung di kedua
+    platform; tidak ada script atau binary sidecar FFmpeg di repo.
   - Aturan mesin: jangan jalankan build berat lokal; verifikasi via CI.
 - **Concurrency**: engine Concat sinkron/blocking dengan thread pool sendiri
   (`concat-sched`, `concat-worker`); kawai memakai `tokio` + `spawn_blocking`
@@ -201,22 +199,20 @@ berbasis file Library.
 - `logic/media_edit.rs` memanggil `media-codec` (probe, decode, filter graph
   trim/split/concat/volume/speed + sound layer di atas campuran (`AudioBus`),
   re-encode, atau mix audio-only ke WAV lewat `mix_audio`) — **in-process,
-  tanpa spawn proses**. Lane storyboard/video desktop memakai seam yang sama lewat
+  tanpa spawn proses**. Lane storyboard/video memakai seam yang sama lewat
   `logic/video_encode.rs` (stills, `Segment::Frames` untuk shot bergerak,
   narration WAV sebagai `AudioOverlay`, progress per frame + pembatalan);
-  Android tetap memakai bridge MediaCodec (`logic/video_encoder.rs`) sampai
-  port FFmpeg statis (§5.5). Tidak ada dua backend FFmpeg.
+  desktop dan Android sama-sama memakai `media_codec`. Tidak ada dua backend FFmpeg.
 - Op agent baru `media_edit` (flat envelope `media_edit`, `kind`-tagged),
   didaftarkan ke `builtin.generator`; tidak confirmation-gated (lokal, gratis).
 - Backend FFmpeg di `media-codec` digerbangi **fitur** (`media-edit`), bukan
-  `cfg(target_os = "android")`, sehingga crate tetap Android-buildable: untuk
-  mengaktifkan Android nanti cukup (1) cross-build FFmpeg statis arm64
-  (port `ffmpeg-mobile.sh`), (2) `media-edit` masuk `release-android`,
-  (3) predicate `supported()` membuka Android — tanpa menulis ulang seam.
-  Hari ini predicate desktop-only dan alias Android tidak memuat fitur itu,
-  jadi build Android tetap tanpa FFmpeg. Bukti kelayakan Android:
-  `concat/src/scripts/ffmpeg-mobile.sh` + `concat/.github/workflows/mobile.yml`
-  (arsip statis PIC, API 26, MediaCodec JNI, AAC lewat `ndk::media::media_codec`).
+  `cfg(target_os = "android")`, sehingga satu seam melayani desktop dan Android:
+  `scripts/ffmpeg/build-android.sh` menghasilkan prefix statis arm64
+  (FFmpeg 8.1.4 LGPL, PIC, API 26, `--enable-jni --enable-mediacodec`,
+  `-Wl,-z,max-page-size=16384`), `scripts/ffmpeg/export-android-env.sh`
+  mengekspor `FFMPEG_DIR` + `BINDGEN_EXTRA_CLANG_ARGS_<target>`, dan
+  `media-edit` masuk `release-android` dengan `supported()` terbuka untuk
+  Android. Tidak ada `.so` runtime tambahan — arsip tertaut ke `libkawai_lib.so`.
 - UI: form edit sederhana di panel Generator + view registry
   (`tool-views` + `tool-renderers`, gated `registry-coverage.test.ts`).
 - Verifikasi: unit test filter graph + smoke `media_edit_smoke`
@@ -241,8 +237,9 @@ menyiapkan runtime per platform dan menulis `ffmpeg-runtime/bundle.json` yang
 di-merge sebagai `--config` kedua (macOS `Contents/Frameworks`, Linux
 `/usr/lib`, Windows resources di samping exe). Bukti: `media_edit_smoke` di
 `media-smoke`, `video_smoke` (probe MP4 via `media_codec::probe`), gate compile
-`--features media-edit` di `linux-check`/`macos-smoke`/`windows-smoke`. Sisa:
-swap Android ke FFmpeg statis (opsi A, §7.1) — pra-rilis, tanpa migrasi.
+`--features media-edit` di `linux-check`/`macos-smoke`/`windows-smoke`; Android
+memakai prefix statis yang sama lewat `media-codec` (`scripts/ffmpeg/build-android.sh`,
+§7.1).
 
 ### Fase 2 — Captions (STT on-device, LiteRT-LM Omni)
 
@@ -299,7 +296,7 @@ SRT dialokasikan proporsional terhadap durasi. SRT (+ VTT opsional) masuk
 office Library (`srt`/`vtt`). Tool + view di kedua registry (coverage-gated);
 section Captions di panel Generator. `captions` masuk `release-desktop`
 saja — TIDAK di set dev (dylib butuh bazel) dan TIDAK di `release-android`
-sampai port FFmpeg statis (§7.1). Bukti: `omni-spike.yml` (dispatch manual)
+(omni dylib belum di-stage untuk Android). Bukti: `omni-spike.yml` (dispatch manual)
 membangun shim, menjalankan matriks ukur, lalu `media_caption_smoke`
 (fixture → transkrip → SRT) end-to-end.
 - **Spike sebelum coding (§8.3 #2):** build + run + pengukuran terdokumentasi
@@ -450,8 +447,8 @@ warna/roda/kurva, dan durasi transisi.
 - Gate keras: `supported()` =
   `cfg!(all(feature = "media-compose", not(feature = "web")))`; fitur hanya
   di `release-desktop` — `release-android` dan kedua shape web tidak
-  mengompilasi graph wgpu. Bila kelak masuk Android (setelah FFmpeg statis,
-  §7.1 opsi A), gate-nya tetap `cargo ndk check` + uji perangkat.
+  mengompilasi graph wgpu; bila masuk Android, gate-nya tetap `cargo ndk check`
+  + uji perangkat.
 
 ### Fase 6 — API/MCP (opsional)
 
@@ -595,11 +592,11 @@ sekarang tersebar.
 | HTTP + downloader model | `concat-host` (ureq 2 + rustls/ring sendiri) | `kawai-http-client` (PQ TLS, reqwest 0.13) + pola `ensure_models` yang ada → jadikan satu `model-store` |
 | Text raster/shaping | — (`concat-text` di-vendor, bukan ditulis ulang) | vendor `concat-text` di atas `tiny-skia 0.12`, `fontdb`, `ttf-parser` yang sudah ada (tambah `rustybuzz`/`unicode-*`) |
 | Image decode / PNG | — | `image 0.25.10`, `png 0.18.1` — versi identik |
-| Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process melayani `media_edit` + lane storyboard/video desktop; shell-out `knowledge/media.rs` belum dimigrasi; Android nanti memakai backend FFmpeg statis yang sama (opsi A, §7.1) — **tanpa sidecar**, bridge MediaCodec dihapus saat swap (§5.5) |
+| Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process melayani `media_edit` + lane storyboard/video di desktop dan Android (statis arm64 dengan MediaCodec JNI, tanpa sidecar); shell-out `knowledge/media.rs` belum dimigrasi |
 | OCR / vision | `concat-vision` + `concat-infer` (ort) | OCR tetap MNN (`rust-paddle-ocr`); vendor `concat-vision` **tanpa `infer`** untuk mask/stroke/apply, model matting/upscale lewat MNN |
 | Preview / efek / UI | `slint`, `skia-safe`, `winit`, `wayland`, `arboard` | React + Tauri; `wgpu`/`naga` masuk via vendor `concat-render` (fitur `media-compose`, desktop) |
 | API / MCP | `concat-api/server/mcp` | agent tool registry + supervisor kawai; wrapper tipis bila perlu |
-| Android | `uniffi`, `concat-mobile` | Tauri Android + JNI; `KawaiVideoEncoder.kt` hanya interim sampai FFmpeg statis (opsi A) menggantikannya |
+| Android | `uniffi`, `concat-mobile` | Tauri Android + JNI; `KawaiHeadless.kt`, `KawaiForeground.kt` dan FFmpeg statis in-process lewat `media-codec` |
 
 ### 5.3 Konsolidasi bertahap (mulai saat consumer kedua ada)
 
@@ -607,13 +604,11 @@ Hanya `media-codec` yang dikerjakan di slice pertama Fase 1; empat sisanya
 menunggu consumer kedua agar refactor tidak mendahului fitur:
 
 1. **`media-codec`** — satu crate pembungkus codec untuk semua, semuanya
-   in-process: `logic/video_encode.rs` (desktop storyboard/video memanggil
-   `media_codec`), `logic/video_encoder.rs` (MediaCodec Android interim —
-   dihapus saat Android pindah langsung ke FFmpeg statis),
-   `crates/engines/knowledge/src/media.rs` (shell-out `ffmpeg` OS — target
-   migrasi). Inti codec = vendor `concat-media` (+ `concat-core`,
-   `concat-stretch`) — `ffmpeg-the-third` transitif, tanpa subprocess (§5.5).
-   Satukan `rgba_to_i420`, WAV stitcher, probe/durasi. Satu dependency
+   in-process: `logic/video_encode.rs` (storyboard/video di desktop dan Android
+   memanggil `media_codec`), `crates/engines/knowledge/src/media.rs` (shell-out
+   `ffmpeg` OS — target migrasi). Inti codec = vendor `concat-media` (+
+   `concat-core`, `concat-stretch`) — `ffmpeg-the-third` transitif, tanpa
+   subprocess (§5.5). Satukan WAV stitcher, probe/durasi. Satu dependency
    membayar tiga jalur sekaligus.
    *Catatan migrasi (dipetakan 2026-12-20, belum dieksekusi):*
    `knowledge/src/media.rs` BUKAN audio-decode saja — ia juga menyampling
@@ -634,8 +629,8 @@ menunggu consumer kedua agar refactor tidak mendahului fitur:
    budget; dipakai 12 file `logic/*` yang sudah `spawn_blocking`
    (jolteon, sculta, clipen, hullyeah, caulker, rootcause, bonedry, motion,
    manimgx, tts) + encode video + caption/vision.
-4. **`frame` primitives** — tipe `RgbaFrame` + crop/scale/overlay/alpha/I420;
-   saat ini tersebar di `video_encode.rs`, `motion.rs`, `video_encoder.rs`, `image`.
+4. **`frame` primitives** — tipe `RgbaFrame` + crop/scale/overlay/alpha;
+   saat ini tersebar di `video_encode.rs`, `motion.rs`, `image`.
 5. **`audio` primitives** — baca/tulis/mix/resample WAV; dipakai TTS, storyboard,
    video, voiceover.
 
@@ -666,42 +661,33 @@ menunggu consumer kedua agar refactor tidak mendahului fitur:
 
 Aturan arsitektur (bukan preferensi): **tidak ada subprocess di jalur edit.**
 Android 10+ melarang eksekusi binary dari writable storage, jadi semua codec
-ditaut in-process. `media-codec` adalah satu-satunya seam FFmpeg: desktop
-menjalankan `media_edit` + lane storyboard/video in-process lewatnya; Android
-saat ini masih memakai bridge MediaCodec (pra-rilis, interim) sampai FFmpeg
-statis masuk.
+ditaut in-process. `media-codec` adalah satu-satunya seam FFmpeg: desktop dan
+Android menjalankan `media_edit` + lane storyboard/video in-process lewatnya.
 
 | Backend `media-codec` | Platform | Isi |
 |---|---|---|
-| `FfmpegBackend` (vendor `concat-media`) | desktop sekarang (`media-edit` + storyboard/video); Android nanti (**satu-satunya** backend di sana) | `ffmpeg-the-third` → libavformat/libavcodec/libavfilter/libswscale/libswresample in-process; filter graph, decode/encode, mux |
-| `MediaCodecBackend` (yang sudah ada) | Android pra-rilis (interim) | `logic/video_encoder.rs` + `KawaiVideoEncoder.kt` (MediaCodec AVC/AAC via JNI) — lane storyboard/video Android sekarang; **bukan** bagian `media-codec`, dihapus saat swap ke FFmpeg statis |
+| `FfmpegBackend` (vendor `concat-media`) | desktop dan Android (`media-edit` + storyboard/video; satu-satunya backend) | `ffmpeg-the-third` → libavformat/libavcodec/libavfilter/libswscale/libswresample in-process; filter graph, decode/encode, mux |
 
 Konsekuensi yang harus dijaga:
 
 - `media-codec` **tidak** memanggil `std::process::Command` dan tidak
   bergantung pada binary ffmpeg eksternal; FFmpeg ditaut in-process lewat
   `ffmpeg-the-third`. `scripts/ffmpeg/` hanya berisi provisioning + packaging
-  shared runtime (`fetch-shared.sh`, `stage-runtime.sh`, `with-runtime.sh`);
-  tidak ada binary/script sidecar.
+  runtime (`fetch-shared.sh` + `stage-runtime.sh` di desktop,
+  `build-android.sh` + `export-android-env.sh` di Android); tidak ada
+  binary/script sidecar.
 - FFmpeg digerbangi fitur (`media-edit`), bukan `cfg(target_os)`; di Android
-  nanti `FFMPEG_DIR` menunjuk prefix hasil cross-build statis (pola
-  `ffmpeg-mobile.sh`), bukan `pkg-config` host.
+  `FFMPEG_DIR` menunjuk prefix hasil `scripts/ffmpeg/build-android.sh`
+  (arsip statis PIC arm64, MediaCodec JNI, 16 KB pages), bukan `pkg-config` host.
 - `web` tidak pernah menautnya (`--no-default-features --features web`).
-- **Tanpa migrasi (Android masih pra-rilis).** Tidak ada dual-backend
-  permanen atau lapisan kompatibilitas:
-  - Desktop: `media_edit` dan lane storyboard/video (`logic/video_encode.rs`)
-    memakai `media_codec` in-process; provisioning FFmpeg bersama ada di
-    `scripts/ffmpeg/fetch-shared.sh` + `stage-runtime.sh`.
-  - Android: belum dirilis ke pengguna → tidak ada yang bergantung pada
-    `KawaiVideoEncoder.kt`. Saat FFmpeg statis masuk, lane storyboard/video
-    Android dan `media-edit` langsung memakai `media_codec`; bridge Kotlin +
-    `video_encoder.rs` + `rgba_to_i420` dihapus, bukan dipertahankan
-    berdampingan.
-- Verifikasi Android-buildable yang murah hari ini: `cargo check -p
-  media-codec` di host desktop (kode tidak boleh berisi `cfg(desktop)` yang
-  menyembunyikan API), plus gate CI arm64 terpisah (cross-build FFmpeg +
-  `cargo ndk check -p media-codec`) saat fase Android dimulai — bukan di
-  setiap push.
+- Satu jalur di kedua platform: `media_edit` dan lane storyboard/video
+  (`logic/video_encode.rs`) memakai `media_codec` in-process; provisioning
+  desktop ada di `scripts/ffmpeg/fetch-shared.sh` + `stage-runtime.sh`,
+  Android di `scripts/ffmpeg/build-android.sh` (di-cache per hash skrip di
+  `android-check`, `android-smoke`, `release-android-build.yml`).
+- Gate Android: `cargo check -p media-codec` di host desktop (kode tidak boleh
+  berisi `cfg(desktop)` yang menyembunyikan API) + `cargo ndk check` dengan
+  prefix statis arm64 di CI.
 
 ### 5.6 Dampak ke fase
 
@@ -741,8 +727,8 @@ Konsekuensi yang harus dijaga:
   ffmpeg eksternal; FFmpeg hanya lewat `ffmpeg-the-third` in-process
 - **Android-buildable**: `media-codec` tidak menyembunyikan API di balik
   `cfg(desktop)`/`cfg(target_os = "macos")`; `cfg(target_os = "android")`
-  hanya sah di kode platform codec (mis. `concat-media/src/audio/android_aac.rs`
-  atau bridge MediaCodec), bukan di seam `media-codec`
+  hanya sah di kode platform codec (mis. `concat-media/src/audio/android_aac.rs`),
+  bukan di seam `media-codec`
 - `bun run build` + `bun run typecheck` untuk perubahan frontend
 - smoke khusus: `media_edit_smoke`, `media_caption_smoke`,
   `media_cutout_smoke`, `media_title_smoke`, `media_compose_smoke`
@@ -763,21 +749,18 @@ Konsekuensi yang harus dijaga:
   (`qwen3_asr_0.6b_5s_i8.litertlm`, fallback `moonshine-tiny`/`whisper-tiny`
   untuk RAM kecil) — bukan `whisper-rs` (tanpa cmake/build C baru). Fase 3
   (matting/upscale/isolasi suara) lewat MNN.
-- **Android nanti = opsi A (FFmpeg statis in-process).** Port
-  `ffmpeg-mobile.sh` (FFmpeg 8.1.4, statis + PIC, API 26, `--enable-jni
+- **Android = opsi A (FFmpeg statis in-process).** `scripts/ffmpeg/build-android.sh`
+  membangun FFmpeg 8.1.4 LGPL (statis + PIC, API 26, `--enable-jni
   --enable-mediacodec`, tanpa program/doc/lib eksternal, `-Wl,-z,
-  max-page-size=16384` untuk halaman 16 KB) → prefix `FFMPEG_DIR` arm64 →
-  `media-edit` masuk `release-android`. Paritas penuh (trim/split/concat/
-  speed/filter/title) dari engine yang sama; encoding tetap memakai silicon
-  ponsel lewat MediaCodec JNI. Opsi B (perluas bridge MediaCodec) tidak
-  dipilih: tiap kemampuan edit butuh implementasi Kotlin/JNI kedua, perilaku
-  bergantung codec perangkat, tanpa filter graph. **Android masih pra-rilis →
-  tanpa migrasi/kompatibilitas**: `KawaiVideoEncoder.kt` hanya interim sampai
-  penggantian langsung ke FFmpeg statis, lalu dihapus bersama
-  `video_encoder.rs`. Ukur delta ukuran APK
-  di gate Android (job terpisah + cache, bukan tiap push); tinjau ulang hanya
-  bila melewati anggaran ukuran. **Eksekusi tetap setelah slice desktop
-  hijau.**
+  max-page-size=16384` untuk halaman 16 KB) → prefix `FFMPEG_DIR` arm64 di
+  `.ffmpeg-android/<target>`; `scripts/ffmpeg/export-android-env.sh` mengekspor
+  `FFMPEG_DIR`, NDK roots, `BINDGEN_EXTRA_CLANG_ARGS_<target>` dan `RUSTFLAGS`.
+  Arsip tertaut ke `libkawai_lib.so` (tanpa `.so` runtime atau sidecar), dan
+  `media-edit` masuk `release-android` / `release-android-play`. Paritas penuh
+  (trim/split/concat/speed/filter/audio-mix) dari engine yang sama; encoding
+  tetap memakai silicon ponsel lewat MediaCodec JNI. Prefix di-cache per hash
+  skrip di `android-check`, `android-smoke`, `release-android-build.yml`;
+  pantau delta ukuran APK di gate Android.
 
 ### 7.2 Keputusan (diputuskan 2026-12-24)
 
@@ -808,11 +791,11 @@ FFmpeg, maupun konsolidasi selain `media-codec`.
 1. **Scope:** Fase 1 saja — edit mp4 dari file Library (trim/split/concat/
    speed/gabung audio). Fase 2–5 menunggu slice ini hijau.
 2. **Android:** desktop dulu. `media-edit` belum masuk `release-android`;
-   `supported()` menjawab `false` di Android dan `web`
+   `supported()` menjawab `false` di `web` dan iOS
    (`cfg!(all(feature = "media-edit", not(feature = "web"), not(target_os =
-   "android"), not(target_os = "ios")))`). Android tetap jalur MediaCodec.
-   Lane storyboard/video desktop memakai `media_codec` lewat `logic/video_encode.rs`
-   (feature `media-edit`), dengan predicate runtime yang sama.
+   "ios")))`). `media-edit` masuk `release-desktop` dan `release-android`;
+   `media_edit` dan lane storyboard/video memakai `media_codec` lewat
+   `logic/video_encode.rs` di kedua platform.
 3. **Toolchain:** CI stable (≥1.95); crate vendored tetap `edition = "2024"`.
 
 ### 8.2 Langkah eksekusi (satu PR draft, verifikasi via CI)
@@ -915,17 +898,12 @@ release.
   membacanya (false → toolset `None`, op error). `cargo check --features
   release-desktop,web` tetap mengompilasi crate-nya, tapi proses web tidak
   menawarkan surface apa pun.
-- **Android** masih pra-rilis (belum dirilis ke pengguna → tanpa migrasi):
-  hari ini tetap jalur `KawaiVideoEncoder.kt` (MediaCodec), dan build Android
-  **tidak** menaut FFmpeg (`media-edit` tidak ada di alias `release-android`).
-  Lane storyboard/video desktop memakai `media_codec` (feature `media-edit`),
-  satu-satunya jalur FFmpeg di desktop. Saat fase Android dimulai —
-  **keputusan opsi A (§7.1)**: port `ffmpeg-mobile.sh` (statis, PIC, API 26,
-  MediaCodec JNI, LGPL) → `FFMPEG_DIR` prefix arm64 → `media-edit` masuk
-  `release-android` → predicate membuka Android → `cargo ndk check` + smoke
-  perangkat. Lane storyboard/video Android langsung pindah ke `media-codec`;
-  bridge MediaCodec + `video_encoder.rs` dihapus (swap, bukan migrasi). Tidak
-  ada perubahan seam dan tidak ada sidecar di jalur mana pun (§5.5).
+- **Android**: `media-edit` masuk `release-android` / `release-android-play`
+  dengan `scripts/ffmpeg/build-android.sh` (statis, PIC, API 26, MediaCodec JNI,
+  LGPL, 16 KB pages) → `FFMPEG_DIR` prefix arm64 → `cargo ndk check` +
+  `android-smoke` di perangkat. `media_edit` dan lane storyboard/video memakai
+  `media_codec` di desktop dan Android; tidak ada perubahan seam dan tidak ada
+  sidecar di jalur mana pun (§5.5).
 
 Kriteria "desktop jalan" untuk slice 1:
 

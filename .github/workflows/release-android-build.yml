@@ -168,6 +168,33 @@ jobs:
             echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
           } >> "$GITHUB_ENV"
 
+      # Static arm64 FFmpeg for the `media-edit` lane (release-android): the
+      # archives link into libkawai_lib.so, so no runtime .so is staged into
+      # jniLibs. Cached by the build script's hash.
+      - name: Restore static FFmpeg (arm64)
+        id: ffmpeg-android
+        uses: actions/cache/restore@v4
+        with:
+          path: .ffmpeg-android/aarch64-linux-android
+          key: ffmpeg-android-aarch64-${{ hashFiles('scripts/ffmpeg/build-android.sh') }}
+      - name: Build static FFmpeg (arm64)
+        if: steps.ffmpeg-android.outputs.cache-hit != 'true'
+        run: scripts/ffmpeg/build-android.sh aarch64-linux-android
+      - name: Save static FFmpeg (arm64)
+        if: steps.ffmpeg-android.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ffmpeg-android/aarch64-linux-android
+          key: ${{ steps.ffmpeg-android.outputs.cache-primary-key }}
+      - name: Export Android FFmpeg env
+        run: |
+          eval "$(scripts/ffmpeg/export-android-env.sh aarch64-linux-android)"
+          {
+            echo "FFMPEG_DIR=$FFMPEG_DIR"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=$BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android"
+            echo "RUSTFLAGS=$RUSTFLAGS"
+          } >> "$GITHUB_ENV"
+
       # cargo-mobile2 force-symlinks the NDK sysroot's libc++_shared.so into
       # jniLibs on EVERY rust build (src/android/jnilibs.rs symlink_lib — no
       # existence check), so it can replace a stripped copy with an unstripped
