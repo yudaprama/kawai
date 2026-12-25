@@ -348,10 +348,22 @@ jobs:
       # load-time dependency), so an absent dylib only turns the captions lane
       # off — a shipped build is never bricked by it.
       - name: Stage litert-omni (captions seam)
+        id: litert-omni
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_arm64"
           cd cognee-litert-lm/vendor/LiteRT-LM
+          # A cache hit restores native/ with bazel-mode (non-writable) files;
+          # re-copying over the restored shim dies with `cp: ... Permission
+          # denied`. The dylib only ever enters native/ through this step, so
+          # its presence means the cache already carries the signed,
+          # rpath-fixed copy — skip the rebuild. Otherwise make the restored
+          # tree writable (the owner can always chmod) and stage fresh.
+          chmod -R u+w ../../native 2>/dev/null || true
+          if [ -f ../../native/liblitert-omni.dylib ]; then
+            echo "liblitert-omni.dylib already staged by the dylib cache — skipping the omni build."
+            exit 0
+          fi
           bazel build //omni/c:litert-omni --config=macos_arm64 --jobs=6
           cp bazel-bin/omni/c/liblitert-omni.dylib ../../native/
           install_name_tool -id @rpath/liblitert-omni.dylib ../../native/liblitert-omni.dylib
@@ -364,7 +376,7 @@ jobs:
       # build itself fails — a partial set under the canonical key would
       # poison every future hit.
       - name: Save litert-lm dylibs
-        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
+        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success' && steps.litert-omni.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: cognee-litert-lm/native
@@ -552,9 +564,21 @@ jobs:
       # Stage the captions-seam shared library (unconditional, see the macOS
       # step for why). Lands in /usr/lib with the rest of the set.
       - name: Stage litert-omni (captions seam)
+        id: litert-omni
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM
+          # Same rule as macOS: a cache hit restores native/ with bazel-mode
+          # (non-writable) files, and re-copying over the restored shim dies
+          # with `cp: ... Permission denied` (2026-12-25 releases). The .so
+          # only ever enters native/ through this step, so its presence means
+          # the cache already carries it — skip the rebuild; make the
+          # restored tree writable for the fresh-stage path.
+          chmod -R u+w ../../native 2>/dev/null || true
+          if [ -f ../../native/liblitert-omni.so ]; then
+            echo "liblitert-omni.so already staged by the dylib cache — skipping the omni build."
+            exit 0
+          fi
           bazel build //omni/c:litert-omni --config=linux_x86_64 --jobs=6
           cp bazel-bin/omni/c/liblitert-omni.so ../../native/
 
@@ -564,7 +588,7 @@ jobs:
       # build itself fails — a partial set under the canonical key would
       # poison every future hit.
       - name: Save litert-lm shared library
-        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
+        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success' && steps.litert-omni.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: cognee-litert-lm/native
