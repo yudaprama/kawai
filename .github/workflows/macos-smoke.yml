@@ -1,10 +1,14 @@
 name: macos-smoke
 
-# macOS on-device smoke gate — the full desktop gate (unit tests, on-device
-# streaming, cloud smokes, analytics, media-edit). Runs as its own workflow
-# (same split as evals.yml / windows-smoke.yml) so a queued macos-26 runner
-# never holds ci.yml — and therefore release.yml's workflow_run gate — while
-# macOS runner capacity is constrained.
+# macOS-only smoke gate — the two steps that genuinely need macOS:
+# on-device streaming at the desktop-default 16384 KV budget (the linux
+# twin in linux-smokes runs 4096: 16 GB ubuntu runners died allocating the
+# full budget) and the media-edit link check against the staged Homebrew
+# FFmpeg closure the macOS bundle ships. The OS-independent half (unit
+# tests, draft/planner/analytics smokes) lives in portable-smoke.yml on
+# ubuntu — macOS runner capacity is scarce (Nov/Dec 2026: queued jobs
+# cancel after ~15 min with zero steps), so every step that does not need
+# macOS runs there.
 #
 # NOT a release gate: release.yml triggers on ci.yml only, so the draft
 # release is built while this runs. A red smoke never deletes the draft —
@@ -34,12 +38,11 @@ jobs:
     # chore(release) commit.
     if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
     # CI runners are ephemeral: debuginfo and incremental artifacts lengthen
-    # cold Rust builds but do not change the test or smoke binaries' behavior.
-    # Keep source locations in normal compiler diagnostics; runtime backtraces
-    # are the only intentionally reduced diagnostic detail here.
+    # cold Rust builds but do not change the smoke binaries' behavior. Keep
+    # source locations in normal compiler diagnostics; runtime backtraces are
+    # the only intentionally reduced diagnostic detail here.
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
 
     steps:
@@ -59,20 +62,6 @@ jobs:
           # Default post-if is `success()`: a timed-out run saves no target
           # dir, so the next run recompiles from cold (the 120/150-min loop).
           cache-on-failure: true
-
-      # Tool-catalog embedded replica (headless data root = /tmp/kawai).
-      # planner_smoke opens the replica and a FRESH one full-downloads the
-      # whole ~46 MB catalog from the catalog sqld EVERY run — the
-      # syncs-quota drain. Static key: the save is skipped once the key
-      # exists, so the replica ages deliberately — staleness is safe because
-      # the supervisor's fingerprint gate detects a local-vs-remote mismatch
-      # and delta-syncs (KBs), a matching fingerprint skips the sync entirely
-      # (zero bytes), and a 24h ceiling forces a resync regardless.
-      - name: Cache tool-catalog replica
-        uses: actions/cache@v4
-        with:
-          path: /tmp/kawai/tool-catalog
-          key: tool-catalog-replica-v1
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
@@ -128,31 +117,12 @@ jobs:
           install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
           bash ../../../scripts/bundle-litert-dylibs.sh
 
-      # ── Unit tests (41: fence parsing, transcript compaction, draft JSON,
-      #    ooxml round-trips, rag FTS mirror, code_run loop + code_subagent …)
-      #    `code` rides along so the coding loop's tests (isolated subagent
-      #    clone, fence batches, persistence) run with the litert graph they
-      #    are gated on. ──
-      - name: cargo test (litert + code + office)
-        working-directory: src-tauri
-        env:
-          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
-          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-          LLVM_PROFILE_FILE: /dev/null
-        run: cargo test --features litert,code --lib
-
-      # ── Unit tests (local-llm: generation gate, FIFO queue, stateless
-      #    reset, tool-call parsing, message builder) ──
-      - name: cargo test (local-llm; generation gate + queue)
-        working-directory: local-llm
-        env:
-          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
-          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-        run: cargo test --lib
-
       # ── Smoke 1: on-device streaming (Roadmap MVP 3). The PRODUCTION model:
       #    gemma-4-E4B-it (litert-community, public) — the same weights the
-      #    desktop bundles and evals.yml ship.
+      #    desktop bundles and evals.yml ship. This instance is the macOS
+      #    platform gate at the desktop-default 16384 KV budget; the
+      #    linux-smokes twin runs at 4096 (runner RAM), so this is the only
+      #    per-push exercise of the production memory envelope.
       # Same quota rationale as linux-smokes: no model cache — the 3.5 GB
       # entry was the largest eviction driver in the repo's 10 GB
       # Actions-cache quota; the HuggingFace download costs ~2-3 min.
@@ -169,57 +139,6 @@ jobs:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
         run: cargo run --example local_llm_smoke --features litert -- ${{ github.workspace }}/smoke-model/gemma-4-E4B-it.litertlm
-
-      # ── Smoke 2: hybrid cloud tier. The zai key comes from the compiled
-      #    kawai-vault constants (cargo git dep — authenticated via the PAT
-      #    rewrite above), so no extra secrets. Data goes to /tmp.
-      #    remote_smoke runs in linux-smokes — the OS-independent smokes are
-      #    partitioned across the two jobs so neither carries them all.
-      - name: draft_smoke (cloud → docx artifact + receipt)
-        working-directory: src-tauri
-        env:
-          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
-          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-          LLVM_PROFILE_FILE: /dev/null
-        run: cargo run --example draft_smoke --features litert
-
-      # ── Smoke 3b: planner quality. Cloud-only — no on-device model. Runs
-      #    the production supervisor planner (build_supervisor_registry +
-      #    plan_task) for a few multi-step goals and validates each returned
-      #    TaskPlan structurally (steps, tool names, shape).
-      - name: planner_smoke (supervisor planner quality)
-        working-directory: src-tauri
-        env:
-          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
-          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-          LLVM_PROFILE_FILE: /dev/null
-          KAWAI_BINANCE_REST_BASE: https://data-api.binance.vision
-          # NEVER sync the tool catalog from CI (syncs-quota drain): the
-          # planner reads the cached replica above; a cache miss degrades to
-          # core tools, which this smoke tolerates (structural validation).
-          KAWAI_TOOL_CATALOG_OFFLINE: "1"
-          # Dump up to 8k chars of any off-protocol planner reply — a
-          # recurring protocol drift (2026-10-25, 2026-10-26) is otherwise
-          # undebuggable from the 160-char excerpt alone.
-          KAWAI_PLANNER_DEBUG: "1"
-          # Dedicated smoke account (NOT a personal account) — the smoke
-          # signs in at runtime, which arms the gateway-*/candidates: GLM
-          # quality + capacity via kawai-server instead of the free-tier
-          # openrouter fallback whose weak model goes off-protocol mid-plan
-          # and rate-limits under repair rounds (2026-11-12 planner_smoke
-          # failures). Rotate only if the account is compromised.
-          KAWAI_SMOKE_EMAIL: ${{ secrets.KAWAI_SMOKE_EMAIL }}
-          KAWAI_SMOKE_PASSWORD: ${{ secrets.KAWAI_SMOKE_PASSWORD }}
-        run: cargo run --example planner_smoke --features litert,binance
-
-      
-
-      # ── Smoke (offline): analytics agent tools — csv + the xlsx bridge
-      #    (typed conversion, sidecar cache) through the office store.
-      #    No network, no model. (binance_smoke runs in linux-smokes.)
-      - name: analytics_smoke (data_schema/data_query + xlsx bridge)
-        run: cargo run --example analytics_smoke
-        working-directory: src-tauri
 
       # ── media-edit: the FFmpeg seam compiles on macOS against the staged
       #    Homebrew closure (the same rewrite the release bundle ships in

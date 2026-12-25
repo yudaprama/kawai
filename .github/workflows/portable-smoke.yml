@@ -1,0 +1,209 @@
+name: portable-smoke
+
+# The OS-independent half of macos-smoke: unit tests (src-tauri litert+code,
+# local-llm) and the cloud/offline smokes (draft, planner, analytics) on
+# ubuntu-22.04. None of them touch a platform API, and macOS runner capacity
+# is scarce (Nov/Dec 2026: queued jobs cancel after ~15 min with zero
+# steps), so every step that does not need macOS runs here instead. The
+# macOS-bound steps (on-device streaming at the production KV budget, the
+# media-edit link check against the Homebrew FFmpeg staging) stay in
+# macos-smoke.yml.
+#
+# The litert engine dylib restores the SHARED linux cache key (ci.yml's
+# linux-build and catalog-seed use the identical key), so the bazel build
+# below only runs on a cache miss.
+#
+# NOT a release gate (same as macos-smoke): release.yml triggers on ci.yml
+# only.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: portable-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable-smoke:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    # Bot bump commits (chore(release): vX) only move the version string —
+    # nothing to smoke. Same guard as macos-smoke.
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
+    # CI runners are ephemeral: debuginfo and incremental artifacts lengthen
+    # cold Rust builds but do not change the test or smoke binaries' behavior.
+    # Keep source locations in normal compiler diagnostics; runtime backtraces
+    # are the only intentionally reduced diagnostic detail here.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Git auth for private dependencies
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.RELEASE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # Default post-if is `success()`: a timed-out run saves no target
+          # dir, so the next run recompiles from cold.
+          cache-on-failure: true
+
+      # Tool-catalog embedded replica for planner_smoke. The headless data
+      # root is std::env::temp_dir()/kawai (kawai_paths::data_root), which on
+      # a LINUX runner is /tmp/kawai — the cache path finally aligns (the
+      # same step on macOS never hit: $TMPDIR is /var/folders/..., so
+      # planner full-synced the ~46 MB catalog every run). Static key: the
+      # save is skipped once the key exists, so the replica ages deliberately
+      # — staleness is safe because the supervisor's fingerprint gate detects
+      # a local-vs-remote mismatch and delta-syncs (KBs), a matching
+      # fingerprint skips the sync entirely (zero bytes), and a 24h ceiling
+      # forces a resync regardless.
+      - name: Cache tool-catalog replica
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kawai/tool-catalog
+          key: tool-catalog-replica-v1
+
+      - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
+        run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
+
+      # ── Cached LiteRT-LM shared-object set — SAME key as ci.yml's
+      #    linux-build and catalog-seed (repo-wide cache), so this job
+      #    usually restores instead of building. NO restore-keys: a partial
+      #    hit would restore a .so built from different sources. ──
+      - name: LiteRT-LM dylib cache key
+        id: litert-lib-key
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C cognee-litert-lm/vendor/LiteRT-LM rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore litert-lm dylibs
+        id: litert-lib
+        uses: actions/cache@v4
+        with:
+          path: cognee-litert-lm/native
+          save-always: true
+          key: litert-lib-linux-x86_64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/prebuilt/linux_x86_64/*.so') }}
+
+      - name: Mount bazel cache
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-x86_64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-linux-x86_64-
+
+      # bindgen needs libclang; bazel needs clang-18; the tests build the
+      # src-tauri lib, which links tauri (GTK/webkit headers). Same apt set
+      # as ci.yml's linux jobs (ubuntu-22.04 keeps glibc >= 2.35).
+      - name: Install system deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 1000
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 1000
+
+      - name: Build litert-lm shared library
+        if: steps.litert-lib.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd cognee-litert-lm/vendor/LiteRT-LM
+          bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
+          mkdir -p ../../native
+          cp bazel-bin/c/liblitert-lm.so ../../native/
+          # Companion libraries are load-time dependencies of the engine
+          # (libwebgpu_dawn.so); stage them next to the main .so so
+          # LD_LIBRARY_PATH=<native> resolves them.
+          cp prebuilt/linux_x86_64/*.so ../../native/
+
+      # ── Unit tests (41: fence parsing, transcript compaction, draft JSON,
+      #    ooxml round-trips, rag FTS mirror, code_run loop + code_subagent …)
+      #    `code` rides along so the coding loop's tests (isolated subagent
+      #    clone, fence batches, persistence) run with the litert graph they
+      #    are gated on. ──
+      - name: cargo test (litert + code + office)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo test --features litert,code --lib
+
+      # ── Unit tests (local-llm: generation gate, FIFO queue, stateless
+      #    reset, tool-call parsing, message builder) ──
+      - name: cargo test (local-llm; generation gate + queue)
+        working-directory: local-llm
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
+        run: cargo test --lib
+
+      # ── Smoke (offline): analytics agent tools — csv + the xlsx bridge
+      #    (typed conversion, sidecar cache) through the office store.
+      #    No network, no model. (binance_smoke runs in linux-smokes.)
+      - name: analytics_smoke (data_schema/data_query + xlsx bridge)
+        working-directory: src-tauri
+        run: cargo run --example analytics_smoke
+
+      # ── Smoke: hybrid cloud tier → docx artifact. The zai key comes from
+      #    the compiled kawai-vault constants (cargo git dep — authenticated
+      #    via the PAT rewrite above), so no extra secrets. Data goes to
+      #    /tmp on a scratch filesystem.
+      - name: draft_smoke (cloud → docx artifact + receipt)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo run --example draft_smoke --features litert
+
+      # ── Smoke: supervisor planner quality. Cloud-only — no on-device
+      #    model. Runs the production supervisor planner
+      #    (build_supervisor_registry + plan_task) for a few multi-step
+      #    goals and validates each returned TaskPlan structurally (steps,
+      #    tool names, shape).
+      - name: planner_smoke (supervisor planner quality)
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+          KAWAI_BINANCE_REST_BASE: https://data-api.binance.vision
+          # NEVER sync the tool catalog from CI (syncs-quota drain): the
+          # planner reads the cached replica above; a cache miss degrades to
+          # core tools, which this smoke tolerates (structural validation).
+          KAWAI_TOOL_CATALOG_OFFLINE: "1"
+          # Dump up to 8k chars of any off-protocol planner reply — a
+          # recurring protocol drift (2026-10-25, 2026-10-26) is otherwise
+          # undebuggable from the 160-char excerpt alone.
+          KAWAI_PLANNER_DEBUG: "1"
+          # Dedicated smoke account (NOT a personal account) — the smoke
+          # signs in at runtime, which arms the gateway-*/candidates: GLM
+          # quality + capacity via kawai-server instead of the free-tier
+          # openrouter fallback whose weak model goes off-protocol mid-plan
+          # and rate-limits under repair rounds (2026-11-12 planner_smoke
+          # failures). Rotate only if the account is compromised.
+          KAWAI_SMOKE_EMAIL: ${{ secrets.KAWAI_SMOKE_EMAIL }}
+          KAWAI_SMOKE_PASSWORD: ${{ secrets.KAWAI_SMOKE_PASSWORD }}
+        run: cargo run --example planner_smoke --features litert,binance
