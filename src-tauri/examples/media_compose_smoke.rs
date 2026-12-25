@@ -264,6 +264,7 @@ async fn main() {
     // 5. export — stream progress, then sniff the MP4 back.
     let token = tokio_util::sync::CancellationToken::new();
     let stream = kawai_lib::logic::media_compose::render_stream(
+        user,
         document.clone(),
         kawai_lib::logic::media_compose::RenderRequest {
             output: root
