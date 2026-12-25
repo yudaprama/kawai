@@ -193,9 +193,10 @@ berbasis file Library.
   `media-codec` adalah satu-satunya batas FFmpeg; `logic/*` tidak menyentuh
   FFmpeg.
 - Di-gate fitur Cargo `media-edit` yang masuk `release-desktop`,
-  `catalog-seed`, dev; **tidak** masuk `release-android` (dulu) maupun `web`.
-  `supported()` = desktop-only (`!cfg!(feature = "web") && !cfg!(target_os =
-  "android")`).
+  `release-android`, `release-android-play`, dan daftar dev; **tidak** masuk
+  `web` maupun `catalog-seed`. `supported()` =
+  `cfg!(all(feature = "media-edit", not(feature = "web"), not(target_os =
+  "ios")))`.
 - `logic/media_edit.rs` memanggil `media-codec` (probe, decode, filter graph
   trim/split/concat/volume/speed + sound layer di atas campuran (`AudioBus`),
   re-encode, atau mix audio-only ke WAV lewat `mix_audio`) — **in-process,
@@ -294,9 +295,11 @@ bundel 915 MB saat pemakaian pertama, mengalirkan partial per jendela, dan
 membawa `timingsEstimated: true` — seam mengembalikan teks polos, jadi segmen
 SRT dialokasikan proporsional terhadap durasi. SRT (+ VTT opsional) masuk
 office Library (`srt`/`vtt`). Tool + view di kedua registry (coverage-gated);
-section Captions di panel Generator. `captions` masuk `release-desktop`
-saja — TIDAK di set dev (dylib butuh bazel) dan TIDAK di `release-android`
-(omni dylib belum di-stage untuk Android). Bukti: `omni-spike.yml` (dispatch manual)
+section Captions di panel Generator. `captions` masuk `release-desktop` dan
+`release-android` / `release-android-play` — TIDAK di set dev (shim omni butuh
+bazel). Android memakai engine yang sama: `release-android.yml` membangun
+`//omni/c:litert-omni` untuk arm64 dan `scripts/stage-litert-android.sh`
+menaruhnya di jniLibs. Bukti: `omni-spike.yml` (dispatch manual)
 membangun shim, menjalankan matriks ukur, lalu `media_caption_smoke`
 (fixture → transkrip → SRT) end-to-end.
 - **Spike sebelum coding (§8.3 #2):** build + run + pengukuran terdokumentasi
@@ -720,8 +723,8 @@ Konsekuensi yang harus dijaga:
   tidak ada `ort` di graph sama sekali (`cargo tree -i ort` kosong)
 - `cargo check --features release-desktop,web` (kombinasi campuran)
 - `cargo ndk -t arm64-v8a -P 24 check --features release-android` bila kode
-  shared/Android berubah (alias ini **tidak** memuat `media-edit`, jadi build
-  Android tidak menaut FFmpeg)
+  shared/Android berubah (alias ini memuat `media-edit`, jadi build Android
+  menaut prefix FFmpeg statis lewat `FFMPEG_DIR`)
 - **Gate tanpa sidecar**: `media-codec` tidak boleh memuat
   `std::process::Command`/`tokio::process` (grep di CI) maupun membaca binary
   ffmpeg eksternal; FFmpeg hanya lewat `ffmpeg-the-third` in-process
@@ -915,7 +918,8 @@ Kriteria "desktop jalan" untuk slice 1:
   dan `video_smoke` (`jolteon,tts,media-edit`) memprobe MP4 storyboard
   in-process lewat `media_codec::probe` di runner yang sama.
 - `cargo check --features web` tetap tanpa FFmpeg; `cargo ndk check --features
-  release-android` tetap tanpa FFmpeg.
+  release-android` menaut prefix FFmpeg statis arm64
+  (`scripts/ffmpeg/build-android.sh`).
 - Packaging: ✅ selesai untuk desktop. `scripts/ffmpeg/stage-runtime.sh`
   menyiapkan runtime dan menulis config Tauri sementara
   (`ffmpeg-runtime/bundle.json`, di-merge sebagai `--config` kedua setelah

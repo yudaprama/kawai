@@ -420,6 +420,19 @@ jobs:
             grep -q 'litert_lm_engine_create' "$WORK/litert.dynsyms" ||
               { echo "::error::liblitert-lm.so lost the LiteRT C API exports."; exit 1; }
           fi
+          # The captions seam dlopens liblitert-omni.so from nativeLibraryDir
+          # (cognee-litert-lm::omni); the version script exports only the
+          # litert_omni_* C symbols, so a strip that dropped .dynsym would turn
+          # every caption call into a runtime load failure.
+          OMNI="$WORK/lib_arm64-v8a_liblitert-omni.so"
+          if [ -f "$OMNI" ]; then
+            "$NM" -D --defined-only "$OMNI" > "$WORK/omni.dynsyms"
+            grep -q 'litert_omni_asr_run' "$WORK/omni.dynsyms" ||
+              { echo "::error::liblitert-omni.so lost the Omni C API exports (litert_omni_asr_run)."; exit 1; }
+          else
+            echo "::error::liblitert-omni.so is missing from the APK — the captions lane cannot load."
+            exit 1
+          fi
           SYMBOLS="src-tauri/gen/android/app/build/outputs/native-debug-symbols"
           SYM_LIB="$SYMBOLS/lib/arm64-v8a/libkawai_lib.so"
           "$READELF" -S "$SYM_LIB" > "$WORK/symbols.sections" 2>/dev/null || true
@@ -480,6 +493,18 @@ jobs:
           fail=0
           for file in "$WORK"/*.so; do
             name="$(basename "$file")"
+            # A library is loaded by its DT_SONAME (bionic's loaded-library
+            # map is keyed by it), so a SONAME that differs from the filename
+            # is a collision — exactly what a global
+            # `--linkopt=-Wl,-soname,…` does to a build that links two shared
+            # libraries (it clobbers each target's own soname). Only a PRESENT
+            # soname is checked: libkawai_lib.so is loaded by path and may
+            # legitimately carry none.
+            self_soname="$(soname_of "$file")"
+            if [ -n "$self_soname" ] && [ "$self_soname" != "$name" ]; then
+              echo "::error::$name has DT_SONAME '$self_soname' — it must equal its own filename or bionic resolves it under the wrong name."
+              fail=1
+            fi
             while IFS= read -r needed; do
               [ -n "$needed" ] || continue
               is_system "$needed" && continue

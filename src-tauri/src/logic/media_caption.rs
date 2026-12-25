@@ -46,13 +46,12 @@ pub const AUDIO_EXTS: &[&str] = &["wav", "m4a", "mp3", "aac", "ogg", "oga", "fla
 pub const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "m4v"];
 
 /// Whether this process can caption: the feature is linked AND the process is
-/// neither the web server nor a mobile build. Desktop-only until Android gets
-/// the static FFmpeg + staged litert-omni .so.
+/// neither the web server nor iOS. Desktop links the staged `liblitert-omni`
+/// dylib; Android links the arm64 `.so` into jniLibs (`stage-litert-android.sh`).
 pub fn supported() -> bool {
     cfg!(all(
         feature = "captions",
         not(feature = "web"),
-        not(target_os = "android"),
         not(target_os = "ios"),
     ))
 }

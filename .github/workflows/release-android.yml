@@ -121,21 +121,32 @@ jobs:
             https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
           sudo chmod +x /usr/local/bin/bazelisk
 
-      - name: Build LiteRT-LM for Android (arm64)
+      - name: Build LiteRT-LM + Omni shim for Android (arm64)
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM
+          # TWO invocations on purpose: `--linkopt` is global, and
+          # `-Wl,-soname,liblitert-lm.so` must reach ONLY //c:litert-lm. The
+          # Omni shim sets its own soname in omni/c/BUILD, and a global
+          # -soname would clobber it — bionic keys the loaded-library map by
+          # DT_SONAME, so liblitert-omni.so would collide with liblitert-lm.so.
+          # The second invocation reuses the first's analysis/build cache.
           bazelisk build //c:litert-lm --config=android_arm64 --jobs=6 \
             --linkopt=-Wl,-soname,liblitert-lm.so \
             --linkopt=-Wl,-z,max-page-size=16384
+          bazelisk build //omni/c:litert-omni --config=android_arm64 --jobs=6 \
+            --linkopt=-Wl,-z,max-page-size=16384
           mkdir -p ../../native/aarch64-linux-android
           cp bazel-bin/c/liblitert-lm.so ../../native/aarch64-linux-android/
+          cp bazel-bin/omni/c/liblitert-omni.so ../../native/aarch64-linux-android/
 
-      - name: Upload LiteRT-LM linker input
+      - name: Upload LiteRT-LM linker input + Omni shim
         uses: actions/upload-artifact@v4
         with:
           name: litert-android-native
-          path: cognee-litert-lm/native/aarch64-linux-android/liblitert-lm.so
+          path: |
+            cognee-litert-lm/native/aarch64-linux-android/liblitert-lm.so
+            cognee-litert-lm/native/aarch64-linux-android/liblitert-omni.so
           if-no-files-found: error
           retention-days: 1
 

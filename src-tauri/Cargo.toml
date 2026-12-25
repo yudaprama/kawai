@@ -440,8 +440,9 @@ voiceover = ["dep:cpal"]
 media-compose = ["dep:media-compose", "dep:base64"]
 # Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
 # liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
-# Desktop-only at runtime (`logic::media_caption::supported`); the litert-omni
-# dylib must be staged beside liblitert-lm (bundle-litert-dylibs.sh / CI).
+# Desktop + Android at runtime (`logic::media_caption::supported`, not web/iOS);
+# the litert-omni dylib must be staged beside liblitert-lm
+# (bundle-litert-dylibs.sh / stage-litert-android.sh / CI).
 captions = ["media-edit", "litert", "local-llm/omni"]
 # Computer use (`logic/computer.rs` + the `computer_*` agent tools): the
 # vendored agent-desktop accessibility engines, in-process on a dedicated
@@ -472,7 +473,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
 release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "voiceover", "media-compose"]
-release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit"]
+release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
 # through Play Billing, so this build's UI swaps the QRIS panel for the IAP

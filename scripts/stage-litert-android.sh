@@ -12,6 +12,10 @@ set -euo pipefail
 #      --linkopt=-Wl,-soname,liblitert-lm.so \
 #      --linkopt=-Wl,-z,max-page-size=16384 — run inside
 #      cognee-litert-lm/vendor/LiteRT-LM, then copy into native/<triple>/)
+#   cognee-litert-lm/native/aarch64-linux-android/liblitert-omni.so
+#     (bazel build //omni/c:litert-omni --config=android_arm64 --jobs=6 \
+#      --linkopt=-Wl,-z,max-page-size=16384 — the captions seam, dlopen'd at
+#      runtime by cognee-litert-lm::omni from the app's nativeLibraryDir)
 #   src-tauri/gen/android/  (`bun tauri android init`)
 #
 # -Wl,-soname is NOT optional: the Linux/Android link passes
@@ -58,10 +62,21 @@ if [ ! -d "$PROJECT_DIR/src-tauri/gen/android" ]; then
   exit 1
 fi
 
+if [ ! -f "$LIB_DIR/liblitert-omni.so" ]; then
+  echo "ERROR: $LIB_DIR/liblitert-omni.so not found."
+  echo "Build it first:"
+  echo "  cd cognee-litert-lm/vendor/LiteRT-LM"
+  echo "  bazel build //omni/c:litert-omni --config=android_arm64 --jobs=6 \\"
+  echo "    --linkopt=-Wl,-z,max-page-size=16384"
+  echo "  cp bazel-bin/omni/c/liblitert-omni.so ../../native/aarch64-linux-android/"
+  exit 1
+fi
+
 mkdir -p "$JNI_LIBS"
 
 echo "→ Staging required libs into jniLibs/..."
 cp "$LIB_DIR/liblitert-lm.so" "$JNI_LIBS/"
+cp "$LIB_DIR/liblitert-omni.so" "$JNI_LIBS/"
 cp "$COMPANIONS/libwebgpu_dawn.so" "$JNI_LIBS/"
 
 if [ "${STAGE_ALL:-0}" = "1" ]; then
