@@ -106,7 +106,7 @@ if [ "$CMD" = "dev" ]; then
     RUSTFLAGS="-C link-arg=-Wl,-rpath,$LITERT_NATIVE" \
     LITERT_LM_LIB_DIR="$LITERT_NATIVE" \
     LLVM_PROFILE_FILE=/dev/null \
-    "$TAURI" dev -- --features litert,binance,accounting,mexc,security,code,tts,jolteon,sculta,media-edit,computer,media-compose
+    "$TAURI" dev -- --features litert,binance,accounting,mexc,security,code,tts,jolteon,sculta,media-edit,computer,voiceover,media-compose
 fi
 
 if [ "$CMD" = "build" ]; then

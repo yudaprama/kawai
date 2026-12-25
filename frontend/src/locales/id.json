@@ -1643,5 +1643,20 @@
     "export": "Ekspor MP4",
     "stop": "Hentikan",
     "exporting": "Merender…"
+  },
+  "voiceoverGenerator": {
+    "title": "Perekam voiceover",
+    "hint": "Rekam mikrofon di perangkat menjadi WAV mono di Library, siap dipakai sebagai narasi di linimasa atau storyboard.",
+    "unsupported": "Build ini tidak punya input mikrofon (perlu rilis desktop dengan voiceover).",
+    "noDevice": "Mikrofon tidak ditemukan — periksa perangkat input dan izin sistem.",
+    "name": "Nama rekaman",
+    "namePlaceholder": "voiceover",
+    "device": "Perangkat input",
+    "defaultDevice": "Bawaan sistem",
+    "duration": "Durasi",
+    "start": "Rekam",
+    "stop": "Hentikan & simpan",
+    "openFile": "Buka",
+    "savedOnStop": "Dihentikan — audio yang terekam sedang disimpan ke Library."
   }
 }

@@ -845,6 +845,12 @@ pub mod media_isolate_tools;
 pub mod media_title;
 #[cfg(feature = "title")]
 pub mod media_title_tools;
+// Voiceover recording: cpal microphone input → mono 16-bit WAV in the office
+// Library, streamed with live progress and stop via `cancel_stream`.
+// Desktop-only at RUNTIME (`supported()` answers false in a web-bearing
+// process); `release-desktop` and the dev set link cpal.
+#[cfg(feature = "voiceover")]
+pub mod voiceover;
 // The NLE compose lane: a timeline project (the concat-doc JOSS document
 // text, owned by the frontend) edited/previewed/rendered through the vendored
 // concat compositor — wgpu/naga GPU graph + concat-media FFmpeg, in-process,

@@ -60,6 +60,7 @@ import { EcoFormLead, ModelChoiceChips, ResultsGrid, ResultsPaneHeader, useGener
 import { CaptionsSection } from "./captions-generator";
 import { TimelineSection } from "./compose-generator";
 import { EditSection } from "./edit-generator";
+import { VoiceoverSection } from "./voiceover-generator";
 import type { VideoGenParams } from "@/generated/api-types";
 import type { SavedVideo, VideoStatusView, VideoTemplatePreset } from "@/lib/api";
 
@@ -670,6 +671,8 @@ export function VideoGenerator() {
       <EditSection />
       {/* Local captions over Library audio/video (the on-device Omni lane). */}
       <CaptionsSection />
+      {/* Local microphone recording into a Library WAV (the cpal lane). */}
+      <VoiceoverSection />
       <EcoFormLead
         configured={configured}
         ecoGroups={ecoGroups}

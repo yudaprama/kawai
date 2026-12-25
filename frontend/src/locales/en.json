@@ -1645,5 +1645,20 @@
     "export": "Export MP4",
     "stop": "Stop",
     "exporting": "Rendering…"
+  },
+  "voiceoverGenerator": {
+    "title": "Voiceover recorder",
+    "hint": "Record your microphone on-device into a mono WAV in the Library, ready for narration in the timeline or storyboard.",
+    "unsupported": "This build has no microphone input (needs the desktop release with voiceover).",
+    "noDevice": "No microphone found — check the system input device and permission.",
+    "name": "Recording name",
+    "namePlaceholder": "voiceover",
+    "device": "Input device",
+    "defaultDevice": "System default",
+    "duration": "Duration",
+    "start": "Record",
+    "stop": "Stop & save",
+    "openFile": "Open",
+    "savedOnStop": "Stopped — the captured audio is being saved to the Library."
   }
 }

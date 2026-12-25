@@ -1913,6 +1913,30 @@ pub async fn media_title(
     logic::media_title::title(&user_id, request).await
 }
 
+/// Public RPC: the voiceover lane's gates (build support, input devices).
+#[cfg(feature = "voiceover")]
+#[tauri::command]
+pub fn media_voiceover_status() -> logic::voiceover::VoiceoverStatus {
+    logic::voiceover::status()
+}
+
+/// Auth streaming op: record microphone input to a mono WAV in the Library.
+/// `cancel_stream` stops capture at the next poll and saves what was captured.
+#[cfg(feature = "voiceover")]
+#[tauri::command]
+pub async fn media_voiceover(
+    stream_id: String,
+    session: State<'_, Session>,
+    request: logic::voiceover::VoiceoverRequest,
+    on_event: Channel<logic::voiceover::VoiceoverEvent>,
+    registry: State<'_, StreamRegistry>,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let token = CancellationToken::new();
+    let stream = logic::voiceover::record_stream(user_id, request, token.clone());
+    run_streaming(stream_id, on_event, &registry, stream, Some(token), "recording voiceover").await
+}
+
 /// ── NLE compose lane (timeline editor) ─────────────────────────────────────
 /// A project is the concat-doc JOSS document text; the frontend owns it and
 /// every op is text-in/text-out. No web routes on purpose: the shipped

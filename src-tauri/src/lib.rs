@@ -252,6 +252,12 @@ pub fn run() {
         // feature is what links the engine.
         #[cfg(feature = "title")]
         commands::media_title,
+        // Voiceover recording: cpal microphone input → mono WAV in the
+        // Library. Desktop-only at RUNTIME (see logic/voiceover.rs).
+        #[cfg(feature = "voiceover")]
+        commands::media_voiceover_status,
+        #[cfg(feature = "voiceover")]
+        commands::media_voiceover,
         // The NLE compose lane — timeline project + GPU compositor preview
         // and MP4 export. Desktop-only at RUNTIME (see logic/media_compose.rs);
         // the feature is what links the wgpu graph.

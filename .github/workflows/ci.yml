@@ -178,12 +178,14 @@ jobs:
           cache-on-failure: true
 
       # Tauri needs GTK/webkit headers; bindgen (litert feature) needs libclang.
+      # libasound2-dev is for cpal's ALSA host (the `voiceover` feature in
+      # --all-features / release-desktop,web).
       # clang-18 NOT needed here — cargo check doesn't build the LiteRT-LM C
       # library (bindgen only parses the C headers via libclang).
       - name: Install system deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev libasound2-dev
 
       # media-edit links FFmpeg (media-codec → ffmpeg-the-third): the distro's
       # 4.4 is too old and lacks the encoders, so the gate uses one pinned

@@ -27,9 +27,9 @@ di-vendor: glue session/document/preview-nya ditulis ulang di seam
 lane Generator (trim/split/merge, captions, voice isolation, title). Plan ini
 menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
 
-**Status (2026-12-24):** Fase 1–4 ✅ selesai — jalur incremental sudah hidup
+**Status (2026-12-25):** Fase 1–4 ✅ selesai — jalur incremental sudah hidup
 (`media_edit`, `media_caption`, `media_cutout`/`media_enhance`/`media_isolate`,
-`media_title`). Fase 5 (timeline + preview GPU) 🚧 wiring lengkap — vendor
+`media_title`, `media_voiceover`). Fase 5 (timeline + preview GPU) 🚧 wiring lengkap — vendor
 sepuluh crate compile-green, seam `crates/engines/media-compose`, lane
 `src-tauri/src/logic/media_compose.rs` (op + streaming render), panel React
 `compose-generator.tsx`, dan editor efek `compose-effects.tsx` atas 158 paket
@@ -80,7 +80,7 @@ ditunda (§7.2).
 | 2 | **GPU compositor** | `wgpu 30`, `naga 30`, `pollster 0.4`, `ash 0.38` (linux/android), `objc2-metal 0.3.2` (macOS), `windows 0.62` Direct3D12 | preview + export compositing, shader WGSL | ✅ masuk graph via vendor `concat-render`/`concat-effects`/`concat-export` — fitur `media-compose`, `release-desktop` saja |
 | 3 | **Inferensi (reuse, bukan cluster baru)** | **LiteRT-LM Omni** (`omni/` di vendor tree LiteRT-LM yang sudah ditaut — `OmniEngine`/`OmniSession`, target bazel `//omni:...`) + **MNN** yang sudah ada (`rust-paddle-ocr`, `crates/foundation/vision`, Supertonic) | ASR (Qwen3-ASR-0.6B, Whisper, Parakeet, Moonshine), TTS (Kokoro, Qwen3-TTS), any2any; di Concat semuanya lewat ONNX Runtime | **ONNX Runtime ditolak** — `ort`/`ort-sys` tidak masuk graph kawai. Concat memakainya di `concat-infer`, `concat-vision` (`infer`), dan `concat-speech` (Parakeet/Chatterbox), jadi ketiga permukaan itu di-port ke seam kawai, bukan di-vendor mentah |
 | 4 | **STT** | bundle `.litertlm` dari `litert-community` (`qwen3_asr_0.6b_5s_i8.litertlm` 960 MB, `moonshine-tiny`/`whisper-tiny` ~30–42 MB) dijalankan **LiteRT-LM Omni**; `realfft 3.5` untuk STFT isolasi suara (Fase 3) | auto-captions Whisper + Parakeet fast-captions | belum ada STT di kawai; **tanpa `whisper-rs`/cmake** dan tanpa `ort` — memakai engine yang sudah ditaut |
-| 5 | **Audio playback/DSP** | `cpal 0.18` | scrubbing/preview audio, sinkron timeline | audio kawai saat ini diputar `<audio>` React saja |
+| 5 | **Audio playback/DSP** | `cpal 0.18` | input voiceover, scrubbing/preview audio, sinkron timeline | ✅ `cpal 0.18` masuk graph (`voiceover` desktop); preview tetap lewat `<audio>` React |
 | 6 | **Text shaping/title** | `rustybuzz 0.20`, `unicode-linebreak 0.1`, `unicode-script 0.5`, `resvg 0.48` (opsional) | shaping Arab/CJK/Indic, line-break UAX#14, ikon SVG | separuhnya sudah ada (`fontdb`/`ttf-parser`/`tiny-skia`) |
 | 7 | **Engine Concat** | 24 crate internal (`concat-core`, `concat-doc`, `concat-media`, `concat-render`, `concat-export`, `concat-effects`, `concat-host`, `concat-worker`, `concat-sched`, `concat-footage`, `concat-speech`, `concat-text`, `concat-vision`, `concat-infer`, `concat-import`, `concat-log`, `concat-api`, `concat-server`, `concat-mcp`, `concat-cli`, `concat-mobile`, `concat-stretch`, `concat-corpus`, `concat`) | seluruh logika editor | yang mandiri di-vendor per fase (§4.1); sisanya konsep/tidak dipakai |
 | 8 | **API/MCP server** | `concat-api` (schema via `schemars`), `concat-server` (JSON-RPC TCP/unix + `getrandom`), `concat-mcp` (stdio) | kontrol editor dari skrip/agen | kawai punya supervisor/tools sendiri; adapter opsional |
@@ -144,7 +144,7 @@ tumpang-tindih), tapi menunjukkan biaya marginal tiap cluster:
 | `concat-text` | 45 | **5** | murah |
 | `concat-vision` | 173 | **9** | tanpa `infer`: tanpa ort; model Fase 3 lewat MNN |
 | `tokenizers` | 94 | **12** | tidak perlu (hanya jalur Parakeet/ORT) |
-| `cpal` | 108 | **12** | sedang |
+| `cpal` | 108 | **10** | ✅ Fase 4b (`voiceover`, desktop) |
 | `concat-media` | 129 | **16** | sedang (tarik ffmpeg) |
 | `uniffi` | 90 | **20** | **tolak** (mobile shell Concat) |
 | `wgpu` | 154 | **35** | ✅ Fase 5 — graph `media-compose` (release-desktop) |
@@ -176,7 +176,7 @@ wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
 | TTS multi-voice | ✅ (`speech_synthesize`, Supertonic MNN) | — |
 | Title/shape RTL/CJK | ✅ (`media_title`) | 4 |
 | Export H.264/AAC MP4 | ✅ (`media_edit` + lane storyboard/video) | 1 |
-| Record voiceover | ❌ | 4 |
+| Record voiceover | ✅ (`media_voiceover`, `cpal` → WAV mono di Library) | 4 |
 | MCP/JSON-RPC API | ⚠️ agent tools/supervisor, bukan MCP editor | 6 (opsional) |
 
 ---
@@ -381,14 +381,22 @@ Belum: `denoise` (DeepFilterNet) dan chroma key.
   (`cpal` input, Fase 4b) dengan envelope `media_voiceover`.
 - UI: editor teks judul di panel Generator + preview PNG.
 
-**Status: ✅ selesai (2026-12-21).** `crates/vendor/concat-text` di-vendor (nol
-dependensi Concat internal), `crates/engines/media-title` adalah seam tipis di
-atasnya (shaping/layout/wrap UAX#14/bidi → PNG transparan via tiny-skia),
-`logic/media_title.rs` + `media_title_tools.rs` (envelope `media_title`) di
-`builtin.generator`, Tauri-only (tanpa web route). Fitur `title` masuk
-`release-desktop` saja; `supported()` = `cfg!(all(feature = "title",
-not(feature = "web")))`. Bukti: `media_title_smoke`. **Voiceover (Fase 4b,
-`cpal`) belum** — `media_voiceover` tidak ada.
+**Status: ✅ selesai (2026-12-21; Fase 4b voiceover 2026-12-25).**
+`crates/vendor/concat-text` di-vendor (nol dependensi Concat internal),
+`crates/engines/media-title` adalah seam tipis di atasnya (shaping/layout/wrap
+UAX#14/bidi → PNG transparan via tiny-skia), `logic/media_title.rs` +
+`media_title_tools.rs` (envelope `media_title`) di `builtin.generator`, Tauri-only
+(tanpa web route). Fitur `title` masuk `release-desktop` saja; `supported()` =
+`cfg!(all(feature = "title", not(feature = "web")))`. Bukti: `media_title_smoke`.
+Fase 4b: `logic/voiceover.rs` + op streaming `media_voiceover` (`cpal 0.18`
+input → downmix mono → WAV 16-bit lewat `logic::tts::pcm_to_wav` → Library
+`ArtifactKind::Audio`), `media_voiceover_status` (gate + daftar perangkat),
+panel `voiceover-generator.tsx` di lane video; fitur `voiceover` di
+`release-desktop` + dev set, `supported()` = `cfg!(all(feature = "voiceover",
+not(feature = "web")))`, Tauri-only tanpa web route / agent tool. `cancel_stream`
+menghentikan rekaman dan tetap menyimpan sampel yang sudah tertangkap. Bukti:
+`media_voiceover_smoke` (status, penolakan validasi, rekaman nyata 1 dtk → WAV
+RIFF di Library) + 3 unit test.
 
 ### Fase 5 — GPU compositor & timeline
 
@@ -412,8 +420,8 @@ warna/roda/kurva, dan durasi transisi.
   `windows` (target-gated). Patch: `png 0.18` di manifest `concat-vision` +
   satu baris `mask.rs` (`patches/concat/concat-vision/src/mask.rs.patch`);
   patch memori Vulkan `wgpu-hal` upstream di-skip (crates.io `wgpu-hal`
-  tidak memerlukannya di graph kawai). `cpal` **tidak** diadopsi — audio
-  preview lewat `<audio>` React.
+  tidak memerlukannya di graph kawai). `cpal` dipakai di Fase 4b untuk input
+  voiceover; audio preview tetap lewat `<audio>` React.
 - `crates/engines/media-compose` = seam stateless **text-in/text-out** di atas
   vendor: `create`/`inspect`/`apply` (teks dokumen JOSS = proyek; edit
   bertag `op` camelCase: addMedia/addClip/addClipAtFirstFree/moveClips/
@@ -714,8 +722,8 @@ Konsekuensi yang harus dijaga:
 - **Fase 5**: 🚧 wiring lengkap — sepuluh crate tambahan di-vendor (termasuk
   `concat-log` + `concat-vision` tanpa `infer`), seam `media-compose` + lane
   `logic/media_compose.rs` + panel React terpasang; `wgpu`/`naga` masuk graph
-  via `concat-render`; `cpal` tidak diadopsi; `supported()`-gated, tidak masuk
-  `kawai-web` dan tidak masuk `release-android`.
+  via `concat-render`; Fase 4b memakai `cpal` untuk voiceover; `supported()`-gated,
+  tidak masuk `kawai-web` dan tidak masuk `release-android`.
 
 ---
 

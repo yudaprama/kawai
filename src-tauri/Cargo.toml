@@ -227,6 +227,10 @@ realfft = { version = "3", optional = true }
 # Title rasterisation (`logic/media_title.rs`): the vendored concat-text
 # engine (shaping, UAX#14 wrap, bidi, tiny-skia) — pure Rust, no model.
 media-title = { path = "../crates/engines/media-title", optional = true }
+# Voiceover recording (`logic/voiceover.rs`): cpal microphone input, WAV
+# encoding via `logic::tts::pcm_to_wav`, stored in the office Library.
+# Optional so the web and Android shapes never link an audio host API.
+cpal = { version = "0.18", optional = true }
 # NLE timeline + GPU compositor (`logic/media_compose.rs`): the vendored
 # concat-doc/render/effects/export stack behind the media-compose seam —
 # project edits, preview frames and MP4 export, in-process. Optional so the
@@ -423,6 +427,11 @@ vision-ai = ["dep:ocr-rs", "dep:realfft"]
 # Desktop-only at runtime (`supported()` answers false in a web-bearing
 # process); embedded display faces ride the binary.
 title = ["dep:media-title"]
+# Voiceover recording (`logic/voiceover.rs`): microphone input through cpal
+# → mono 16-bit WAV in the office Library. Desktop-only at RUNTIME
+# (`supported()` answers false in a web-bearing process); `release-desktop`
+# and the dev set only — Android and web never link an audio host API.
+voiceover = ["dep:cpal"]
 # NLE compose lane (`logic/media_compose.rs`): timeline project edits,
 # preview frames and MP4 export through the vendored concat compositor
 # (wgpu/naga). Desktop-only at runtime (`supported()` answers false in a
@@ -462,7 +471,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "media-compose"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "voiceover", "media-compose"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -641,6 +650,13 @@ name = "media_compose_smoke"
 # concat-media (same shared libs media-codec uses, no sidecar) and wgpu for
 # the compositor.
 required-features = ["media-compose"]
+
+[[example]]
+name = "media_voiceover_smoke"
+# Real path for the voiceover lane: status → request validation → (when a
+# microphone exists) a 1s cpal capture downmixed to mono, WAV-encoded and
+# imported into the office Library (RIFF header + size asserted).
+required-features = ["voiceover"]
 
 [[example]]
 name = "media_caption_smoke"
