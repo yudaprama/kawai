@@ -58,7 +58,7 @@ concurrency:
 
 jobs:
   seed:
-    runs-on: macos-26
+    runs-on: ubuntu-22.04
     # Cold feature set + dylib-cache-miss bazel build, then the seed itself.
     timeout-minutes: 120
     permissions:
@@ -101,17 +101,15 @@ jobs:
           cache-on-failure: true
 
       # No replica cache on purpose. The drift gate's embedded replica lives at
-      # `<data_root>/tool-catalog`, and a headless run resolves the data root to
-      # `std::env::temp_dir()/kawai` — i.e. `$TMPDIR`, not `/tmp` on a macOS
-      # runner. A cache step pinned to `/tmp/kawai/tool-catalog` would never hit
-      # (ci.yml's identical step has never saved an entry), so this pays one
-      # fresh bootstrap of a few hundred rows instead of carrying a path that
-      # only looks cached.
+      # `<data_root>/tool-catalog` (a headless run resolves the data root to
+      # `/tmp/kawai` on Linux), and the bootstrap is a few hundred rows — the
+      # seeder pays it fresh every run instead of carrying a derived-state
+      # cache that ci.yml's identical step never saved an entry for.
 
       - name: Init submodules (recursive — bindgen needs nested LiteRT-LM headers)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
-      # Same dylib recipe (and cache key) as ci.yml's macos jobs: the seeder
+      # Same dylib recipe (and cache key) as ci.yml's linux jobs: the seeder
       # links the on-device embedder, so it needs the engine dylibs.
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
@@ -124,29 +122,53 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
-          key: litert-lib-macos26-arm64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('scripts/bundle-litert-dylibs.sh') }}
+          # save-always: an infra-killed job must still leave the .so set
+          # behind, or every retry rebuilds bazel from scratch (the kill
+          # loop). The key is identical to ci.yml's linux-build, so a green
+          # ci usually fills this cache before the seed ever runs.
+          save-always: true
+          key: litert-lib-linux-x86_64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/prebuilt/linux_x86_64/*.so') }}
 
+      # Bazel is only needed on a dylib-cache miss — skip the bazel cache
+      # restore and the build together on a hit.
       - name: Mount bazel cache
         if: steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/bazel
-            /private/var/tmp/_bazel_runner
-          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
-          restore-keys: bazel-macos26-arm64-
+          path: ~/.cache/bazel
+          key: bazel-linux-x86_64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-linux-x86_64-
 
-      - name: Build litert-lm dylib
+      # bindgen needs libclang; bazel needs clang-18; the examples build the
+      # src-tauri lib, which links tauri (GTK/webkit headers). Same apt set
+      # as ci.yml's linux jobs (ubuntu-22.04 keeps glibc >= 2.35).
+      - name: Install system deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 1000
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 1000
+          clang --version
+
+      - name: Build litert-lm shared library
         if: steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_17_arm64"
           cd cognee-litert-lm/vendor/LiteRT-LM
-          bazel build //c:litert-lm --config=macos_arm64 --jobs=6
+          bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
           mkdir -p ../../native
-          cp bazel-bin/c/liblitert-lm.dylib ../../native/
-          install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
-          bash ../../../scripts/bundle-litert-dylibs.sh
+          cp bazel-bin/c/liblitert-lm.so ../../native/
+          # Companion libraries are load-time dependencies of the engine
+          # (libwebgpu_dawn.so); stage them next to the main .so so
+          # LD_LIBRARY_PATH=<native> resolves them — the .so keeps bazel's
+          # _solib RUNPATHs, which do not exist outside the bazel tree, and
+          # Linux has no install_name_tool/rpath surgery to fall back on.
+          cp prebuilt/linux_x86_64/*.so ../../native/
 
       # A missing secret must be loud: the job exists to keep the catalog
       # current, and a silent skip would leave it frozen while ci stays green.
@@ -179,6 +201,7 @@ jobs:
           KAWAI_TURSO_AUTH_TOKEN: ${{ secrets.KAWAI_TURSO_WRITE_TOKEN }}
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
         run: |
           set -euo pipefail
@@ -208,6 +231,22 @@ jobs:
             -o "$HOME/.kawai/models/embeddinggemma-2-740m.litertlm" \
             https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m.litertlm
 
+      # Linux proof for the embedder the seed depends on: the model must load
+      # and produce stable, sane vectors through BOTH call shapes the pipeline
+      # uses — the seeder embeds rows through one shared provider, plan-time
+      # queries embed through fresh ones. It fails HERE, before any write,
+      # with the digest table as evidence; a mid-seed engine failure would
+      # leave the catalog half-embedded.
+      - name: Embedder probe (Linux proof)
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: src-tauri
+        env:
+          LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
+          LLVM_PROFILE_FILE: /dev/null
+        run: cargo run --example embedder_determinism_probe --features catalog-seed
+
       # Idempotent upsert against the primary. Three attempts: the catalog host
       # is a tunnel to a dev machine, so a transient connect/502 must not page
       # anyone — and a retry after a partial chunk is safe because the upsert
@@ -220,6 +259,7 @@ jobs:
           # the rust-cache key is computed from the step environment.
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
         run: |
           set -uo pipefail
@@ -247,6 +287,7 @@ jobs:
           KAWAI_TURSO_AUTH_TOKEN: ${{ secrets.KAWAI_TURSO_WRITE_TOKEN }}
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
         run: |
           # `-e` stays OUT of the shell options on purpose: the drift check

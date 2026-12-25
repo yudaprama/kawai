@@ -238,7 +238,10 @@ jobs:
       - name: cargo ndk build (local_llm_smoke, aarch64, release feature set)
         working-directory: src-tauri
         env:
-          RUSTFLAGS: -L native=${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android
+          # -C link-arg keeps the 16 KB page alignment release-android-build.yml
+          # links with — a no-op on NDK r28+ (arm64 defaults to 16 KB) and
+          # load-fail insurance when `target=device` names a 16 KB-page phone.
+          RUSTFLAGS: -L native=${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android -C link-arg=-Wl,-z,max-page-size=16384
         run: cargo ndk -t arm64-v8a -P 24 build --release --example local_llm_smoke --features release-android
 
       # Headless boot: HVF-accelerated arm64 guest. `-port 5556` fixes the

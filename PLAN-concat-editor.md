@@ -224,7 +224,7 @@ berbasis file Library.
 **Risiko:** build C FFmpeg 7 di macOS/Linux/Windows CI; aturan AGENTS.md
 melarang build berat lokal — semua verifikasi FFmpeg via CI.
 
-**Status: ✅ selesai (slice desktop; Android menyusul).** Vendor
+**Status: ✅ selesai (slice desktop; Android menyusul lewat tukar FFmpeg statis 2026-12-25).** Vendor
 `crates/vendor/concat-{core,stretch,media}` @ `08b59d7…` (+ `concat-text`,
 Fase 4) lewat `scripts/concat-vendor.lock` + `scripts/concat-resync.sh`;
 `crates/engines/media-codec` (FFmpeg in-process via `ffmpeg-the-third`,
@@ -793,7 +793,8 @@ FFmpeg, maupun konsolidasi selain `media-codec`.
 
 1. **Scope:** Fase 1 saja — edit mp4 dari file Library (trim/split/concat/
    speed/gabung audio). Fase 2–5 menunggu slice ini hijau.
-2. **Android:** desktop dulu. `media-edit` belum masuk `release-android`;
+2. **Android:** desktop dulu — pada slice ini `media-edit` belum masuk
+   `release-android` (masuknya lewat tukar FFmpeg statis 2026-12-25, §8.4);
    `supported()` menjawab `false` di `web` dan iOS
    (`cfg!(all(feature = "media-edit", not(feature = "web"), not(target_os =
    "ios")))`). `media-edit` masuk `release-desktop` dan `release-android`;
@@ -887,20 +888,20 @@ release.
    di-vendor (`crates/vendor/concat-text` → `crates/engines/media-title`).
 5. **Fase 5** (timeline + GPU) terpasang (§3 Fase 5); Fase 6 opsional.
 
-### 8.4 Gerbang desktop-first (Android menyusul)
+### 8.4 Gate dua lapis media-edit (desktop + Android, FFmpeg statis 2026-12-25)
 
-"Desktop only untuk sekarang" = dua lapis gate, bukan penghapusan Android:
+Dua lapis gate untuk satu seam yang sama di kedua platform:
 
-- **Feature:** `media-edit` masuk `release-desktop` + daftar dev
-  (`scripts/tauri.sh:106`) (+ opsional `catalog-seed`); **tidak** masuk
-  `release-android`, `release-android-play`, maupun `web`. Build Android tidak
-  mengompilasi `ffmpeg-the-third` sama sekali.
+- **Feature:** `media-edit` masuk `release-desktop`, `release-android`,
+  `release-android-play`, dan daftar dev (`scripts/tauri.sh:106`); tetap
+  **tidak** masuk `web`, dan belum masuk `catalog-seed`. Build Android
+  mengompilasi `ffmpeg-the-third` melalui prefix FFmpeg statis
+  (`scripts/ffmpeg/build-android.sh`).
 - **Runtime:** satu predicate `logic::media_edit::supported()` =
   `cfg!(all(feature = "media-edit", not(feature = "web"), not(target_os =
-  "android"), not(target_os = "ios")))`; op, toolset, dan kontrol UI
-  membacanya (false → toolset `None`, op error). `cargo check --features
-  release-desktop,web` tetap mengompilasi crate-nya, tapi proses web tidak
-  menawarkan surface apa pun.
+  "ios")))`; op, toolset, dan kontrol UI membacanya (false → toolset `None`,
+  op error). `cargo check --features release-desktop,web` tetap mengompilasi
+  crate-nya, tapi proses web tidak menawarkan surface apa pun.
 - **Android**: `media-edit` masuk `release-android` / `release-android-play`
   dengan `scripts/ffmpeg/build-android.sh` (statis, PIC, API 26, MediaCodec JNI,
   LGPL, 16 KB pages) → `FFMPEG_DIR` prefix arm64 → `cargo ndk check` +

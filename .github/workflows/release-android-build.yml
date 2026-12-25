@@ -461,6 +461,27 @@ jobs:
       # died with `cannot find "liblitert-lm.so" from verneed[0] in DT_NEEDED
       # list`; and libc++_shared.so was missing from the package while
       # libkawai_lib.so needed its C++ runtime symbols.
+      # Static FFmpeg adds ~10-15 MB of archives to libkawai_lib.so — the plan's
+      # Android gate tracks packaged size (PLAN-concat-editor.md §7.1), so the
+      # budget conversation starts from numbers in the job summary. Report only:
+      # no budget exists yet, so this never fails the build.
+      - name: Report native library + APK size
+        run: |
+          set -euo pipefail
+          APK="$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -n1)"
+          SO_BYTES="$(unzip -l "$APK" lib/arm64-v8a/libkawai_lib.so | awk '/lib\/arm64-v8a\/libkawai_lib\.so/ {print $1}')"
+          APK_BYTES="$(wc -c < "$APK" | tr -d '[:space:]')"
+          SO_MB="$(awk -v so="$SO_BYTES" 'BEGIN { printf "%.1f MB", so / 1048576 }')"
+          APK_MB="$(awk -v apk="$APK_BYTES" 'BEGIN { printf "%.1f MB", apk / 1048576 }')"
+          echo "libkawai_lib.so (packaged, stripped): $SO_MB — universal APK: $APK_MB"
+          {
+            echo "### Android ${{ inputs.variant }} size (${{ inputs.tag }})"
+            echo ""
+            echo "| Artifact | Size |"
+            echo "|---|---|"
+            echo "| \`libkawai_lib.so\` (packaged, stripped) | $SO_MB |"
+            echo "| universal APK | $APK_MB |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify native dependency graph
         run: |
           set -euo pipefail
