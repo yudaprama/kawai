@@ -54,11 +54,16 @@ pub fn status() -> VoiceoverStatus {
         };
     }
     let host = cpal::default_host();
-    let has_input_device = host.default_input_device().is_some();
+    let has_input_device = host
+        .default_input_device()
+        .as_ref()
+        .and_then(input_device_name)
+        .is_some_and(|name| !is_unusable_input(&name));
     let devices = host
         .devices()
         .map(|list| {
-            list.filter_map(|device| device.description().map(|d| d.name().to_string()).ok())
+            list.filter_map(|device| input_device_name(&device))
+                .filter(|name| !is_unusable_input(name))
                 .collect()
         })
         .unwrap_or_default();
@@ -67,6 +72,18 @@ pub fn status() -> VoiceoverStatus {
         has_input_device,
         devices,
     }
+}
+
+fn input_device_name(device: &cpal::Device) -> Option<String> {
+    device.description().map(|d| d.name().to_string()).ok()
+}
+
+/// ALSA advertises its null PCM ("Discard all samples (playback) or generate
+/// zero samples (capture)") as a capture device on hosts without a sound card
+/// — headless CI runners and VMs. Opening it fails at `snd_pcm_open`
+/// ("Unknown PCM default"), so it is never a usable microphone.
+fn is_unusable_input(name: &str) -> bool {
+    name == "Discard all samples (playback) or generate zero samples (capture)"
 }
 
 /// Request for `media_voiceover`. `device` is a case-insensitive substring of
@@ -177,18 +194,35 @@ fn downmix_to_mono(data: &[f32], channels: usize) -> Vec<f32> {
 fn find_input_device(query: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
     match query {
-        None => host.default_input_device().ok_or_else(|| {
-            "no default input device found; check the microphone permission".to_string()
-        }),
+        None => {
+            let default = host.default_input_device();
+            if let Some(device) = &default {
+                if input_device_name(device)
+                    .is_none_or(|name| !is_unusable_input(&name))
+                {
+                    return Ok(device.clone());
+                }
+            }
+            // The default is absent or the ALSA null stub: any real card
+            // enumerated beside it still answers.
+            host.devices()
+                .map_err(|e| format!("could not list input devices: {e}"))?
+                .into_iter()
+                .find(|device| {
+                    input_device_name(device).is_some_and(|name| !is_unusable_input(&name))
+                })
+                .ok_or_else(|| {
+                    "no default input device found; check the microphone permission".to_string()
+                })
+        }
         Some(query) => host
             .devices()
             .map_err(|e| format!("could not list input devices: {e}"))?
             .into_iter()
             .find(|device| {
-                device
-                    .description()
-                    .map(|d| d.name().to_lowercase().contains(query))
-                    .unwrap_or(false)
+                input_device_name(device).is_some_and(|name| {
+                    name.to_lowercase().contains(query) && !is_unusable_input(&name)
+                })
             })
             .ok_or_else(|| format!("no input device matching {query:?}")),
     }
@@ -393,5 +427,14 @@ mod tests {
             downmix_to_mono(&[1.0, 0.0, 0.5, 0.5, -1.0, -0.5], 2),
             vec![0.5, 0.5, -0.75]
         );
+    }
+
+    #[test]
+    fn the_alsa_null_stub_never_counts_as_an_input_device() {
+        assert!(is_unusable_input(
+            "Discard all samples (playback) or generate zero samples (capture)"
+        ));
+        assert!(!is_unusable_input("MacBook Pro Microphone"));
+        assert!(!is_unusable_input("default"));
     }
 }
