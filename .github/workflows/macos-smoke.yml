@@ -17,6 +17,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# macOS runner capacity is scarce (Nov/Dec 2026: queued jobs cancel after
+# ~15 min with zero steps). Never let consecutive pushes stack multiple
+# macos-26 jobs into that queue — same group shape as evals.yml.
+concurrency:
+  group: macos-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos-smoke:
     runs-on: macos-26
