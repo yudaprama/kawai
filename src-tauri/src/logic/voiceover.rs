@@ -54,11 +54,18 @@ pub fn status() -> VoiceoverStatus {
         };
     }
     let host = cpal::default_host();
+    // Card-less hosts advertise capture endpoints that cannot open (ALSA's
+    // "default" PCM fails at snd_pcm_open with no sound card). The name
+    // filter is the fast path for the known null stub; the honest answer is
+    // reading an input configuration, which opens the device.
     let has_input_device = host
         .default_input_device()
         .as_ref()
-        .and_then(input_device_name)
-        .is_some_and(|name| !is_unusable_input(&name));
+        .map(|device| match input_device_name(device) {
+            Some(name) if is_unusable_input(&name) => false,
+            _ => device.default_input_config().is_ok(),
+        })
+        .unwrap_or(false);
     let devices = host
         .devices()
         .map(|list| {
