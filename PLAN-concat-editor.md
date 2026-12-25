@@ -32,9 +32,10 @@ menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
 `media_title`). Fase 5 (timeline + preview GPU) 🚧 wiring lengkap — vendor
 sepuluh crate compile-green, seam `crates/engines/media-compose`, lane
 `src-tauri/src/logic/media_compose.rs` (op + streaming render), panel React
-`compose-generator.tsx`, dan UI efek visual dari katalog `concat-effects`
-(`media_compose_effects` + edit `setClipEffects`) terpasang (§3 Fase 5); bukti
-end-to-end = `media_compose_smoke` (jalan lokal saat build hangat / di CI).
+`compose-generator.tsx`, dan editor efek `compose-effects.tsx` atas 158 paket
+`concat-effects` (rantai visual, transisi cut-in, filter audio + knob majemuk)
+terpasang (§3 Fase 5); bukti end-to-end = `media_compose_smoke` (jalan lokal
+saat build hangat / di CI).
 Fase 6 (API/MCP) ❌ belum. Swap Android ke FFmpeg statis (§7.1 opsi A) juga
 belum — setelah slice desktop hijau.
 
@@ -168,7 +169,7 @@ wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
 |---|---|---|
 | Multi-track timeline, undo, project file | ✅ (`media_compose` — dokumen concat-doc, desktop release) | 5 |
 | Trim/split/merge/ripple, speed ramp | ✅ (`media_edit`, desktop) | 1 |
-| Transisi/efek (100+ shader) | ✅ efek visual klip (`media_compose_effects` + `setClipEffects`, katalog 104 paket `effect`/`filter` + slider knob); transisi cut-in & filter audio menyusul | 5 |
+| Transisi/efek (100+ shader) | ✅ ketiga rantai di panel Timeline (`media_compose_effects` + `setClipEffects` / `setClipTransition` / `setClipAudioFilters`, 158 paket `concat-effects` + kontrol warna/roda/kurva) | 5 |
 | Auto-caption (Qwen3-ASR via LiteRT-LM Omni) | ✅ (`media_caption`, desktop release) | 2 |
 | Voice isolation, enhance/upscale, denoise | ✅ sebagian (`media_isolate`, `media_enhance`; denoise belum) | 3 |
 | Background removal / chroma key / mask | ✅ sebagian (`media_cutout` selfie; chroma key belum) | 3 |
@@ -393,12 +394,14 @@ not(feature = "web")))`. Bukti: `media_title_smoke`. **Voiceover (Fase 4b,
 
 **Status: 🚧 wiring lengkap (2026-12-24); bukti end-to-end =
 `media_compose_smoke`.** Scope NLE penuh (§7.2 #1). UI efek visual sudah
-terhubung: `media_compose_effects` mengekspos 104 paket `effect`/`filter` dari
-`Catalogue::builtin()` beserta knobnya, edit `setClipEffects` menulis rantai
-`item.effects` lewat `UpdateClip` (validasi paket + clamp knob ke rentang
-manifest, id efek dipertahankan), dan `ProjectInfo.clips[].effects` mengembalikan
-rantai itu ke panel untuk toggle/urutan/slider. Transisi (`cutIn`) dan filter
-audio (`filters`) masih jalur terpisah.
+terhubung: `media_compose_effects` mengekspos 158 paket dari
+`Catalogue::builtin()` beserta knobnya, tiga edit menulis tiga rantai lewat
+`UpdateClip` (validasi kind paket + clamp knob ke rentang manifest, id efek
+dipertahankan): `setClipEffects` → `item.effects` (47 `effect` + 57 `filter`),
+`setClipTransition` → `item.cut_in` (29 `transition` + durasi 0.05–10 dtk),
+`setClipAudioFilters` → `item.filters` (25 `audio`). `ProjectInfo.clips`
+mengembalikan ketiga rantai itu ke panel untuk toggle/urutan/slider, kontrol
+warna/roda/kurva, dan durasi transisi.
 
 - **Vendor** di `crates/vendor/concat-*` (manifest milik kawai, edition 2024,
   resync `scripts/concat-resync.sh`): `concat-doc` (model project, transaksi,

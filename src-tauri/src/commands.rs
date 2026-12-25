@@ -1928,8 +1928,8 @@ pub fn media_compose_status() -> logic::media_compose::ComposeStatus {
     logic::media_compose::status()
 }
 
-/// Public RPC: the built-in visual effect packages attachable to a clip
-/// (`setClipEffects`), with their knobs. Static catalogue — no user scope.
+/// Public RPC: the built-in `concat-effects` packages (visual effects,
+/// transitions, audio filters) with their knobs. Static catalogue — no user scope.
 #[cfg(feature = "media-compose")]
 #[tauri::command]
 pub fn media_compose_effects() -> Vec<logic::media_compose::EffectPackageInfo> {

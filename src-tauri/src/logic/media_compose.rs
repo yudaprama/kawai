@@ -72,8 +72,9 @@ pub fn status() -> ComposeStatus {
     }
 }
 
-/// The built-in `concat-effects` packages attachable to a clip
-/// (`setClipEffects`), with their knobs. Static catalogue — no user scope.
+/// All built-in `concat-effects` packages with their knobs: visual
+/// `effect`/`filter`, `transition` cut-ins and `audio` filters. Static
+/// catalogue — no user scope; each edit validates the package's kind.
 pub fn effect_catalog() -> Vec<media_compose::EffectPackageInfo> {
     media_compose::effect_catalog()
 }
