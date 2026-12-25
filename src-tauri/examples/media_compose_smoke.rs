@@ -70,12 +70,16 @@ fn minted_media_id(outcome: &kawai_lib::logic::media_compose::ApplyOutcome) -> S
 
 #[tokio::main]
 async fn main() {
-    let root = std::env::temp_dir().join(format!("kawai-media-compose-smoke-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("kawai-media-compose-smoke-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("temp data root");
     std::env::set_var("KAWAI_DATA_DIR", &root);
 
     let status = kawai_lib::logic::media_compose::status();
-    assert!(status.supported, "the compose lane is not available in this build (needs media-compose)");
+    assert!(
+        status.supported,
+        "the compose lane is not available in this build (needs media-compose)"
+    );
     println!(
         "[media_compose_smoke] codecs {:?} · previews on cpu: {}",
         status.codecs, status.previews_on_cpu
@@ -102,18 +106,22 @@ async fn main() {
     .expect("import wav");
 
     // 1. create — the document text is the project.
-    let created = kawai_lib::logic::media_compose::create(&kawai_lib::logic::media_compose::CreateOptions {
-        name: Some("smoke".to_string()),
-        width: Some(320),
-        height: Some(240),
-        fps: Some(24.0),
-    })
-    .expect("create project");
+    let created =
+        kawai_lib::logic::media_compose::create(&kawai_lib::logic::media_compose::CreateOptions {
+            name: Some("smoke".to_string()),
+            width: Some(320),
+            height: Some(240),
+            fps: Some(24.0),
+        })
+        .expect("create project");
     assert_eq!(created.info.timelines.len(), 1, "one timeline");
     assert_eq!((created.info.width, created.info.height), (320, 240));
     assert_eq!(created.info.rate_num, 24);
     let mut document = created.document;
-    println!("[media_compose_smoke] project created ({} bytes of JOSS text)", document.len());
+    println!(
+        "[media_compose_smoke] project created ({} bytes of JOSS text)",
+        document.len()
+    );
 
     // 2. add media — fileId resolved server-side.
     let outcome = kawai_lib::logic::media_compose::add_media(
@@ -140,20 +148,21 @@ async fn main() {
     println!("[media_compose_smoke] media: still={still_media} tone={tone_media}");
 
     // 3. place clips — the still on the video stack, the tone beside it.
-    let outcome = kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
-        document: document.clone(),
-        edits: vec![
-            serde_json::from_value(serde_json::json!({
-                "op": "addClipAtFirstFree", "media": still_media, "start": 0.0
-            }))
-            .expect("edit parses"),
-            serde_json::from_value(serde_json::json!({
-                "op": "addClipAtFirstFree", "media": tone_media, "start": 0.0
-            }))
-            .expect("edit parses"),
-        ],
-    })
-    .expect("place clips");
+    let outcome =
+        kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![
+                serde_json::from_value(serde_json::json!({
+                    "op": "addClipAtFirstFree", "media": still_media, "start": 0.0
+                }))
+                .expect("edit parses"),
+                serde_json::from_value(serde_json::json!({
+                    "op": "addClipAtFirstFree", "media": tone_media, "start": 0.0
+                }))
+                .expect("edit parses"),
+            ],
+        })
+        .expect("place clips");
     document = outcome.document;
     assert_eq!(outcome.info.clips.len(), 2, "two clips placed");
     let end = outcome.info.end_seconds;
@@ -164,7 +173,7 @@ async fn main() {
     let frame = kawai_lib::logic::media_compose::preview_frame(
         kawai_lib::logic::media_compose::PreviewRequest {
             document: document.clone(),
-            time: 0.1,
+            time: 0.5,
             width: Some(160),
             height: Some(120),
         },
@@ -179,12 +188,88 @@ async fn main() {
     assert!(rgba.chunks(4).any(|p| p[3] == 255), "some pixel is opaque");
     println!("[media_compose_smoke] preview frame 160x120 ok");
 
+    // 4b. effects — all three chains on the video clip (visual look, cut-in
+    // transition, audio filter), then a second preview to prove the shader
+    // passes actually change the picture rather than just the document text.
+    let video_clip = outcome
+        .info
+        .clips
+        .iter()
+        .find(|clip| clip.media.as_deref() == Some(&still_media))
+        .expect("the placed video clip");
+    let effected = kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
+        document: document.clone(),
+        edits: vec![
+            serde_json::from_value(serde_json::json!({
+                "op": "setClipEffects",
+                "item": video_clip.id,
+                "effects": [{ "package": "concat.mono", "enabled": true, "params": { "contrast": 80.0 } }]
+            }))
+            .expect("edit parses"),
+            serde_json::from_value(serde_json::json!({
+                "op": "setClipTransition",
+                "item": video_clip.id,
+                "seconds": 0.2,
+                "effect": { "package": "concat.fade-white", "enabled": true, "params": {} }
+            }))
+            .expect("edit parses"),
+            serde_json::from_value(serde_json::json!({
+                "op": "setClipAudioFilters",
+                "item": video_clip.id,
+                "filters": [{ "package": "concat.cathedral", "enabled": true, "params": { "size": 40.0 } }]
+            }))
+            .expect("edit parses"),
+        ],
+    })
+    .expect("apply all three effect chains");
+    document = effected.document;
+    let clip = effected
+        .info
+        .clips
+        .iter()
+        .find(|clip| clip.id == video_clip.id)
+        .expect("the edited clip");
+    assert_eq!(clip.effects.len(), 1, "one visual effect");
+    assert_eq!(clip.effects[0].package, "concat.mono");
+    assert_eq!(clip.effects[0].params.get("contrast"), Some(&80.0));
+    let transition = clip.transition.as_ref().expect("cut-in transition");
+    assert_eq!(transition.package, "concat.fade-white");
+    assert!(
+        (transition.seconds - 0.2).abs() < 0.01,
+        "transition duration"
+    );
+    assert_eq!(clip.audio_filters.len(), 1, "one audio filter");
+    assert_eq!(clip.audio_filters[0].package, "concat.cathedral");
+    let frame = kawai_lib::logic::media_compose::preview_frame(
+        kawai_lib::logic::media_compose::PreviewRequest {
+            document: document.clone(),
+            time: 0.5,
+            width: Some(160),
+            height: Some(120),
+        },
+    )
+    .await
+    .expect("preview with effects");
+    let effected_rgba = base64::engine::general_purpose::STANDARD
+        .decode(&frame.rgba)
+        .expect("rgba is base64");
+    assert_ne!(
+        rgba, effected_rgba,
+        "the Mono effect changes the preview pixels"
+    );
+    println!(
+        "[media_compose_smoke] visual + transition + audio chains ok (preview pixels changed)"
+    );
+
     // 5. export — stream progress, then sniff the MP4 back.
     let token = tokio_util::sync::CancellationToken::new();
     let stream = kawai_lib::logic::media_compose::render_stream(
         document.clone(),
         kawai_lib::logic::media_compose::RenderRequest {
-            output: root.join("compose-smoke.mp4").to_string_lossy().into_owned(),
+            output: root
+                .join("compose-smoke.mp4")
+                .to_string_lossy()
+                .into_owned(),
             width: Some(320),
             height: Some(240),
             fps: Some(24.0),
@@ -207,9 +292,18 @@ async fn main() {
                 progress_events += 1;
                 let _ = (done, total, stage);
             }
-            kawai_lib::logic::media_compose::ComposeEvent::Finished { result, file_id, file_name, size_bytes } => {
+            kawai_lib::logic::media_compose::ComposeEvent::Finished {
+                result,
+                file_id,
+                file_name,
+                size_bytes,
+            } => {
                 assert_eq!(result.output, output, "finished names the started output");
-                assert!((result.seconds - end).abs() < 1.0, "duration {} ≈ timeline end {end}", result.seconds);
+                assert!(
+                    (result.seconds - end).abs() < 1.0,
+                    "duration {} ≈ timeline end {end}",
+                    result.seconds
+                );
                 let file_id = file_id.expect("the MP4 landed in the Library");
                 assert!(file_name.is_some(), "library name present");
                 assert!(size_bytes.unwrap_or(0) > 1024, "size reported");
@@ -222,22 +316,57 @@ async fn main() {
     }
     assert!(progress_events > 0, "progress streamed");
     let bytes = std::fs::read(&output).expect("mp4 exists");
-    assert!(bytes.len() > 1024, "mp4 is non-trivial ({} bytes)", bytes.len());
+    assert!(
+        bytes.len() > 1024,
+        "mp4 is non-trivial ({} bytes)",
+        bytes.len()
+    );
     assert_eq!(&bytes[4..8], b"ftyp", "output is an MP4");
-    println!("[media_compose_smoke] export ok ({} bytes, {progress_events} progress events)", bytes.len());
+    println!(
+        "[media_compose_smoke] export ok ({} bytes, {progress_events} progress events)",
+        bytes.len()
+    );
 
     // 6. contracts — an unknown media id, then a bogus document.
-    let refusal = kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
-        document: document.clone(),
-        edits: vec![serde_json::from_value(serde_json::json!({
-            "op": "addClipAtFirstFree", "media": "zzzz", "start": 0.0
-        }))
-        .expect("edit parses")],
-    })
-    .expect_err("unknown media id is refused");
+    let refusal =
+        kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "addClipAtFirstFree", "media": "zzzz", "start": 0.0
+            }))
+            .expect("edit parses")],
+        })
+        .expect_err("unknown media id is refused");
     println!("[media_compose_smoke] unknown id refused: {refusal}");
-    let refusal = kawai_lib::logic::media_compose::inspect("not a project").expect_err("bogus document refused");
+    let refusal = kawai_lib::logic::media_compose::inspect("not a project")
+        .expect_err("bogus document refused");
     println!("[media_compose_smoke] bogus document refused: {refusal}");
+    let refusal =
+        kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setClipEffects",
+                "item": video_clip.id,
+                "effects": [{ "package": "concat.echo" }]
+            }))
+            .expect("edit parses")],
+        })
+        .expect_err("an audio-only package is refused in the visual chain");
+    assert!(refusal.contains("not a visual clip effect"), "{refusal}");
+    let refusal =
+        kawai_lib::logic::media_compose::apply(kawai_lib::logic::media_compose::ApplyRequest {
+            document,
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setClipTransition",
+                "item": video_clip.id,
+                "seconds": 99.0,
+                "effect": { "package": "concat.fade-white" }
+            }))
+            .expect("edit parses")],
+        })
+        .expect_err("an out-of-range transition duration is refused");
+    assert!(refusal.contains("transition seconds"), "{refusal}");
+    println!("[media_compose_smoke] effect chain refusals ok");
 
     println!("[media_compose_smoke] OK");
 }

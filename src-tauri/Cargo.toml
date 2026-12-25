@@ -699,6 +699,9 @@ jaq-std = { path = "../crates/vendor/omp-jaq-std" }
 pdf_oxide = { path = "../pdf_oxide" }
 
 [dev-dependencies]
+# Contract tests for the `media-compose` seam's effect chains build a title
+# clip through `concat_doc::commands` (no real media file on disk needed).
+concat-doc = { path = "../crates/vendor/concat-doc" }
 tempfile = "3"
 # `KAWAI_EXAMPLE_LOG=1` installs a stderr `tracing` subscriber for examples
 # (see examples/common/mod.rs): the catalog sync gate and the supervisor retry

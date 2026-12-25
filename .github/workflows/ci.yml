@@ -235,8 +235,7 @@ jobs:
         working-directory: src-tauri
 
       # The media-edit gate: the FFmpeg seam compiles on Linux (provisioned
-      # above). It is not part of release-desktop yet (packaging is deferred),
-      # so this step is what keeps it from rotting.
+      # above), independently of the full release-desktop feature set.
       - name: cargo check (media-edit)
         run: cargo check --features media-edit
         working-directory: src-tauri
@@ -817,12 +816,15 @@ jobs:
     # release.yml's workflow_run gate keeps firing (terminator + retry).
     if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): v')"
     # Cold compile of the kawai lib + tauri + the static MNN link reaches
-    # ~25-40 min on a 4-core runner; the three smokes themselves are seconds.
+    # ~25-40 min on a 4-core runner; the smokes themselves are seconds.
     timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      # One feature set for every smoke and contract test in this job, so the
+      # kawai lib (and its wgpu/FFmpeg/ALSA links) compiles ONCE.
+      MEDIA_FEATURES: jolteon,tts,media-edit,media-compose,voiceover
     steps:
       - uses: actions/checkout@v4
         with:
@@ -852,12 +854,13 @@ jobs:
 
       # Same set as linux-smokes — the `desktop` default feature compiles the
       # tauri crate, which needs the webkit2gtk stack; libclang for the
-      # libsql/aws-lc bindgens.
+      # libsql/aws-lc bindgens; libasound2-dev for cpal's ALSA host
+      # (`voiceover`).
       - name: Install system deps
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config libdigest-sha-perl
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev zlib1g-dev pkg-config libdigest-sha-perl libasound2-dev
 
       # media-edit links FFmpeg through media-codec: one pinned LGPL shared
       # build gives both the headers to compile against and the .so files the
@@ -888,18 +891,17 @@ jobs:
 
       # Smoke 1 — the speech engine alone (download → load → synth → WAV).
       # This is also the step that populates the model cache for the other runs.
-      # One feature set for all four runs (jolteon,tts,media-edit) so the
-      # kawai lib compiles ONCE; media-edit is used by video_smoke and
-      # media_edit_smoke, inert for the first two.
+      # $MEDIA_FEATURES is shared by every step here so the kawai lib compiles
+      # ONCE; the extra lanes are inert where they are not exercised.
       - name: tts_smoke (supertonic download + synth)
         working-directory: src-tauri
-        run: cargo run --example tts_smoke --features jolteon,tts,media-edit
+        run: cargo run --example tts_smoke --features "$MEDIA_FEATURES"
 
       # Smoke 2 — the storyboard lane end-to-end (Jolteon stills + narration
       # clips + manifest in the office store).
       - name: storyboard_smoke (stills + narration + manifest)
         working-directory: src-tauri
-        run: cargo run --example storyboard_smoke --features jolteon,tts,media-edit
+        run: cargo run --example storyboard_smoke --features "$MEDIA_FEATURES"
 
       # Smoke 3 — the video lane end-to-end through the in-process media_codec
       # encode, INCLUDING the per-shot motion pass: the committed cube fixture
@@ -908,14 +910,38 @@ jobs:
       # ran instead of quietly falling back to the still.
       - name: video_smoke (manifest → in-process MP4 + orbit motion)
         working-directory: src-tauri
-        run: cargo run --example video_smoke --features jolteon,tts,media-edit -- --glb tests/fixtures/motion-cube.obj
+        run: cargo run --example video_smoke --features "$MEDIA_FEATURES" -- --glb tests/fixtures/motion-cube.obj
 
       # Smoke 4 — the editing lane end-to-end over the in-process FFmpeg seam:
       # still + audio overlay → MP4 (video AND audio probed back), trim +
       # concat of it, then the refusal contracts.
       - name: media_edit_smoke (clips → MP4, trim + concat)
         working-directory: src-tauri
-        run: cargo run --example media_edit_smoke --features jolteon,tts,media-edit
+        run: cargo run --example media_edit_smoke --features "$MEDIA_FEATURES"
+
+      # Smoke 5 — the NLE timeline + concat-effects lane: create → media →
+      # clips → baseline preview → visual/transition/audio chains (preview
+      # pixels must change) → MP4 export → effect refusal contracts.
+      - name: media_compose_smoke (timeline + effects → MP4)
+        working-directory: src-tauri
+        run: cargo run --example media_compose_smoke --features "$MEDIA_FEATURES"
+
+      # Contract tests for the compose effect chains and voiceover validation,
+      # mirrored into src-tauri/tests so they reuse this job's wgpu/FFmpeg/ALSA
+      # build cache instead of paying for crates/target.
+      - name: media-compose-effects contract tests
+        working-directory: src-tauri
+        run: cargo test --test media-compose-effects --features "$MEDIA_FEATURES"
+      - name: voiceover unit tests
+        working-directory: src-tauri
+        run: cargo test --lib voiceover --features "$MEDIA_FEATURES"
+
+      # Smoke 6 — the voiceover lane: build/device status, validation refusal,
+      # and (when the runner has a microphone) a real WAV capture + Library
+      # import. Headless runners take the status + validation path cleanly.
+      - name: media_voiceover_smoke (status + validation + capture)
+        working-directory: src-tauri
+        run: cargo run --example media_voiceover_smoke --features "$MEDIA_FEATURES"
 
   # Hosted-runner reclaims killed linux-smoke twice in two days (~47min in,
   # "The runner has received a shutdown signal" — community discussion 209375;

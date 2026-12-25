@@ -1,0 +1,79 @@
+name: release-watchdog
+
+# build-macos rides the shared GitHub-hosted macos-26 pool. During the
+# Nov/Dec 2026 capacity crunch that pool repeatedly cancels queued jobs
+# ~15 minutes in with ZERO steps executed (runner-acquisition failure —
+# the job never gets a machine). build-macos is in the publish chain
+# (needs:), so one such loss skips publish and leaves the draft stalled
+# until a human re-enters it — and a manual dispatch usually hits the
+# same full pool within the hour.
+#
+# This watchdog re-queues exactly that loss, bounded:
+#   • fires on every release-run completion (original runs AND reruns —
+#     rerun completions re-trigger workflow_run, which is what walks the
+#     attempt counter);
+#   • reruns ONLY the failed jobs (`gh run rerun --failed`): the bump
+#     outputs and the green Linux/Windows/web results are preserved, and
+#     publish re-runs once macOS finally lands;
+#   • ONLY when the macOS job died before its first step (steps == 0) and
+#     every other job is green — a real macOS build failure carries steps
+#     and is left for a human;
+#   • capped at 3 attempts total (job-level run_attempt <= 2); each retry
+#     is spaced by the pool wait itself (~15 min).
+#
+# Runs dispatched on a `chore(release): vX` HEAD (head_branch = the tag)
+# are covered too, via the startsWith('v') arm.
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: release-watchdog-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  requeue-macos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt <= 2 &&
+      (github.event.workflow_run.head_branch == 'main' ||
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    steps:
+      - name: Requeue build-macos (acquisition failure only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          JOBS="$(gh api "repos/{owner}/{repo}/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs")"
+          MACOS="$(jq -c '[.jobs[] | select(.name == "build-macos")][0]' <<<"$JOBS")"
+          CONCL="$(jq -r '.conclusion' <<<"$MACOS")"
+          STEPS="$(jq -r '.steps | length' <<<"$MACOS")"
+          echo "build-macos: conclusion=$CONCL steps=$STEPS (attempt $ATTEMPT)"
+          if [ "$CONCL" != "failure" ]; then
+            echo "macOS did not fail this attempt — nothing to do."
+            exit 0
+          fi
+          if [ "$STEPS" != "0" ]; then
+            echo "Real macOS failure (steps ran) — not an acquisition loss, leaving it for a human."
+            exit 0
+          fi
+          for J in bump build-linux build-windows build-web; do
+            C="$(jq -r --arg j "$J" '[.jobs[] | select(.name == $j)][0].conclusion' <<<"$JOBS")"
+            if [ "$C" != "success" ]; then
+              echo "$J is $C — not a pure macOS loss, leaving the run alone."
+              exit 0
+            fi
+          done
+          echo "Acquisition failure confirmed — requeuing the failed jobs."
+          gh run rerun "$RUN_ID" --failed
+          echo "Attempt $((ATTEMPT + 1)) queued (cap: 3 attempts total)."
