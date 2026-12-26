@@ -50,4 +50,4 @@
 	url = https://github.com/yudaprama/homebrew-tap
 [submodule "agent-desktop"]
 	path = agent-desktop
-	url = https://github.com/vercel-labs/agent-desktop.git
+	url = https://github.com/yudaprama/agent-desktop.git
