@@ -323,6 +323,12 @@ async fn main() {
         bytes.len()
     );
     assert_eq!(&bytes[4..8], b"ftyp", "output is an MP4");
+    // The voiceover contract: a sound-only clip placed beside the picture is
+    // IN the export — the rendered MP4 carries the tone's audio stream.
+    let probed = media_compose::probe_media(&output).expect("probe the rendered MP4");
+    assert!(probed.has_sound, "the export carries the tone's audio");
+    assert!(!probed.streams.is_empty(), "the export exposes an audio stream");
+    println!("[media_compose_smoke] export carries the tone's audio (voiceover ok)");
     println!(
         "[media_compose_smoke] export ok ({} bytes, {progress_events} progress events)",
         bytes.len()

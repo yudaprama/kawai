@@ -173,8 +173,12 @@ function TimelineEditor() {
   );
   const [error, setError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  /** One element per sounding clip, synced to the playhead: a video's own
+   *  sound and a voiceover layer play together, each from its clip-local
+   *  offset, and pause when the playhead leaves their window. */
+  const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  /** Library bytes per sounding file, fetched once per file. */
+  const audioUrlsRef = useRef<Map<string, string>>(new Map());
   const frameBusyRef = useRef(false);
   const controlRef = useRef<StreamControl | null>(null);
   const docRef = useRef<string | null>(null);
@@ -319,6 +323,57 @@ function TimelineEditor() {
     void applyEdits([{ op: "removeClips", items: [clipId], ripple: true }]);
   };
 
+  // ── preview audio ───────────────────────────────────────────────────────
+  const pauseAllAudio = useCallback(() => {
+    for (const el of audioElsRef.current.values()) el.pause();
+  }, []);
+
+  /** The media's bytes as a data URL, fetched from the Library once per file. */
+  const loadAudioUrl = useCallback(async (fileId: string): Promise<string | null> => {
+    const cached = audioUrlsRef.current.get(fileId);
+    if (cached) return cached;
+    try {
+      const bytes = await call<{ mime: string; dataBase64: string }>("office_read_file", { fileId });
+      const url = `data:${bytes.mime};base64,${bytes.dataBase64}`;
+      audioUrlsRef.current.set(fileId, url);
+      return url;
+    } catch {
+      // No bytes then; that layer stays silent while the preview plays.
+      return null;
+    }
+  }, []);
+
+  /** Sync every sounding clip to the playhead `at`: play the ones it
+   *  overlaps (from the clip-local moment, drift-corrected), pause the rest. */
+  const syncAudio = useCallback(
+    async (at: number) => {
+      for (const clip of info?.clips ?? []) {
+        const media = clip.media != null ? info?.media.find((m) => m.id === clip.media) : null;
+        const entry = media ? added.find((a) => a.mediaId === media.id) : undefined;
+        if (!media?.hasSound || !entry || clip.seconds <= 0) continue;
+        const local = at - clip.start;
+        const active = local >= 0 && local < clip.seconds;
+        const el = audioElsRef.current.get(clip.id) ?? new Audio();
+        audioElsRef.current.set(clip.id, el);
+        if (!active) {
+          el.pause();
+          continue;
+        }
+        const url = audioUrlsRef.current.get(entry.fileId) ?? (await loadAudioUrl(entry.fileId));
+        if (!url) continue;
+        if (el.dataset.src !== url) {
+          el.src = url;
+          el.dataset.src = url;
+        }
+        if (el.paused || Math.abs(el.currentTime - local) > 0.25) {
+          el.currentTime = Math.max(local, 0);
+        }
+        void el.play().catch(() => {});
+      }
+    },
+    [info, added, loadAudioUrl],
+  );
+
   // ── clip effects ────────────────────────────────────────────────────────
   const selectedClip = info?.clips.find((clip) => clip.id === selectedClipId) ?? null;
 
@@ -372,44 +427,27 @@ function TimelineEditor() {
         const next = prev + dt;
         if (next >= end) {
           setPlaying(false);
+          pauseAllAudio();
           return end;
         }
         void requestFrame(next, documentText);
+        void syncAudio(next);
         return next;
       });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, documentText, info?.endSeconds, requestFrame]);
+  }, [playing, documentText, info?.endSeconds, requestFrame, syncAudio, pauseAllAudio]);
 
-  const togglePlay = async () => {
+  const togglePlay = () => {
     if (playing) {
       setPlaying(false);
-      audioRef.current?.pause();
+      pauseAllAudio();
       return;
     }
-    // Audio sync: the first sounding media's bytes, fetched once per pick.
-    const soundClip = info?.clips.find((clip) => {
-      const media = info.media.find((m) => m.id === clip.media);
-      return media?.hasSound;
-    });
-    const soundMedia = soundClip ? info?.media.find((m) => m.id === soundClip.media) : null;
-    const entry = added.find((a) => a.mediaId === soundMedia?.id);
-    if (entry && audioUrlRef.current == null) {
-      try {
-        const bytes = await call<{ mime: string; dataBase64: string }>("office_read_file", { fileId: entry.fileId });
-        audioUrlRef.current = `data:${bytes.mime};base64,${bytes.dataBase64}`;
-        if (audioRef.current) audioRef.current.src = audioUrlRef.current;
-      } catch {
-        // No audio then; the video preview still plays.
-      }
-    }
-    if (audioRef.current && audioUrlRef.current) {
-      audioRef.current.currentTime = time;
-      void audioRef.current.play().catch(() => {});
-    }
     setPlaying(true);
+    void syncAudio(time);
   };
 
   const exportProject = () => {
@@ -419,7 +457,7 @@ function TimelineEditor() {
     setError(null);
     setResult(null);
     setPlaying(false);
-    audioRef.current?.pause();
+    pauseAllAudio();
     controlRef.current = streamOperation<ComposeEvent>(
       "media_compose_render",
       {
@@ -456,7 +494,7 @@ function TimelineEditor() {
 
   const stopPlayback = () => {
     setPlaying(false);
-    audioRef.current?.pause();
+    pauseAllAudio();
   };
 
   return (
@@ -561,6 +599,10 @@ function TimelineEditor() {
                       onClick={() => setSelectedClipId(selectedClipId === clip.id ? null : clip.id)}
                       type="button"
                     >
+                      {(clip.kind === "soundLayer" ||
+                        (clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind === "audio")) && (
+                        <Icon name="music" className="text-muted-foreground size-3.5 shrink-0" />
+                      )}
                       <span className="truncate text-xs">
                         {clip.name || clip.id}{" "}
                         <span className="text-muted-foreground font-mono text-[0.625rem]">
@@ -634,9 +676,6 @@ function TimelineEditor() {
         )}
 
         {error && <p className="text-destructive text-xs">{error}</p>}
-        <audio className="hidden" ref={audioRef}>
-          <track kind="captions" />
-        </audio>
       </CollapsibleContent>
     </SectionShell>
   );
