@@ -1,5 +1,5 @@
 diff --git a/src/grep/engine.rs b/src/grep/engine.rs
-index 7ac962f..dc1fc65 100644
+index c52c359..a9b35ad 100644
 --- a/src/grep/engine.rs
 +++ b/src/grep/engine.rs
 @@ -7,14 +7,18 @@
@@ -72,23 +72,23 @@ index 7ac962f..dc1fc65 100644
  			Self::Pcre(matcher) => matcher.is_match_at(haystack, at).map_err(EngineError::Pcre),
  		}
  	}
-@@ -130,6 +140,7 @@ impl Engine {
+@@ -143,6 +153,7 @@ impl Engine {
  			Err(err) => err,
  		};
  		// PCRE2 has what Rust `regex` omits: look-around, back-references.
 +		#[cfg(feature = "pcre2")]
  		if let Ok(matcher) = build_pcre(&sanitized, ignore_case) {
- 			return Ok(Self::Pcre(matcher));
+ 			return Ok((Self::Pcre(matcher), None));
  		}
-@@ -142,6 +153,7 @@ impl Engine {
+@@ -155,6 +166,7 @@ impl Engine {
  				if let Ok(matcher) = build_rust(&escaped, ignore_case, multiline) {
- 					return Ok(Self::Rust(matcher));
+ 					return Ok((Self::Rust(matcher), None));
  				}
 +				#[cfg(feature = "pcre2")]
  				if let Ok(matcher) = build_pcre(&escaped, ignore_case) {
- 					return Ok(Self::Pcre(matcher));
+ 					return Ok((Self::Pcre(matcher), None));
  				}
-@@ -175,6 +187,7 @@ fn build_rust(
+@@ -192,6 +204,7 @@ fn build_rust(
  }
  
  /// PCRE2 with UTF and Unicode properties, JIT per [`PCRE2_JIT`].
@@ -96,8 +96,8 @@ index 7ac962f..dc1fc65 100644
  fn build_pcre(pattern: &str, ignore_case: bool) -> Result<PcreMatcher, super::pcre::Error> {
  	PcreMatcherBuilder::new()
  		.caseless(ignore_case)
-@@ -371,6 +384,7 @@ mod tests {
- 		assert!(!engine.is_match(b"bar").unwrap());
+@@ -393,6 +406,7 @@ mod tests {
+ 		assert_eq!(reason, None);
  	}
  
 +	#[cfg(feature = "pcre2")]

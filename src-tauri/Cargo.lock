@@ -10296,6 +10296,7 @@ dependencies = [
  "async-trait",
  "omp-ast",
  "omp-diff",
+ "omp-vfs",
  "omp-xfs",
  "parking_lot",
  "serde_json",
