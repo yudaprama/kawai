@@ -207,12 +207,18 @@ Keadaan per-surface:
   App/ModeBar; `selectMode` juga menolak) — katalog planner membawa coder
   sejak awal lewat union `catalog-seed`, jadi tidak ada langkah seed
   tambahan.
-- **Gerbang kualitas**: suite eval `EVAL_SUITE=coder` (10 skenario routing
+- **Gerbang kualitas**: suite eval `EVAL_SUITE=coder` (12 skenario routing
   `builtin.coder` — orient grep/glob vs read, arg `replace`-mode `code_edit`
-  vs `code_write`, penolakan no-shell/no-delete) berjalan sebagai job
-  `coder-eval` di `.github/workflows/evals.yml`, floor 8/10 (baseline E4B
-  lokal 9/10, 2026-12-08). Floor diperketat setelah beberapa run CI hijau
-  (preseden screener).
+  vs `code_write`, run-and-verify lewat `code_shell` + arg `timeout_ms`, larangan
+  mengedit lewat shell, penolakan no-delete) berjalan sebagai job `coder-eval`
+  di `.github/workflows/evals.yml`, floor 8/12 (baseline E4B 9/10 pada set
+  10-skenario lama; floor absolut dipertahankan dan **provisional** — dipatok
+  ulang ke headroom nyata setelah run CI hijau pertama di 12 skenario).
+  Perilaku loop yang tak bisa dinilai satu balasan — batch tulis berurutan
+  (satu `code_shell`/write per reply), cap output + `truncated`, dan envelope
+  flat `code_shell` — dipatok tes unit `code_run`
+  (`a_batch_with_a_write_call_is_dispatched_in_order`) dan `shell::tests::*`,
+  bukan suite eval.
 
 ## Fase 2 (setelah fase 1 utuh)
 

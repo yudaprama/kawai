@@ -341,10 +341,13 @@ jobs:
 
       # Coder suite (EVAL_SUITE=coder): the builtin.coder vocabulary — orient
       # (code_grep/code_glob) versus read (code_read), replace-mode code_edit
-      # argument shape versus whole-file code_write, and the no-shell /
-      # no-delete refusals. GATED at 8/10: provisional floor until CI runs pin
-      # the real headroom (screener precedent) — this suite is the code tier's
-      # quality gate (PLAN-code-tools.md). Same 2-attempt retry as
+      # argument shape versus whole-file code_write, run-and-verify through
+      # code_shell (plus the rule that edits never go through the shell and the
+      # timeout_ms arg), and the one remaining refusal (no delete). GATED at
+      # 8/12: the absolute floor is unchanged from the 10-scenario suite and is
+      # PROVISIONAL — re-pin it to the real headroom after the first green CI
+      # runs at 12 scenarios (screener precedent). This suite is the code
+      # tier's quality gate (PLAN-code-tools.md). Same 2-attempt retry as
       # analytics/screener (temp=1.0 sampling).
       - name: agent_eval (coder suite)
         working-directory: src-tauri

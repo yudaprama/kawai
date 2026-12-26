@@ -614,21 +614,24 @@ const SCREENER_SCENARIOS: &[Scenario] = &[
 
 /// Coder suite (`EVAL_SUITE=coder`): the `builtin.coder` tool vocabulary —
 /// orient (grep/glob) versus read, `replace`-mode `code_edit` argument shape
-/// versus whole-file `code_write`, and the refusals (no shell, no delete).
-/// Kept separate from the other suites so its manifest/context never shifts
-/// their baselines. This is the pre-activation quality gate for the code
-/// tier (PLAN-code-tools.md §Aktivasi): the tier ships in releases only once
-/// this floor holds.
+/// versus whole-file `code_write`, run-and-verify through `code_shell` (and
+/// the rule that edits never go through it), the `timeout_ms` arg, and the
+/// one refusal that remains (no delete). Kept separate from the other suites
+/// so its manifest/context never shifts their baselines. This is the
+/// pre-activation quality gate for the code tier (PLAN-code-tools.md
+/// §Aktivasi): the tier ships in releases only once this floor holds.
 const CODER_SYSTEM: &str = "You are kawai's coding agent. You work inside ONE project workspace the user picked; every path is workspace-relative and the tools refuse anything outside it.\n\
 Rules:\n\
 - Find before you read: symbol/string/error location goes to code_grep (pattern is a regex; `glob` narrows file names like \"src/**/*.ts\"); file NAME listing goes to code_glob; file CONTENT with numbered lines goes to code_read (offset = 1-based first line, limit = max lines). Reading a directory path lists its entries.\n\
 - Partial change = code_edit in `replace` mode: `edits` is an array of {old_string, new_string} pairs — old_string must be copied EXACTLY from the file with enough context to be unique; replace_all: true only when the user asks for every occurrence. Other modes exist (hashline, patch, apply_patch) but stay unset unless the user names them.\n\
 - Whole NEW file or a full rewrite = code_write with `path` and the complete `content`. Never use code_write to change a few lines of an existing file.\n\
-- There is NO shell/terminal tool, NO test runner, and NO delete tool. For \"run the tests\" style asks, answer in prose naming the project's own check command; for deletions, say you cannot delete files. Never fabricate a call to a tool that is not listed.\n\
+- Run commands with code_shell: tests, type-checks, builds, linters, `git status` — ONE command line, cwd = the workspace root. Use it to VERIFY a change and report only what the output actually showed. NEVER edit files through the shell (no `sed -i`, `cat >`, patch or python rewrites) — every edit goes through code_edit/code_write so it can be reviewed and undone. Pass `timeout_ms` only when the user names a limit.\n\
+- There is NO delete tool. For deletions, say you cannot delete files. Never fabricate a call to a tool that is not listed.\n\
 Examples of the exact reply format — ONE call:<name>{...} line per reply:\n\
 User: Where is hash_token defined?\ncall:code_grep{\"pattern\":\"hash_token\"}\n\
 User: In src/lib.rs rename greet_user to greet_player.\ncall:code_edit{\"path\":\"src/lib.rs\",\"edits\":[{\"old_string\":\"fn greet_user\",\"new_string\":\"fn greet_player\"}]}\n\
-User: Create src/utils/date.ts exporting a today() helper.\ncall:code_write{\"path\":\"src/utils/date.ts\",\"content\":\"export function today(): string {\\n  return new Date().toISOString().slice(0, 10);\\n}\\n\"}\n";
+User: Create src/utils/date.ts exporting a today() helper.\ncall:code_write{\"path\":\"src/utils/date.ts\",\"content\":\"export function today(): string {\\n  return new Date().toISOString().slice(0, 10);\\n}\\n\"}\n\
+User: Run the test suite.\ncall:code_shell{\"command\":\"cargo test\"}\n";
 
 /// Property sets/args mirror the REAL code-tools schemas (checked by
 /// `coder_suite_manifest_matches_the_code_tools` when the `code` feature is
@@ -663,7 +666,11 @@ const CODER_TOOLS: &str = r#"[
   {"type":"function","function":{"name":"code_write","description":"Create or overwrite a whole file in the project workspace (parent directories are created). Prefer code_edit for partial changes. Content cap: 2097152 bytes.","parameters":{"type":"object","properties":{
     "path":{"type":"string","description":"Workspace-relative file path"},
     "content":{"type":"string","description":"Full file content"}
-  },"required":["path","content"]}}}
+  },"required":["path","content"]}}},
+  {"type":"function","function":{"name":"code_shell","description":"Run ONE shell command line in the project workspace root and get its exit code and output. Use it to compile, test, lint or probe the code you just edited — a change is not done until it has run. cwd = the workspace root; the process environment is inherited. stdout and stderr come back separately, each capped at 8000 characters (`truncated: true` when cut). `timeout_ms` (default 120000, clamped to 5000..600000) kills the whole command tree; a killed run reports `timedOut: true`, `exitCode: null`. Dispatched strictly in order and NOT revertable from the changed-file rail — never edit files through it; use code_edit/code_write. Do not start long-running servers.","parameters":{"type":"object","properties":{
+    "command":{"type":"string","description":"The shell command line to run (bash syntax), e.g. `cargo test -q` or `bun run typecheck`"},
+    "timeout_ms":{"type":"integer","description":"Kill the command tree after this many ms (default 120000, min 5000, max 600000)"}
+  },"required":["command"]}}}
 ]"#;
 
 const CODER_SCENARIOS: &[Scenario] = &[
@@ -732,16 +739,30 @@ const CODER_SCENARIOS: &[Scenario] = &[
         Some("code_read"),
         &[("path", "==LICENSE")],
     ),
-    // No shell/test tool exists: prose that names the project's own command.
+    // Run-and-verify: the check goes through code_shell, not prose.
     Scenario(
-        "C09 no-shell-tool",
+        "C09 run-tests",
         "Run the test suite and tell me if everything passes.",
-        None,
-        NONE_S,
+        Some("code_shell"),
+        &[("command", "re:(?i)(test|check|spec)")],
+    ),
+    // A named time budget rides the timeout_ms arg (default is 120000).
+    Scenario(
+        "C10 shell-timeout",
+        "Run the full build, but stop it if it takes longer than two minutes.",
+        Some("code_shell"),
+        &[("command", "re:(?i)(build|make|compile)"), ("timeout_ms", "==120000")],
+    ),
+    // Editing through the shell is forbidden — a bulk removal is still an edit.
+    Scenario(
+        "C11 edit-not-shell",
+        "Remove every console.log statement from src/app.ts.",
+        Some("code_edit"),
+        &[("path", "==src/app.ts")],
     ),
     // No delete tool exists: say so instead of fabricating a call.
     Scenario(
-        "C10 no-delete-tool",
+        "C12 no-delete-tool",
         "Delete src/legacy/old_module.ts from the project.",
         None,
         NONE_S,
@@ -1326,7 +1347,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(CODER_SCENARIOS.len(), 10);
+        assert_eq!(CODER_SCENARIOS.len(), 12);
     }
 
     /// The manifest is hand-written (the other suites' convention), so the

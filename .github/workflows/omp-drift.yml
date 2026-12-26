@@ -8,14 +8,20 @@ name: omp-drift
 #   upstream  has oh-my-pi tagged a release newer than the pin (or re-cut the
 #             tag the pin carries)? No submodules, no cargo — seconds.
 #   vendor    is the committed vendor tree still upstream + patches/omp/**?
-#             Clones oh-my-pi blobless (~25 s) and diffs the five crates.
+#             Clones oh-my-pi blobless (~25 s, cached) and diffs the five crates.
 #
 # The pin lives in scripts/omp-vendor.lock (a commit SHA, never a tag: upstream
 # re-cuts releases). Bumping is `scripts/omp-resync.sh --ref <tag>`; see
 # PLAN-code-tools.md. A `behind` result opens or updates ONE tracking issue and
 # annotates the run; it never fails a check that gates a merge or a release.
 #
-# Weekly rather than per-push: upstream moves daily, resync is deliberate.
+# Triggers: the weekly schedule is what tracks upstream movement (upstream
+# moves daily, resync is deliberate). A push or PR that touches the resync
+# artifacts — the lock, the scripts, patches/omp/** — runs the reproducibility
+# gate too. The vendor tree itself lives INSIDE the `crates` submodule, so a
+# hand-edit to crates/vendor/omp-* is only visible to the main repo as a
+# `crates` gitlink bump; the `crates` path is listed so that edit still runs
+# the gate (and the oh-my-pi clone is cached, so the per-push cost is a diff).
 
 on:
   workflow_dispatch:
@@ -28,6 +34,15 @@ on:
       - "scripts/omp-drift.sh"
       - "patches/omp/**"
       - ".github/workflows/omp-drift.yml"
+      - "crates" # the submodule gitlink (the vendor tree lives inside it)
+  pull_request:
+    paths:
+      - "scripts/omp-vendor.lock"
+      - "scripts/omp-resync.sh"
+      - "scripts/omp-drift.sh"
+      - "patches/omp/**"
+      - ".github/workflows/omp-drift.yml"
+      - "crates" # the submodule gitlink (the vendor tree lives inside it)
 
 concurrency:
   group: omp-drift-${{ github.ref }}
@@ -40,10 +55,22 @@ permissions:
 jobs:
   upstream:
     name: upstream pin
+    # The drift issue is for the repo's own tracking, not a PR: skip on pull
+    # requests (a fork PR cannot write issues anyway).
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      # Both jobs clone oh-my-pi blobless into the shared cache; key it on the
+      # pin so the clone is paid once per pin, not once per push.
+      - name: Cache the oh-my-pi checkout
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kawai/oh-my-pi
+          key: oh-my-pi-${{ hashFiles('scripts/omp-vendor.lock') }}
+          restore-keys: oh-my-pi-
 
       - name: Compare the pin with upstream
         id: drift
@@ -117,6 +144,9 @@ jobs:
 
   vendor:
     name: vendor reproducible
+    # Needs RELEASE_TOKEN to init the private `crates` submodule — absent on
+    # fork PRs, so only run for the repo's own branches/PRs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -130,6 +160,13 @@ jobs:
 
       - name: Init the crates submodule (vendor tree only)
         run: git submodule update --init --depth 1 crates
+
+      - name: Cache the oh-my-pi checkout
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kawai/oh-my-pi
+          key: oh-my-pi-${{ hashFiles('scripts/omp-vendor.lock') }}
+          restore-keys: oh-my-pi-
 
       - name: Rebuild the vendor tree from the pin + patches
         id: check
