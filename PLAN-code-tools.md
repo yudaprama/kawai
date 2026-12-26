@@ -78,6 +78,20 @@ dengan `scripts/omp-resync.sh --check` (tree harus reproduksi), `cargo test
 `cargo check --manifest-path src-tauri/Cargo.toml --features code`, dan
 `agent_eval` suite `coder`.
 
+Dampak reader tier `omp-web` pada `web_read`: `crates/toolsets/webread/
+examples/reader_tier_probe.rs` mengukur cakupan tier gratis ini sendiri (tanpa
+Cloudflare, tanpa webview, tanpa akuntansi budget). Probe 2026-12-26 atas 10 URL
+campuran (docs/blog statis, app shell, sosial ber-bot-wall): **7/10 hit (70%)** —
+rust-lang.org, Wikipedia, MDN, blog.rust-lang.org, news.ycombinator.com,
+github.com, dan reddit.com dilayani reader tier; yang miss adalah halaman tipis
+di bawah `MIN_USABLE_CHARS` 500 (`example.com`) atau bot-wall (instagram.com),
+plus satu halaman buku rustdoc yang ekstraksinya jatuh ke tier berikutnya. Karena
+tier ini jalan PERTAMA di `read_markdown_inner`, setiap hit adalah satu panggilan
+Cloudflare/webview yang tidak pernah terjadi — di build web (tanpa webview) ia
+satu-satunya tier gratis untuk halaman statis. Hitungan bot-wall bervariasi
+antar-run (reddit flip), jadi probe melaporkan, bukan menggating; `reader_tier_read`
+diekspor publik justru agar probe headless ini bisa memanggilnya langsung.
+
 ## Toolset: `crates/toolsets/code-tools` (✅ fase 1 — selesai 2026-11-29)
 
 Sembilan `AgentTool` di atas satu `CodeWorkspace` (root di-bake saat konstruksi;
