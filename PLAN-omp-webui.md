@@ -11,8 +11,10 @@ backend deltas that are genuinely missing (B1 thinking, B2 progress tails). This
 document is the survey + porting plan the user asked for before any build (`survey`
 first).
 
-Source tree: `oh-my-pi/packages/collab-web/src/` — the standalone React SPA omp ships
-for remote guest sessions. It is the webview analog of kawai's `frontend/`.
+Source tree: checkout upstream oh-my-pi (`packages/collab-web/src/`, clone
+referensi di `~/.cache/kawai/oh-my-pi`; `/oh-my-pi/` di root repo di-ignore) —
+the standalone React SPA omp ships for remote guest sessions. It is the webview
+analog of kawai's `frontend/`.
 
 ---
 
@@ -416,6 +418,7 @@ behavior against §7 acceptance, both palettes (`mono`, `vekis`) and both modes.
 1. **CSS strategy** — plain CSS + bridge (recommended, §4) vs Tailwind rewrite.
 2. **Phase-2 first surface** — Coding page (recommended: smallest, biggest gap) vs
    ProgressRail.
-3. **`oh-my-pi/` clone hygiene** — 1.5 GB untracked at repo root (`.gitignore` entry
-   currently commented out). Re-ignore after implementation? Keep until Phase 3 ends
-   for reference either way.
+
+Checkout upstream oh-my-pi di-clone oleh `omp-resync.sh`/`omp-drift.sh` ke cache
+`~/.cache/kawai/oh-my-pi`; `.gitignore` memuat `/oh-my-pi/` sehingga clone
+manual di root repo tetap tak ter-track.

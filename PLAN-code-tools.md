@@ -8,8 +8,9 @@ user, dengan preview diff di UI.
 
 Copy kawai dari crate oh-my-pi di `crates/vendor/`. Pin upstream ada di satu
 tempat, `scripts/omp-vendor.lock` — sebuah **commit SHA**, bukan tag: upstream
-memotong ulang rilis (tag `v19.4.9` di-force-move 31 menit setelah push
-pertama), jadi nama tag bukan identitas yang stabil.
+memotong ulang rilis (tag `v19.4.9` pernah di-force-move 31 menit setelah push
+pertama), jadi nama tag bukan identitas yang stabil. Pin efektif:
+`v19.8.14` (`b5d5c0788df0edc83b960a1765eae2158de9b53e`).
 
 Kontrak yang dijaga dua script di `scripts/`:
 
@@ -17,8 +18,10 @@ Kontrak yang dijaga dua script di `scripts/`:
   `upstream@pin + patches/omp/**` lalu `diff -rq` terhadap yang ter-commit.
   Inilah gate reproduksibilitas: hijau berarti vendor = upstream + patch, bukan
   salinan yang membeku. Tidak butuh cargo; checkout upstream di-clone blobless
-  ke `~/.cache/kawai/oh-my-pi` kalau tidak ada (`--src` menunjuk checkout lokal,
-  `--no-network` melarang fetch).
+  ke `~/.cache/kawai/oh-my-pi` kalau belum ada (`KAWAI_OMP_CACHE` memindahkan
+  cache, `--src` menunjuk checkout lokal, `--no-network` melarang fetch).
+  `/oh-my-pi/` di root repo tetap di-ignore `.gitignore` (clone referensi
+  manual, bukan bagian tree).
 - **`omp-resync.sh --ref <tag|sha>`** memindahkan pin: copy `src/`, `prompts/`,
   `grammars/`, `tests/` per crate, terapkan patch, tulis ulang header
   `Cargo.toml` + lock (lock tetap menyimpan SHA hasil resolve). `--emit-patches`
@@ -33,20 +36,25 @@ Kontrak yang dijaga dua script di `scripts/`:
 `Cargo.toml` tiap crate **milik kawai** dan tidak pernah di-copy atau
 diregenerasi: inheritance workspace di-inline, `[lints]` dibuang, sibling
 menunjuk path `crates/vendor/omp-*`, kebijakan feature (`pcre2`, `wasm`)
-ditetapkan di sana. Semua bedah source ada di `patches/omp/<crate>/<path>.patch`
-(satu file per file yang berubah, diterapkan dengan `git apply -p1` di dalam
-crate). Isi patch membawa komentar `kawai vendor diff` yang menjelaskan alasan
-tiap perubahan:
+ditetapkan di sana, dan dependency yang tidak dipakai dibuang (`omp-vcs` di
+`omp-shell`, `util.ast-grep`/`util.open` di `omp-builtins`). Semua bedah
+source ada di `patches/omp/<crate>/<path>.patch` (satu file per file yang
+berubah, diterapkan dengan `git apply -p1` di dalam crate). Isi patch membawa
+komentar `kawai vendor diff` yang menjelaskan alasan tiap perubahan:
 
 | Crate kawai | Isi | Bedah kawai |
 |---|---|---|
 | `vendor/xutf` | **Shim** (bukan copy): API subset `xutf` upstream yang nightly-only (`portable_simd`) — find/lines/UnitSet/width/Ucd/`Text` boundary helpers/NFC, stable Rust | Dipasang lewat `[patch.crates-io]` di **kedua** workspace (crates/ + src-tauri/) sehingga baris `use xutf::…` crate vendor tetap identik upstream |
-| `vendor/omp-vfs` | Async FS + helper path | inheritance workspace di-inline |
+| `vendor/omp-vfs` | Async FS + helper path | 1 patch stable (`from_utf8_lossy` non-unix) |
 | `vendor/omp-diff` | Primitive diff jsdiff-compatible | — |
-| `vendor/omp-xfs` | Walker ignore-aware, grep engine (dialect agent), glob, watch | `pcre2` jadi **cargo feature** (default on); Android drop feature → pure-Rust `grep-regex` (kehilangan lookaround/backreference) |
+| `vendor/omp-xfs` | Walker ignore-aware, grep engine (dialect agent), glob, watch | 6 patch; `pcre2` jadi **cargo feature** (default on); Android drop feature → pure-Rust `grep-regex` (kehilangan lookaround/backreference) |
 | `vendor/omp-ast` | ast-grep + 17 grammar tree-sitter linked | `wasm` feature OFF default (tanpa wasmtime/cmake; grammar di luar set linked → `GrammarError::Invalid`) |
-| `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
-| `vendor/omp-iso` | Isolasi workspace (PAL): APFS clonefile, btrfs snapshot, ZFS, Linux reflink, overlayfs, ProjFS/block-clone Windows, fallback `git worktree`/recursive copy; `cow` untuk clone file | tiga panggilan API nightly → padanan stable (`utimensat` + `AT_SYMLINK_NOFOLLOW` di rcopy/linux_reflink, `File::set_times` di tes diff) |
+| `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | 2 patch stable (`NumBuffer`, `transcoded_len`); sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
+| `vendor/omp-iso` | Isolasi workspace (PAL): APFS clonefile, btrfs snapshot, ZFS, Linux reflink, overlayfs, ProjFS/block-clone Windows, fallback `git worktree`/recursive copy; `cow` untuk clone file | 3 patch: tiga panggilan API nightly → padanan stable (`utimensat` + `AT_SYMLINK_NOFOLLOW` di rcopy/linux_reflink, `File::set_times` di tes diff) |
+| `vendor/omp-builtins` | Command line in-process di belakang `code_shell`: utils ala uutils, jaq, perl | 2 patch stable (`pre_exec` setsid, feature `process_setsid` dicabut); manifest memangkas `util.ast-grep` + `util.open` beserta deps-nya |
+| `vendor/omp-shell` | Engine bash embedded di belakang `code_shell` | 8 patch: layer smart-git `omp-vcs` distrip (`lib.rs`, `tools/mod.rs`, `shell.rs`; guard env var dipertahankan), `obash` bin dicabut (`build.rs`), hook host + stable-Rust |
+| `vendor/omp-web` | Page reader pure-Rust di belakang reader tier `web_read` (semua surface, termasuk build web) | — |
+| `vendor/omp-grep-searcher`, `vendor/omp-jaq-core`, `vendor/omp-jaq-json`, `vendor/omp-jaq-std` | Fork upstream yang dibutuhkan `omp-builtins` | Dipatch di kedua workspace |
 | `vendor/tree-sitter-go` | Grammar Go + fix `new(expr)` Go 1.26 | patch crates-io (pola vendor upstream sendiri) |
 
 Bedah source kecil (semua bertanda komentar `kawai vendor diff` di dalam
@@ -60,27 +68,33 @@ opt-level` di `crates/Cargo.toml` — tes walk upstream menuntut walk 300–400
 level dalam stack 256 KiB; frame debug tanpa opt overflow (resep yang sama
 untuk `omp-shell` di workspace upstream).
 
-Verifikasi vendor (semua hijau): `cargo test -p omp-diff -p omp-vfs -p
-omp-xfs -p omp-ast -p omp-edit -p omp-iso` — 940 tes, 27 suite (+ semua suite integrasi
-patch/apply_patch/parity) — suite upstream, bukan tes kawai; gate
-`cargo check -p omp-xfs --no-default-features` (bentuk Android) dan cek
-silang windows `cargo check -p omp-vfs --target aarch64-pc-windows-msvc`.
-Resync ditutup dengan `scripts/omp-resync.sh --check` (tree harus reproduksi),
-`cargo test --manifest-path crates/Cargo.toml -p code-tools`, dan
+Gate suite vendor: `cargo test -p omp-diff -p omp-vfs -p omp-xfs -p omp-ast
+-p omp-edit -p omp-iso -p omp-builtins -p omp-shell -p omp-web` — suite upstream
+tiap crate (+ semua suite integrasi patch/apply_patch/parity); gate `cargo
+check -p omp-xfs --no-default-features` (bentuk Android) dan cek silang windows
+`cargo check -p omp-vfs --target aarch64-pc-windows-msvc`. Resync ditutup
+dengan `scripts/omp-resync.sh --check` (tree harus reproduksi), `cargo test
+--manifest-path crates/Cargo.toml -p code-tools` (plus `--features shell`),
+`cargo check --manifest-path src-tauri/Cargo.toml --features code`, dan
 `agent_eval` suite `coder`.
 
 ## Toolset: `crates/toolsets/code-tools` (✅ fase 1 — selesai 2026-11-29)
 
-Lima `AgentTool` di atas satu `CodeWorkspace` (root di-bake saat konstruksi;
-model tidak pernah suplai root):
+Sembilan `AgentTool` di atas satu `CodeWorkspace` (root di-bake saat konstruksi;
+model tidak pernah suplai root); `code_shell` ikut hanya saat feature `shell`
+on (default off; `src-tauri` menyalakannya):
 
 | Tool | Engine | Confirmation | Envelope `kind` |
 |---|---|---|---|
-| `code_read` | std::fs (spawn_blocking) | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated, tag}` |
+| `code_read` | std::fs (spawn_blocking); `summary: true` → `omp_ast::summary` | auto | `code_read` — `{path, dir, binary, totalLines, offset, lines:[{n,text}], entries, truncated, tag, elided, summary}` |
+| `code_outline` | `omp_ast::outline` | auto | `code_outline` — `{path, language, totalLines, items:[{name,symbolType,signature,startLine,endLine,exported,members,membersOmitted}], importsOmitted, truncated}` |
 | `code_grep` | `omp_xfs::grep` (gitignore-aware, dialect agent, pcre2→regex fallback) | auto | `code_grep` — `{pattern, matches:[{file,line,text,before,after}], totalMatches, filesWithMatches, filesSearched, truncated}` |
 | `code_glob` | `omp_xfs::glob` | auto | `code_glob` — `{pattern, files:[{path,size}], truncated}` |
+| `code_ast_grep` | `omp_ast::search` (ast-grep) | auto | `code_ast_grep` — `{pattern, path, language, matches, filesWithMatches, filesSearched, truncated, warnings, missingGrammars}` (cap 200 hit/600 char) |
+| `code_ast_edit` | `omp_ast::search::rewrite` (`Mode::Render`) | auto | `code_ast_edit` — `{ops, paths, filesSearched, filesChanged, totalEdits, limitReached, files:[{path,op,language,edits,diff,firstChangedLine,diffTruncated,diffOmitted}], warnings, missingGrammars}` |
 | `code_edit` | `omp_edit::Session` (mode `replace` default, `hashline`/`patch`/`apply_patch` opt-in) | auto | `code_edit` — `{text (respons engine), files:[{path,op,diff,firstChangedLine,warnings,parseRegressed}]}` |
 | `code_write` | std::fs | auto | `code_write` — `{path, stats:{bytes,created}, previousBytes}` |
+| `code_shell` | `omp_shell` (bash embedded + `omp_builtins` in-process) | auto | `code_shell` — `{command, exitCode, ok, stdout, stderr, truncated, durationMs, timedOut}` |
 
 Jail: `resolve_in_root` (leksikal, tolak `..`/absolute di luar root) di semua
 tool + `EditWriter` host-side memeriksa ulang setiap `WriteRequest.absolute`
@@ -105,11 +119,14 @@ menghabiskan reveal yang dibutuhkan apply sebenarnya.
 produknya "tinggal prompt, balik sudah jadi" — gerbang konfirmasi per-write
 menghentikan run di tengah dan menghasilkan produk yang ditinggalkan. Model
 keselamatannya bukan tanya, tapi batas + jejak + jalan balik: path jail
-mengurung semuanya di folder pilihan user, tidak ada tool eksekusi (shell)
-di toolset, write/edit terbatas 2 MB, dan setiap mutasi menyimpan pre-image
-di store (`code_edit` writer menynapshot file yang belum pernah dicatat —
-`record_edit` upstream hanya menyimpan hasilnya; `code_write` menynapshot
-file yang dioverwrite lalu mencatat konten authored). Rail changed-file di
+mengurung semuanya di folder pilihan user, write/edit terbatas 2 MB, dan setiap
+mutasi menyimpan pre-image di store (`code_edit` writer menynapshot file yang
+belum pernah dicatat — `record_edit` upstream hanya menyimpan hasilnya;
+`code_write` menynapshot file yang dioverwrite lalu mencatat konten authored).
+`code_shell` (opt-in feature `shell`) adalah jalur run-and-verify — setara
+write tier di loop (dispatch berurutan; efeknya tidak ada di rail undo),
+timeout 5–600 detik dengan TERM→KILL, output per stream cap 8 KB + `truncated`,
+dan `timedOut: true` + `exitCode: null` saat dibunuh. Rail changed-file di
 halaman Coding jadi permukaan review: setiap baris punya Undo
 (`code_revert`, Tauri-only — store proses-lokal, build `web` tidak kompilasi
 `code`) yang memulihkan snapshot TERtua yang masih tersimpan (kondisi file
@@ -265,10 +282,26 @@ Keadaan per-surface:
   unborn HEAD, chain + dedup tree identik, restore edit+file baru+balik via
   safety point, tolak sha di luar chain, gitignored tak tersentuh,
   checkpoint turn label + skip non-repo).
+- **Shell (`code_shell`)** — ✅ (2026-12-22). `crates/vendor/omp-shell`
+  (bash embedded) + `crates/vendor/omp-builtins` (utils in-process) di belakang
+  tool `code_shell` di `code_tools::shell`, feature `shell` (default off;
+  `src-tauri`'s `code` menyalakannya lewat `code-tools/shell`). Satu
+  `execute_shell_streams` per panggilan — cwd = root workspace, env proses
+  diwarisi, tidak ada state persisten antar-panggilan; arg `command` + opsional
+  `timeout_ms` (default 120 detik, clamp 5–600 detik) ditegakkan lewat
+  `CancelToken` engine (TERM→KILL). Envelope flat `code_shell`:
+  `{command, exitCode, ok, stdout, stderr, truncated, durationMs, timedOut}`
+  (`timedOut: true` + `exitCode: null` saat dibunuh; cap 8 KB per stream).
+  Autonom — `requires_confirmation` false, di luar `READ_ONLY_TOOLS` (dispatch
+  berurutan), PROTOCOL mengajarkan run-and-verify dan melarang mengedit file
+  lewat shell. Builtins in-process (`cat`/`sed`/`awk`/`jq`/…) gratis;
+  eksternal spawn sebagai child. Kartu `code_shell` di kedua registry
+  (`tool-views/code-views.tsx` + `tool-renderers`), coverage-gated; tes unit
+  `shell::tests::*` (builtin command, truncation cap, timeout) + feature test
+  `code-toolset` `--features shell`.
 - **Isolasi worktree (`omp-iso`)** — ✅ (2026-12-20). `crates/vendor/omp-iso`
-  divendor dari v19.8.6 (tiga patch stable-Rust) dan menyediakan backend
-  isolasi APFS/btrfs/ZFS/reflink/overlayfs/ProjFS/block-clone dengan fallback
-  `git worktree`/recursive copy. Seam-nya
+  menyediakan backend isolasi APFS/btrfs/ZFS/reflink/overlayfs/ProjFS/block-clone
+  dengan fallback `git worktree`/recursive copy. Seam-nya
   `code_tools::isolate::IsolatedWorkspace` (start → merged view → diff →
   close; backend yang menolak pasangan lower/scratch dilewati ke kandidat
   berikutnya). Konsumen pertamanya `code_subagent`
@@ -351,5 +384,6 @@ ada hasil tool, sementara `code_edit` butuh hasil round sebelumnya:
 
 ## Fase 3 (parked)
 
-Persistent shell (`omp-shell` + `omp-builtins`, ~150k baris) — hanya bila
-persistent sessions + Windows tanpa WSL jadi prioritas produk.
+Persistent shell sessions (`omp-shell` session/state lintas panggilan) +
+Windows tanpa WSL — `code_shell` sudah mengirim bash embedded in-process
+satu-shot; yang diparkir hanyalah sesi persisten dan dukungan Windows native.
