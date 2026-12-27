@@ -111,6 +111,16 @@ jobs:
 
       # Same dylib recipe (and cache key) as ci.yml's linux jobs: the seeder
       # links the on-device embedder, so it needs the engine dylibs.
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh linux-x86_64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         run: |
@@ -119,6 +129,7 @@ jobs:
 
       - name: Restore litert-lm dylibs
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
@@ -132,7 +143,7 @@ jobs:
       # Bazel is only needed on a dylib-cache miss — skip the bazel cache
       # restore and the build together on a hit.
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/bazel
@@ -156,7 +167,7 @@ jobs:
           clang --version
 
       - name: Build litert-lm shared library
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM

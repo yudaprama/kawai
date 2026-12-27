@@ -67,6 +67,17 @@ jobs:
       # Cached LiteRT-LM DLL set — same key scheme as macos-smoke.yml
       # (platform-specific suffix), so the ~15-30 min bazel build only runs
       # when the engine source moves.
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh windows-x86_64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         shell: bash
@@ -81,6 +92,7 @@ jobs:
       # can never poison this key.
       - name: Restore litert-lm shared library
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache/restore@v4
         with:
           path: cognee-litert-lm/native
@@ -90,7 +102,7 @@ jobs:
       # submodule init so the WORKSPACE hash in the key resolves
       # (pre-init it hashed an empty tree → constant key).
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -115,7 +127,7 @@ jobs:
 
       - name: Build litert-lm shared library
         id: litert-build
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         shell: bash
         env:
           MSYS_NO_PATHCONV: 1
@@ -153,7 +165,7 @@ jobs:
       # set under the canonical key makes every future run hit a cache that
       # lacks the DLL and skip the very build that would add it).
       - name: Save litert-lm shared library
-        if: always() && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
+        if: always() && steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true' && steps.litert-build.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: cognee-litert-lm/native

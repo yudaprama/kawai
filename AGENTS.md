@@ -154,6 +154,11 @@ cd src-tauri && env \
 # Prepare the dev dylibs once (fills cognee-litert-lm/native/):
 bun run bundle:litert
 
+# Fetch prebuilt LiteRT-LM native libraries for the vendored LiteRT-LM commit
+# (public yudaprama/LiteRT-LM release `litert-native-<sha12>`; CI runs
+# this first and falls back to actions/cache + bazel when an asset is missing):
+bash scripts/fetch-litert-dylibs.sh [macos-arm64|linux-x86_64|windows-x86_64|android-arm64]
+
 # CI release (.github/workflows/release.yml): on push to main a bot bumps the
 # patch version in src-tauri/tauri.conf.json, commits + tags vX.Y.Z, then builds
 # the macOS .app (tauri-action, features litert, bazel-cached) and the
@@ -175,8 +180,8 @@ bun run bundle:litert
 # event DOES trigger workflows, which is exactly what wakes release-android +
 # bloat. The same PAT authenticates ALL github.com git traffic in the build
 # jobs (insteadOf rewrite)
-# — private submodules (cognee-litert-lm, nested LiteRT-LM fork)
-# and private cargo git deps work without workflow changes. The frontend builds
+# — the private `cognee-litert-lm` submodule and private cargo git deps work
+# without workflow changes (the nested `LiteRT-LM` fork is public). The frontend builds
 # inside tauri-action via beforeBuildCommand ("bun run build"); setup-bun +
 # bun install are already workflow steps.
 # macOS bundles ad-hoc signed — `bundle.macOS.signingIdentity: "-"` in
@@ -432,6 +437,12 @@ local inference run `local_llm_smoke`, after touching the remote tier run
 `remote_smoke`/`draft_smoke` — with the dylibs already prepared
 (`bun run bundle:litert`) and the model file already present. One smoke, not
 the job.
+
+LiteRT-LM native libraries in these workflows are fetched first by
+`scripts/fetch-litert-dylibs.sh` from the always-public `yudaprama/LiteRT-LM`
+release `litert-native-<sha12>` (built and published per fork commit by that
+repo's `kawai-native-release.yml`; keeper #7); when the release asset is missing
+the existing actions/cache + bazel build remains the fallback.
 
 Run all that apply. Everything must pass clean:
 

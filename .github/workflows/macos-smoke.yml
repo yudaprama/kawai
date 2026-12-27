@@ -75,6 +75,16 @@ jobs:
       # can restore the same key with the identical key + path pair.
       # NO restore-keys on purpose: a partial hit would restore dylibs built
       # from different sources.
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh macos-arm64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         run: |
@@ -83,6 +93,7 @@ jobs:
 
       - name: Restore litert-lm dylibs
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
@@ -96,7 +107,7 @@ jobs:
       # against an older Xcode's libc++ headers must not be reused after a
       # toolchain jump.
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -106,7 +117,7 @@ jobs:
           restore-keys: bazel-macos26-arm64-
 
       - name: Build litert-lm dylib
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_arm64"

@@ -96,11 +96,23 @@ jobs:
           submodules: recursive
           lfs: true
 
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh android-arm64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: android-actions/setup-android@v3
+        if: steps.litert-fetch.outputs.fetched != 'true'
         with:
           packages: 'cmdline-tools;latest'
 
       - name: Install Android NDK
+        if: steps.litert-fetch.outputs.fetched != 'true'
         run: |
           set -euo pipefail
           SDKM="$(ls -d "$ANDROID_HOME"/cmdline-tools/latest*/bin/sdkmanager | sort -V | tail -n1)"
@@ -109,6 +121,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Restore Bazel cache
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/bazel
@@ -116,12 +129,14 @@ jobs:
           restore-keys: bazel-linux-android_arm64-
 
       - name: Install bazelisk
+        if: steps.litert-fetch.outputs.fetched != 'true'
         run: |
           sudo wget -q --tries=10 --timeout=30 --waitretry=5 -O /usr/local/bin/bazelisk \
             https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
           sudo chmod +x /usr/local/bin/bazelisk
 
       - name: Build LiteRT-LM + Omni shim for Android (arm64)
+        if: steps.litert-fetch.outputs.fetched != 'true'
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM

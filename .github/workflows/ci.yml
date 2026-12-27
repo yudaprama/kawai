@@ -572,6 +572,16 @@ jobs:
       # restore-keys (a partial hit would restore a .so built from different
       # sources). Repo-wide key: the build is skipped when another job or a
       # previous run already produced this exact set.
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh linux-x86_64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         run: |
@@ -580,6 +590,7 @@ jobs:
 
       - name: Restore litert-lm dylibs
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
@@ -593,7 +604,7 @@ jobs:
       # init so the WORKSPACE hash in the key actually resolves (the old
       # pre-init position hashed an empty tree → constant key).
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/bazel
@@ -616,7 +627,7 @@ jobs:
           clang --version
 
       - name: Build litert-lm shared library
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM
@@ -713,6 +724,16 @@ jobs:
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh linux-x86_64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         run: |
@@ -721,6 +742,7 @@ jobs:
 
       - name: Restore litert-lm dylibs
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
@@ -736,7 +758,7 @@ jobs:
       # died on `rust-lld: error: unable to find library -llitert-lm`.
       # Build the set locally on a miss, exactly like linux-build does.
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/bazel
@@ -761,7 +783,7 @@ jobs:
       # lost cache save costs this job the bazel build instead of the whole
       # run. Kept AFTER the toolchain install because bazel needs clang-18.
       - name: Build litert-lm shared library
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cd cognee-litert-lm/vendor/LiteRT-LM

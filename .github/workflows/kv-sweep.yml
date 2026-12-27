@@ -67,6 +67,16 @@ jobs:
       # Cached LiteRT-LM dylib set — same key + path as macos-smoke.yml,
       # so repo-wide actions/cache shares one entry and the ~15-30 min bazel
       # build only runs when the engine source or its bundling moves.
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh macos-arm64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: LiteRT-LM dylib cache key
         id: litert-lib-key
         run: |
@@ -75,6 +85,7 @@ jobs:
 
       - name: Restore litert-lm dylibs
         id: litert-lib
+        if: steps.litert-fetch.outputs.fetched != 'true'
         uses: actions/cache@v4
         with:
           path: cognee-litert-lm/native
@@ -85,7 +96,7 @@ jobs:
       # init so the WORKSPACE hash in the key resolves (pre-init it
       # hashed an empty tree → constant key disjoint from ci.yml).
       - name: Mount bazel cache
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -95,7 +106,7 @@ jobs:
           restore-keys: bazel-macos26-arm64-
 
       - name: Build litert-lm dylib
-        if: steps.litert-lib.outputs.cache-hit != 'true'
+        if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_arm64"

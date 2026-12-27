@@ -173,10 +173,21 @@ jobs:
         if: steps.cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --locked
 
+      - name: Fetch prebuilt LiteRT-LM native libs
+        id: litert-fetch
+        run: |
+          set -euo pipefail
+          if bash scripts/fetch-litert-dylibs.sh android-arm64; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Same recipe as release-android's build job. JAVA_HOME 17 for bazel,
       # same as macos-smoke.yml's desktop build. `--config=android_arm64` is a
       # cross-compile config, so this works on any macOS host arch.
       - name: Build litert-lm for Android (arm64)
+        if: steps.litert-fetch.outputs.fetched != 'true'
         run: |
           set -euo pipefail
           # Hosted runners export JAVA_HOME_17_arm64; self-hosted hosts use
