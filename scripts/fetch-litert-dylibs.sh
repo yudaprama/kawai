@@ -157,10 +157,28 @@ for rel in "${REQUIRED[@]}"; do
   fi
 done
 
+# Clear stale libs for this platform before copying: a dev machine or a
+# restored cache can hold a set built from a different commit/platform, and
+# an extra old dylib in native/ would shadow the freshly fetched companion.
 mkdir -p "$DEST_DIR"
 case "$PLATFORM" in
   android-arm64)
     mkdir -p "$DEST_DIR/aarch64-linux-android"
+    rm -f "$DEST_DIR/aarch64-linux-android/"*.so
+    ;;
+  windows-x86_64)
+    rm -f "$DEST_DIR/"*.dll "$DEST_DIR/litert-lm.lib"
+    ;;
+  macos-arm64)
+    rm -f "$DEST_DIR/"*.dylib
+    ;;
+  linux-x86_64)
+    rm -f "$DEST_DIR/"*.so
+    ;;
+esac
+
+case "$PLATFORM" in
+  android-arm64)
     cp -f "$EXTRACT_DIR/aarch64-linux-android/"*.so "$DEST_DIR/aarch64-linux-android/"
     ;;
   windows-x86_64)
