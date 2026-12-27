@@ -4,11 +4,15 @@
 //! nested rule files surfaced as `<dir-context>`, and a bounded workspace tree
 //! (newest mtime first, depth ≤ 3, per-directory cap 12, 120-line cap).
 //!
-//! Everything here is read-only, synchronous, and bounded so a 200 KB
-//! `AGENTS.md` or a monorepo root can never blow up the prompt: per-file and
-//! total character caps, skipped dependency/build/hidden directories, and a
-//! hard line cap on the tree. The rendered block is stable across the rounds
-//! of one run (the model sees the same prefix every round).
+//! Everything here is read-only, synchronous, and bounded by a per-run
+//! [`ContextBudget`]: the cloud tier carries the rule files WHOLE (oh-my-pi
+//! parity — a 3% slice of the rulebook is where wrong repo facts come from),
+//! capped only against pathological multi-megabyte files; the on-device tier
+//! keeps the tight caps its small KV window needs. The skipped
+//! dependency/build/hidden directories and the hard line cap on the tree are
+//! tier-independent. The rendered block is stable across the rounds of one
+//! run (the model sees the same prefix every round), so the bigger cloud
+//! block stays prompt-cache-friendly.
 
 use std::fs;
 use std::path::Path;
@@ -16,10 +20,34 @@ use std::time::UNIX_EPOCH;
 
 /// Rule files loaded from the workspace root when present.
 const CONTEXT_FILE_NAMES: &[&str] = &["AGENTS.md", "CLAUDE.md", "AGENTS.override.md", ".cursorrules"];
-/// Cap on one context file's injected characters.
-const CONTEXT_FILE_MAX_CHARS: usize = 8_000;
-/// Cap on all context files together.
-const CONTEXT_TOTAL_MAX_CHARS: usize = 12_000;
+/// How much rule-file text one run injects — picked by tier
+/// ([`ContextBudget::for_tier`]).
+#[derive(Clone, Copy)]
+pub(crate) struct ContextBudget {
+    per_file_chars: usize,
+    total_chars: usize,
+}
+
+/// Cloud tier: the rulebook rides in full. This repo's own AGENTS.md is
+/// ~238k chars; the caps only stop a pathological multi-megabyte file from
+/// blowing the provider context window (~400k chars ≈ 100k tokens).
+const CLOUD_PER_FILE_CHARS: usize = 300_000;
+const CLOUD_TOTAL_CHARS: usize = 400_000;
+/// On-device tier: matched to the device loop's 14k transcript budget and the
+/// local engine's small KV window — a full-size rulebook would overflow the
+/// prefill before the first round.
+const DEVICE_PER_FILE_CHARS: usize = 8_000;
+const DEVICE_TOTAL_CHARS: usize = 12_000;
+
+impl ContextBudget {
+    pub(crate) fn for_tier(remote: bool) -> Self {
+        if remote {
+            Self { per_file_chars: CLOUD_PER_FILE_CHARS, total_chars: CLOUD_TOTAL_CHARS }
+        } else {
+            Self { per_file_chars: DEVICE_PER_FILE_CHARS, total_chars: DEVICE_TOTAL_CHARS }
+        }
+    }
+}
 /// Directories never walked by the tree or the dir-context scan.
 const SKIP_NAMES: &[&str] = &[
     "node_modules",
@@ -43,7 +71,7 @@ const TREE_LINE_CAP: usize = 120;
 
 /// Render the `<project-context>` block for `root`. Empty when the root is not
 /// a readable directory, so a missing workspace simply contributes no block.
-pub(crate) fn render_project_context(root: &Path) -> String {
+pub(crate) fn render_project_context(root: &Path, budget: ContextBudget) -> String {
     if !root.is_dir() {
         return String::new();
     }
@@ -69,7 +97,7 @@ pub(crate) fn render_project_context(root: &Path) -> String {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut used = 0usize;
     for name in CONTEXT_FILE_NAMES {
-        if used >= CONTEXT_TOTAL_MAX_CHARS {
+        if used >= budget.total_chars {
             break;
         }
         let path = root.join(name);
@@ -81,7 +109,7 @@ pub(crate) fn render_project_context(root: &Path) -> String {
             continue;
         }
         let total = raw.chars().count();
-        let cap = CONTEXT_FILE_MAX_CHARS.min(CONTEXT_TOTAL_MAX_CHARS - used);
+        let cap = budget.per_file_chars.min(budget.total_chars - used);
         let mut body: String = raw.chars().take(cap).collect();
         if total > cap {
             body.push_str(&format!("\n… (truncated: {cap} of {total} chars)"));

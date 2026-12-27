@@ -151,6 +151,7 @@
       "readiness": {
         "title": "Computer access isn't ready yet",
         "defaultSuggestion": "Allow Accessibility access so kawai can read and operate apps on your desktop.",
+        "staleHint": "Add the app you launch kawai with — the installed kawai app itself, or your terminal for a dev build. Still denied after granting? A kawai update invalidates the old entry: remove every old kawai row in System Settings → Privacy & Security → Accessibility, then re-add the current app.",
         "setup": "Set up access",
         "guide": "Open guide",
         "recheck": "Check again",

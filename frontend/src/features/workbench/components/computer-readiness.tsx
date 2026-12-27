@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/shared/icon";
 import { Button } from "@/components/ui/button";
@@ -63,8 +63,11 @@ export function ComputerReadiness() {
   const [busy, setBusy] = useState<"request" | "guide" | "recheck" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const probingRef = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (probingRef.current) return;
+    probingRef.current = true;
     try {
       const raw = await call<unknown>("computer_status");
       setData(readStatus(raw));
@@ -72,6 +75,8 @@ export function ComputerReadiness() {
       // A lane that cannot answer is not a readiness problem to nag about —
       // the run itself will surface any real failure.
       setData(null);
+    } finally {
+      probingRef.current = false;
     }
   }, []);
 
@@ -79,6 +84,24 @@ export function ComputerReadiness() {
     if (!desktop) return;
     void refresh();
   }, [desktop, refresh]);
+
+  const needsSetup = data !== null && computerNeedsSetup(data);
+
+  // The grant happens in System Settings, outside this window. Probe again
+  // when the user comes back, so the notice clears itself the moment the
+  // grant is live instead of waiting for a manual re-check.
+  useEffect(() => {
+    if (!desktop || !needsSetup) return;
+    const reprobe = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("focus", reprobe);
+    document.addEventListener("visibilitychange", reprobe);
+    return () => {
+      window.removeEventListener("focus", reprobe);
+      document.removeEventListener("visibilitychange", reprobe);
+    };
+  }, [desktop, needsSetup, refresh]);
 
   async function act(action: "request" | "guide") {
     if (busy) return;
@@ -141,6 +164,11 @@ export function ComputerReadiness() {
             {t("workbench.computer.readiness.title")}
           </div>
           <p className="text-muted-foreground mt-1 text-xs break-words">{suggestion}</p>
+          {data.platform === "macos" && (
+            <p className="text-muted-foreground mt-1 text-xs break-words">
+              {t("workbench.computer.readiness.staleHint")}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void act("request")}>
               {busy === "request" && <Spinner className="size-3.5" />}

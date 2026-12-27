@@ -108,7 +108,7 @@ Rules:
 - NEVER `grep`/`glob` for `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or similar context files — they are already in your context; others are noise.
 </critical>
 
-When the goal is finished (or cannot proceed), reply with a short final answer in prose and NO fenced block. That ends the run.";
+When the goal is finished (or cannot proceed), reply with your final answer and NO ```tool block — that ends the run. Length and shape follow the ask: a small fix gets a couple of sentences, a broad question gets the full structured answer. Markdown — headings, tables, fenced code — is welcome in the final answer.";
 
 /// Per-run placeholders for the transcript header.
 const GOAL_HEADER: &str = "GOAL:\n";
@@ -150,7 +150,7 @@ impl LoopLimits {
                 round_timeout: Duration::from_secs(240),
                 transcript_chars: 96_000,
                 result_chars: 12_000,
-                history_chars: 8_000,
+                history_chars: 32_000,
             }
         } else {
             Self {
@@ -185,7 +185,7 @@ pub enum CodeRunEvent {
     /// call, not prose). The final `answer` event stays authoritative.
     TextDelta { text: String },
     /// Provider reasoning preview (cloud tier) — a trailing slice capped at
-    /// ~2,000 chars with REPLACE semantics: each event carries the full
+    /// ~16,000 chars with REPLACE semantics: each event carries the full
     /// retained tail, throttled to at most one per 800 ms plus a final
     /// flush when content starts. Cleared when the next round opens.
     Thinking { text: String },
@@ -545,10 +545,14 @@ fn render_history(turns: &[CodeRunTurn], max_chars: usize) -> String {
     }
     let mut rendered: Vec<String> = Vec::new();
     let mut used = HISTORY_HEADER.chars().count();
+    // Per-answer cap tracks the budget: a roomy cloud budget carries real
+    // prior answers, while the device budget keeps blocks that always fit
+    // (a single block bigger than `max_chars` would render NO turns at all).
+    let answer_cap = (max_chars / 8).max(700);
     for turn in turns.iter().rev() {
         let mut block = format!("### turn · goal: {}\n", cap_text(&turn.goal, 300));
         if let Some(answer) = &turn.answer {
-            block.push_str(&format!("result: {}\n", cap_text(answer, 700)));
+            block.push_str(&format!("result: {}\n", cap_text(answer, answer_cap)));
         }
         if let Some(error) = &turn.error {
             block.push_str(&format!("error: {}\n", cap_text(error, 400)));
@@ -696,10 +700,14 @@ fn byte_of_char(s: &str, n: usize) -> usize {
 }
 
 /// The stable system prompt for one run: the coder persona, the workspace
-/// fact, the tool-call protocol, the bounded project context (rule files +
-/// workspace tree) and the tool manifest. Stable across every round of the
-/// run, so the prompt prefix is cache-friendly.
-pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> String {
+/// fact, the tool-call protocol, the tier-budgeted project context (rule
+/// files + workspace tree) and the tool manifest. Stable across every round
+/// of the run, so the prompt prefix is cache-friendly.
+pub(crate) fn render_system(
+    root: &Path,
+    definitions: &[ToolDefinition],
+    budget: super::code_context::ContextBudget,
+) -> String {
     let persona = code_tools::agent::definition().persona.trim();
     let mut out = String::new();
     out.push_str(persona);
@@ -711,7 +719,7 @@ pub(crate) fn render_system(root: &Path, definitions: &[ToolDefinition]) -> Stri
     );
     out.push_str(PROTOCOL);
     out.push_str("\n\n");
-    let context = super::code_context::render_project_context(root);
+    let context = super::code_context::render_project_context(root, budget);
     if !context.is_empty() {
         out.push_str(&context);
         out.push('\n');
@@ -1354,7 +1362,8 @@ async fn run_stream_inner(
         }
     }
     let history_text = render_history(&history, limits.history_chars);
-    let system = render_system(Path::new(&root), toolset.get_tool_definitions());
+    let context_budget = super::code_context::ContextBudget::for_tier(remote);
+    let system = render_system(Path::new(&root), toolset.get_tool_definitions(), context_budget);
     let _ = tx.send(CodeRunEvent::Started {
         goal: goal.clone(),
         max_rounds: limits.max_rounds,
@@ -1372,6 +1381,7 @@ async fn run_stream_inner(
         PathBuf::from(&root),
         kawai_paths::user_data_dir(user_id).join("code-isolation"),
         subagent_limits,
+        context_budget,
     ));
     let started = Instant::now();
     let mut outcome = run_loop(
@@ -1946,7 +1956,11 @@ mod tests {
     #[test]
     fn render_system_carries_persona_workspace_protocol_and_tools() {
         let (_dir, toolset) = workspace();
-        let system = render_system(Path::new("/tmp/project"), toolset.get_tool_definitions());
+        let system = render_system(
+            Path::new("/tmp/project"),
+            toolset.get_tool_definitions(),
+            super::super::code_context::ContextBudget::for_tier(true),
+        );
         assert!(system.contains("/tmp/project"));
         assert!(system.contains("```tool"));
         assert!(system.contains("<critical>"));
@@ -1975,7 +1989,11 @@ mod tests {
         std::fs::write(dir.path().join("frontend/AGENTS.md"), "Frontend rule.\n").unwrap();
         let ws = code_tools::CodeWorkspace::new(dir.path().to_path_buf()).unwrap();
         let toolset = code_tools::code_toolset(ws);
-        let system = render_system(dir.path(), toolset.get_tool_definitions());
+        let system = render_system(
+            dir.path(),
+            toolset.get_tool_definitions(),
+            super::super::code_context::ContextBudget::for_tier(true),
+        );
         assert!(system.contains("<project-context>"), "system: {system}");
         assert!(system.contains("<file path=\"AGENTS.md\">"));
         assert!(system.contains("Rule one: be terse."));
@@ -1987,18 +2005,36 @@ mod tests {
     }
 
     #[test]
-    fn project_context_caps_huge_rule_files() {
+    fn project_context_budget_is_tier_aware() {
         let dir = tempfile::tempdir().unwrap();
         let huge = "x".repeat(50_000);
         std::fs::write(dir.path().join("AGENTS.md"), &huge).unwrap();
         std::fs::write(dir.path().join("CLAUDE.md"), "second rule\n").unwrap();
-        let context = super::super::code_context::render_project_context(dir.path());
+
+        // Device tier: rule files stay bounded to the on-device KV window.
+        let context = super::super::code_context::render_project_context(
+            dir.path(),
+            super::super::code_context::ContextBudget::for_tier(false),
+        );
         assert!(context.contains("truncated:"), "context should note truncation");
         assert!(
             context.chars().count() < 20_000,
             "context must stay bounded, got {} chars",
             context.chars().count()
         );
+
+        // Cloud tier: the rulebook rides in full (oh-my-pi parity) — no
+        // truncation marker, the second file survives too.
+        let context = super::super::code_context::render_project_context(
+            dir.path(),
+            super::super::code_context::ContextBudget::for_tier(true),
+        );
+        assert!(
+            !context.contains("truncated:"),
+            "cloud context must carry a 50k rulebook whole"
+        );
+        assert!(context.contains("second rule"), "second rule file must survive");
+        assert!(context.contains(&huge), "cloud context must carry the full file");
     }
 
     #[tokio::test]

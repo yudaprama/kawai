@@ -151,6 +151,7 @@
       "readiness": {
         "title": "Akses komputer belum siap",
         "defaultSuggestion": "Izinkan akses Accessibilitas agar kawai bisa membaca dan mengoperasikan aplikasi di desktop kamu.",
+        "staleHint": "Tambahkan aplikasi tempat kamu menjalankan kawai — aplikasi kawai yang terpasang, atau terminal untuk build dev. Masih ditolak setelah diizinkan? Pembaruan kawai membatalkan entri lama: hapus semua baris kawai lama di System Settings → Privacy & Security → Accessibility, lalu tambahkan aplikasi yang sekarang.",
         "setup": "Siapkan akses",
         "guide": "Buka panduan",
         "recheck": "Periksa lagi",

@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::code_context::ContextBudget;
 use super::code_run::{CodeModel, LoopLimits, ModelReply, render_system, run_loop};
 
 /// Cap on the unified diff carried in the tool result. The loop caps the
@@ -42,11 +43,20 @@ pub struct SubagentTool<M: CodeModel> {
 	/// dir (`code-isolation/`), swept on teardown.
 	scratch: PathBuf,
 	limits: LoopLimits,
+	/// The parent run's context budget: the child sees the rulebook the same
+	/// way its parent does.
+	context: ContextBudget,
 }
 
 impl<M: CodeModel> SubagentTool<M> {
-	pub fn new(model: Arc<M>, workspace_root: PathBuf, scratch: PathBuf, limits: LoopLimits) -> Self {
-		Self { model, workspace_root, scratch, limits }
+	pub fn new(
+		model: Arc<M>,
+		workspace_root: PathBuf,
+		scratch: PathBuf,
+		limits: LoopLimits,
+		context: ContextBudget,
+	) -> Self {
+		Self { model, workspace_root, scratch, limits, context }
 	}
 }
 
@@ -102,7 +112,7 @@ impl<M: CodeModel + 'static> AgentTool for SubagentTool<M> {
 		let outcome = {
 			let workspace = CodeWorkspace::new(merged.clone()).map_err(|e| SubagentError(e))?;
 			let nested = code_tools::code_toolset(workspace);
-			let system = render_system(&merged, nested.get_tool_definitions());
+			let system = render_system(&merged, nested.get_tool_definitions(), self.context);
 			// Nobody consumes the child's events: every send in the loop is
 			// best-effort (`let _ =`), so a dropped receiver discards them.
 			let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -242,7 +252,8 @@ mod tests {
 				.into(),
 			),
 		});
-		let tool = SubagentTool::new(model, root.clone(), scratch, limits());
+		let tool =
+			SubagentTool::new(model, root.clone(), scratch, limits(), ContextBudget::for_tier(true));
 		let output = tool
 			.call(Args { task: "create child.txt".to_string() })
 			.await
@@ -269,6 +280,7 @@ mod tests {
 			dir.path().to_path_buf(),
 			dir.path().join("scratch"),
 			limits(),
+			ContextBudget::for_tier(true),
 		);
 		let err = tool
 			.call(Args { task: "   ".to_string() })
