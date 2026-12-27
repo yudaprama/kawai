@@ -444,6 +444,18 @@ release `litert-native-<sha12>` (built and published per fork commit by that
 repo's `kawai-native-release.yml`; keeper #7); when the release asset is missing
 the existing actions/cache + bazel build remains the fallback.
 
+Release ordering is load-bearing: push the fork commit first, wait until
+`litert-native-<sha12>` has all four platform assets + `SHA256SUMS`, and ONLY
+then bump the `vendor/LiteRT-LM` pointer in `cognee-litert-lm` and the
+`cognee-litert-lm` pointer in `kawai`. Bumping `kawai` before the release
+exists forces consumer CI through the bazel fallback. The Linux asset must be
+built on ubuntu-22.04 (glibc 2.35 / GLIBCXX_3.4.30 — kawai's Linux CI OS) with
+its own bazel cache namespace `bazel-linux22-x86_64-`; reusing a 24.04 cache
+replays `.so` outputs requiring `GLIBC_2.38` and fails at dlopen time, so the
+workflow gates the built `.so` ABI before publishing. `kawai-native-watchdog.yml`
+on the fork's `main` auto-requeues macOS runner-acquisition failures until the
+tag exists.
+
 Run all that apply. Everything must pass clean:
 
 ```sh
