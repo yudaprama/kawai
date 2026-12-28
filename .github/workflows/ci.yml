@@ -877,7 +877,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       # One feature set for every smoke and contract test in this job, so the
       # kawai lib (and its wgpu/FFmpeg/ALSA links) compiles ONCE.
-      MEDIA_FEATURES: jolteon,tts,media-edit,media-compose,voiceover
+      MEDIA_FEATURES: jolteon,tts,media-edit,media-compose,voiceover,media-fx
     steps:
       - uses: actions/checkout@v4
         with:
@@ -995,6 +995,20 @@ jobs:
       - name: media_voiceover_smoke (status + validation + capture)
         working-directory: src-tauri
         run: cargo run --example media_voiceover_smoke --features "$MEDIA_FEATURES"
+
+      # Smoke 7 — the standalone chroma-key and denoise lanes reusing
+      # concat-effects definitions: toolset merge → transparent PNG + cleaned
+      # WAV in the Library (decoded back) → wrong-source refusals.
+      - name: media_fx_smoke (chroma key + denoise → Library)
+        working-directory: src-tauri
+        run: cargo run --example media_fx_smoke --features "$MEDIA_FEATURES"
+
+      # Smoke 8 — the one frame-source registry: still + interpolated
+      # transform + alpha-over overlay, cancellation, and a video clip sampled
+      # through the in-process media-codec seam.
+      - name: frame_source_smoke (still + transform + overlay + video)
+        working-directory: src-tauri
+        run: cargo run --example frame_source_smoke --features "$MEDIA_FEATURES"
 
   # Hosted-runner reclaims killed linux-smoke twice in two days (~47min in,
   # "The runner has received a shutdown signal" — community discussion 209375;
