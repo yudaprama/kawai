@@ -93,48 +93,97 @@ pub struct ShotRequest {
     pub azimuth: Option<f32>,
     /// Camera elevation for the generated camera, degrees.
     pub elevation: Option<f32>,
-    /// Make the frame MOVE for the shot's whole screen time. `kenburns` (a
-    /// slow zoom) sweeps an `imageFileId` shot's own Library image and needs
-    /// no renderer; `pose`/`orbit` sweep a stored model (`fileId`) through the
-    /// desktop renderer. Rendered by the video lane — the still here stays the
+    /// Alpha-over this Library PNG (e.g. a `media_title` or `media_cutout`
+    /// result) on top of every frame of the shot.
+    pub overlay_file_id: Option<String>,
+    /// Make the frame MOVE for the shot's whole screen time. `kenburns`/`zoom`/
+    /// `pan`/`rotate`/`transform` work on ANY Library image or video; `"video"`
+    /// samples a stored clip; `pose`/`orbit` sweep a stored mesh through the
+    /// desktop renderer. Rendered by the video lane — the still stays the
     /// shot's poster frame.
     pub motion: Option<MotionRequest>,
 }
 
-/// Which movement, and its range. Both kinds interpolate across the shot's
-/// narration duration at the encode's fps.
+/// Which movement, and its range. Every kind interpolates across the shot's
+/// narration duration at the encode's fps through the shared frame-source
+/// registry and one set of transforms.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MotionRequest {
-    /// `"pose"` — sample a rigged `.glb`'s clip; `"orbit"` — sweep the camera
-    /// around the model; `"kenburns"` — slow-zoom the shot's own image.
+    /// `"kenburns"` / `"zoom"` (zoom factors), `"pan"` (-1..=1), `"rotate"`
+    /// (degrees), `"transform"` (explicit [`MotionTransform`]), `"video"`
+    /// (source seconds), `"pose"` (clip seconds), `"orbit"` (azimuth degrees).
     pub kind: String,
-    /// Pose: first sampled second (default 0). Orbit: starting azimuth in
-    /// degrees (default the shot's `azimuth`, else 22). KenBurns: starting
-    /// zoom factor (default 1.0 — the untouched frame).
+    /// Start of `from`..`to` (meaning depends on `kind`).
     pub from: Option<f64>,
-    /// Pose: last sampled second (default the clip's duration). Orbit: ending
-    /// azimuth in degrees (default `from` + 360). KenBurns: ending zoom factor
-    /// (default 1.2; 1.0–4.0, zoom-out allowed).
+    /// End of `from`..`to` (meaning depends on `kind`).
     pub to: Option<f64>,
+    /// Optional horizontal pan override (`-1..=1`).
+    pub pan_x: Option<f64>,
+    /// Optional vertical pan override (`-1..=1`).
+    pub pan_y: Option<f64>,
+    /// Optional rotation in degrees (`-360..=360`).
+    pub rotate_deg: Option<f64>,
+    /// Frame opacity (`0..=1`).
+    pub opacity: Option<f64>,
+    /// Explicit per-knob transform interpolation, used by `"transform"`.
+    pub transform: Option<MotionTransform>,
+    /// Alpha-over this Library PNG on top of every frame.
+    pub overlay_file_id: Option<String>,
+}
+
+/// Explicit interpolation of every frame transform knob.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MotionTransform {
+    pub zoom_from: f64,
+    pub zoom_to: f64,
+    pub pan_x_from: f64,
+    pub pan_x_to: f64,
+    pub pan_y_from: f64,
+    pub pan_y_to: f64,
+    pub rotate_from: f64,
+    pub rotate_to: f64,
+    pub opacity: f64,
+}
+
+impl Default for MotionTransform {
+    fn default() -> Self {
+        Self {
+            zoom_from: 1.0,
+            zoom_to: 1.0,
+            pan_x_from: 0.0,
+            pan_x_to: 0.0,
+            pan_y_from: 0.0,
+            pan_y_to: 0.0,
+            rotate_from: 0.0,
+            rotate_to: 0.0,
+            opacity: 1.0,
+        }
+    }
 }
 
 /// The resolved motion, carried in the manifest so the video lane renders the
 /// frames without re-asking the storyboard. `from`/`to` are seconds for a
-/// pose, degrees for an orbit, and zoom factors for kenburns.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// pose/video, degrees for an orbit/rotate, and zoom factors for kenburns.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ShotMotion {
-    /// `"pose"`, `"orbit"`, or `"kenburns"`.
+    /// Frame-source backend: `"kenburns"`, `"zoom"`, `"pan"`, `"rotate"`,
+    /// `"transform"`, `"video"`, `"pose"`, `"orbit"`.
     pub kind: String,
     pub from: f64,
     pub to: f64,
-    /// The stored model the frames render from.
+    /// The stored asset the frames render from.
     pub file_id: String,
     /// Camera azimuth for a pose frame (the still's own camera), degrees.
     pub azimuth: f32,
     /// Camera elevation, degrees.
     pub elevation: f32,
+    /// Explicit per-knob transform (when `"transform"` or extended knobs).
+    pub transform: Option<MotionTransform>,
+    /// Alpha-over PNG applied after the transform.
+    pub overlay_file_id: Option<String>,
 }
 
 /// One landed shot.
@@ -378,10 +427,12 @@ async fn render_shot(
     let source = shot_source(shot)?;
 
     // Motion is validated HERE so a bad range fails the shot instead of a
-    // video encode minutes later; the resolved motion rides the manifest. The
-    // file the frames sweep depends on the kind: `pose`/`orbit` sweep a stored
-    // model (the desktop renderer), `kenburns` zooms the shot's own Library
-    // image — the one motion available without the renderer.
+    // video encode minutes later; the resolved motion rides the manifest.
+    // Every stored asset (image from any lane, video clip, 3D mesh) resolves
+    // through the same frame-source registry and transform set.
+    if let Some(overlay) = &shot.overlay_file_id {
+        store::resolve(user_id, overlay)?;
+    }
     let motion = match (&shot.motion, &source) {
         (None, _) => None,
         (Some(_), ShotSource::Script) => {
@@ -391,14 +442,12 @@ async fn render_shot(
                     .to_string(),
             );
         }
-        (Some(request), ShotSource::Image { file_id }) => {
-            if request.kind.trim().to_ascii_lowercase() != "kenburns" {
-                return Err(
-                    "an imageFileId is a single frame — its only motion is \"kenburns\" (a \
-                     slow zoom); pose/orbit need a stored model (`fileId`)"
-                        .to_string(),
-                );
-            }
+        (Some(request), ShotSource::Image { .. } | ShotSource::Model) => {
+            let file_id = shot
+                .file_id
+                .as_deref()
+                .or(shot.image_file_id.as_deref())
+                .ok_or("motion needs the shot's `fileId`")?;
             Some(crate::logic::motion::resolve(
                 user_id,
                 file_id,
@@ -406,29 +455,6 @@ async fn render_shot(
                 shot.azimuth,
                 shot.elevation,
             )?)
-        }
-        (Some(request), ShotSource::Model) => {
-            #[cfg(feature = "jolteon")]
-            {
-                let file_id = shot
-                    .file_id
-                    .as_deref()
-                    .ok_or("motion needs the shot's `fileId`")?;
-                Some(crate::logic::motion::resolve(
-                    user_id,
-                    file_id,
-                    request,
-                    shot.azimuth,
-                    shot.elevation,
-                )?)
-            }
-            // Without the renderer the Model still fails below; nothing to
-            // resolve.
-            #[cfg(not(feature = "jolteon"))]
-            {
-                let _ = request;
-                None
-            }
         }
     };
 
@@ -596,7 +622,11 @@ fn format_seconds(seconds: f64) -> String {
 pub fn motion_label(motion: &ShotMotion) -> String {
     match motion.kind.as_str() {
         "orbit" => format!("orbit {:.0}°→{:.0}°", motion.from, motion.to),
-        "kenburns" => format!("kenburns {:.2}×→{:.2}×", motion.from, motion.to),
+        "kenburns" | "zoom" => format!("zoom {:.2}×→{:.2}×", motion.from, motion.to),
+        "pan" => format!("pan {:.2}→{:.2}", motion.from, motion.to),
+        "rotate" => format!("rotate {:.0}°→{:.0}°", motion.from, motion.to),
+        "transform" => "transform".to_string(),
+        "video" => format!("video {:.1}–{:.1} detik", motion.from, motion.to),
         _ => format!("pose {:.2}–{:.2} detik", motion.from, motion.to),
     }
 }

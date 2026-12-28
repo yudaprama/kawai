@@ -27,16 +27,19 @@ di-vendor: glue session/document/preview-nya ditulis ulang di seam
 lane Generator (trim/split/merge, captions, voice isolation, title). Plan ini
 menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
 
-**Status (2026-12-25):** Fase 1–4 ✅ selesai — jalur incremental sudah hidup
+**Status (2026-12-28):** Fase 1–5 ✅ terpasang — jalur incremental sudah hidup
 (`media_edit`, `media_caption`, `media_cutout`/`media_enhance`/`media_isolate`,
-`media_title`, `media_voiceover`). Fase 5 (timeline + preview GPU) 🚧 wiring lengkap — vendor
-sepuluh crate compile-green, seam `crates/engines/media-compose`, lane
-`src-tauri/src/logic/media_compose.rs` (op + streaming render), panel React
-`compose-generator.tsx`, dan editor efek `compose-effects.tsx` atas 158 paket
-`concat-effects` (rantai visual, transisi cut-in, filter audio + knob majemuk)
-terpasang (§3 Fase 5); bukti end-to-end = `media_compose_smoke` (jalan lokal
-saat build hangat / di CI).
-Fase 6 (API/MCP) ❌ belum. Android memakai FFmpeg statis arm64 in-process lewat
+`media_title`, `media_voiceover`, `media_chroma_key`, `media_denoise`) dan NLE
+penuh (vendor sepuluh crate compile-green, seam `crates/engines/media-compose`,
+lane `src-tauri/src/logic/media_compose.rs` dengan op + streaming render, panel
+React `compose-generator.tsx`, editor efek `compose-effects.tsx` atas 158 paket
+`concat-effects` — rantai visual, transisi cut-in, filter audio + knob majemuk;
+bukti end-to-end `media_compose_smoke`, `media_edit_smoke`, `media_fx_smoke`,
+`frame_source_smoke`). Satu registry `FrameSource` (`logic/frame_source.rs`)
+menyatukan semua `fileId` (gambar dari lane mana pun, klip video, mesh 3D) ke
+satu set transform + overlay, dan konsolidasi `frame`, `audio`, `heavy`,
+`model-store` serta indexing media in-process sudah aktif (§5.1, §5.3).
+Fase 6 (API/MCP) ❌ di-skip sesuai keputusan scope. Android memakai FFmpeg statis arm64 in-process lewat
 `media-codec` (`media-edit` masuk `release-android`, `scripts/ffmpeg/build-android.sh`,
 §7.1 opsi A); build statis di-cache per hash skrip di `android-check` /
 `android-smoke` / `release-android-build.yml`.
@@ -169,8 +172,8 @@ wgpu (+35), uniffi (+20), tokenizers/cpal (+12).
 | Trim/split/merge/ripple, speed ramp | ✅ (`media_edit`, desktop) | 1 |
 | Transisi/efek (100+ shader) | ✅ ketiga rantai di panel Timeline (`media_compose_effects` + `setClipEffects` / `setClipTransition` / `setClipAudioFilters`, 158 paket `concat-effects` + kontrol warna/roda/kurva) | 5 |
 | Auto-caption (Qwen3-ASR via LiteRT-LM Omni) | ✅ (`media_caption`, desktop release) | 2 |
-| Voice isolation, enhance/upscale, denoise | ✅ sebagian (`media_isolate`, `media_enhance`; denoise belum) | 3 |
-| Background removal / chroma key / mask | ✅ sebagian (`media_cutout` selfie; chroma key belum) | 3 |
+| Voice isolation, enhance/upscale, denoise | ✅ (`media_isolate`, `media_enhance`, `media_denoise` memakai `concat.denoise` / `afftdn`; DeepFilterNet MNN tetap terbuka) | 3 |
+| Background removal / chroma key / mask | ✅ (`media_cutout` selfie, `media_chroma_key` port CPU `concat.chroma-key`, efek Chroma Key di Timeline) | 3 |
 | TTS multi-voice | ✅ (`speech_synthesize`, Supertonic MNN) | — |
 | Title/shape RTL/CJK | ✅ (`media_title`) | 4 |
 | Export H.264/AAC MP4 | ✅ (`media_edit` + lane storyboard/video) | 1 |
@@ -365,7 +368,13 @@ diverifikasi tiap load): `media_cutout` (selfie-segmentation
 Semua di `builtin.generator`, `produces() = ["fileId"]`, Tauri-only (tanpa web
 route); gate fitur `vision-ai` (release-desktop saja) + `supported()` runtime.
 Bukti: `media_cutout_smoke` / `media_enhance_smoke` / `media_isolate_smoke`.
-Belum: `denoise` (DeepFilterNet) dan chroma key.
+- **Lane mandiri chroma key + denoise (✅ 2026-12-28):** `media_chroma_key`
+  (CPU port parameter + matte/despill `concat.chroma-key`) dan `media_denoise`
+  (rantai `afftdn` dari paket `concat.denoise` lewat `media-codec`), keduanya
+  di `logic/media_fx.rs` + `media_fx_tools.rs` pada `builtin.generator`,
+  fitur `media-fx` (release-desktop + dev), runtime-gated `supported()`,
+  Tauri-only, view di kedua registry, bukti `media_fx_smoke`. DeepFilterNet
+  (denoise berbasis model MNN) tetap terbuka.
 
 ### Fase 4 — Titles & text renderer
 - **Vendor langsung `concat-text`** (standalone: hanya `fontdb 0.23`,
@@ -567,21 +576,19 @@ generator 3D/2D yang semuanya bermuara ke `fileId` di office Library; jadikan
 mereka *sumber frame* untuk video/edit, dan satukan primitif media yang
 sekarang tersebar.
 
-### 5.1 Satu pipeline frame: lane generator = sumber untuk video
+### 5.1 Satu pipeline frame: lane generator = sumber untuk video ✅
 
-- Sekarang `storyboard.rs` hanya mengenal `ShotSource = Image | Model | Script`
-  (imageLibrary atau Jolteon), dan `motion.rs` hanya `kenburns | pose | orbit`.
-  Artinya 7 lane kawai (`jolteon`, `sculta`, `clipen`, `hullyeah`, `caulker`,
-  `rootcause`, `bonedry`) + `civitai` + `office` **tidak bisa** jadi bahan
-  video kecuali lewat jalur khusus.
-- Generalisasi jadi satu registry `FrameSource`: resolusi `fileId` → frame
-  RGBA (atau stream frame), lalu satu set `Transform` (zoom/pan/rotate/
-  overlay/opacity) dan satu encoder. `kenburns` tidak lagi khusus gambar;
-  `pose`/`orbit` tinggal source jolteon. Dampak: semua lane 3D/2D langsung
-  menjadi shot video **tanpa dependency baru** — ini reuse terbesar kawai ↔
-  concat.
-- `motion.rs`/`video.rs` tidak perlu tahu engine: cukup
-  `source.render(t, fps) -> RgbaFrame`.
+`src-tauri/src/logic/frame_source.rs` adalah satu registry `FrameSource`:
+`classify_ext(fileId)` → `StillSource` (gambar dari lane mana pun, decode sekali
+lewat `kawai-frame::RgbaFrame`), `VideoSource` (`media_codec::decode_video_frame_at`
+lewat FFmpeg in-process), atau `MeshSource` (`pose`/`orbit` lewat Jolteon pada
+desktop). `motion.rs` hanya validasi rentang + koordinasi sweep; `video.rs`
+tidak perlu tahu engine sumbernya. Satu set `FrameTransform` (zoom/pan/rotate/
+opacity, diinterpolasi per frame lewat `MotionTransform`) dan satu jalur
+alpha-over `overlayFileId` (mis. hasil `media_title`) berlaku untuk semua
+sumber sebelum penulisan frame PNG ke scratch. `kawai-frame` menyediakan
+primitif RGBA + transform, `kawai-heavy` menjalankan sweep dengan cancel;
+bukti end-to-end `frame_source_smoke`.
 
 ### 5.2 Tabel reuse: fitur Concat → pakai milik kawai
 
@@ -595,47 +602,37 @@ sekarang tersebar.
 | HTTP + downloader model | `concat-host` (ureq 2 + rustls/ring sendiri) | `kawai-http-client` (PQ TLS, reqwest 0.13) + pola `ensure_models` yang ada → jadikan satu `model-store` |
 | Text raster/shaping | — (`concat-text` di-vendor, bukan ditulis ulang) | vendor `concat-text` di atas `tiny-skia 0.12`, `fontdb`, `ttf-parser` yang sudah ada (tambah `rustybuzz`/`unicode-*`) |
 | Image decode / PNG | — | `image 0.25.10`, `png 0.18.1` — versi identik |
-| Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process melayani `media_edit` + lane storyboard/video di desktop dan Android (statis arm64 dengan MediaCodec JNI, tanpa sidecar); shell-out `knowledge/media.rs` belum dimigrasi |
+| Codec media | dua jalur berdampingan | satu `media-codec` (vendor `concat-media`, `ffmpeg-the-third` transitif) in-process melayani `media_edit`, lane storyboard/video, `knowledge/media.rs` (fitur `media-codec`), dan `media_denoise` di desktop dan Android (statis arm64 dengan MediaCodec JNI, tanpa sidecar); shell-out `ffmpeg` hanya fallback di build headless `media` |
+| Transform + overlay frame | implementasi per lane | `kawai-frame::FrameTransform` + `logic/frame_source.rs`, satu jalur untuk gambar/video/mesh |
 | OCR / vision | `concat-vision` + `concat-infer` (ort) | OCR tetap MNN (`rust-paddle-ocr`); vendor `concat-vision` **tanpa `infer`** untuk mask/stroke/apply, model matting/upscale lewat MNN |
 | Preview / efek / UI | `slint`, `skia-safe`, `winit`, `wayland`, `arboard` | React + Tauri; `wgpu`/`naga` masuk via vendor `concat-render` (fitur `media-compose`, desktop) |
 | API / MCP | `concat-api/server/mcp` | agent tool registry + supervisor kawai; wrapper tipis bila perlu |
 | Android | `uniffi`, `concat-mobile` | Tauri Android + JNI; `KawaiHeadless.kt`, `KawaiForeground.kt` dan FFmpeg statis in-process lewat `media-codec` |
 
-### 5.3 Konsolidasi bertahap (mulai saat consumer kedua ada)
+### 5.3 Konsolidasi (✅ 2026-12-28)
 
-Hanya `media-codec` yang dikerjakan di slice pertama Fase 1; empat sisanya
-menunggu consumer kedua agar refactor tidak mendahului fitur:
-
-1. **`media-codec`** — satu crate pembungkus codec untuk semua, semuanya
-   in-process: `logic/video_encode.rs` (storyboard/video di desktop dan Android
-   memanggil `media_codec`), `crates/engines/knowledge/src/media.rs` (shell-out
-   `ffmpeg` OS — target migrasi). Inti codec = vendor `concat-media` (+
-   `concat-core`, `concat-stretch`) — `ffmpeg-the-third` transitif, tanpa
-   subprocess (§5.5). Satukan WAV stitcher, probe/durasi. Satu dependency
-   membayar tiga jalur sekaligus.
-   *Catatan migrasi (dipetakan 2026-12-20, belum dieksekusi):*
-   `knowledge/src/media.rs` BUKAN audio-decode saja — ia juga menyampling
-   frame video (MP4 → JPEG per 5 s) dan segmentasi audio 20 s untuk embedder;
-   `media_codec::decode_audio` hanya menutup jalur audio. Fitur `media`-nya
-   pun independen dari `office` dan BISA di-enable build web, jadi migrasi
-   harus lewat fitur baru pada `knowledge` yang **tidak** di-enable oleh
-   shape web (shell-out tetap fallback di sana) — kalau tidak, FFmpeg bocor
-   ke `kawai-web` dan melanggar aturan lean. Dieksekusi bersama ketika
-   `media-codec` mendapat API sampling frame (kebutuhan shared berikutnya).
-2. **`model-store`** — satu manifest (id, file, bytes, sha256, upstream,
-   family) + cache `<data_root>/models` + tulis atomik `.part` → rename.
-   Sekarang ada empat pola terpisah: `supertonic::models::ensure_models`,
-   `crates/foundation/vision` `ensure_models`, `kawai-embedding` /
-   `local-llm` (`kawai_paths::model_candidates`). Model baru (qwen3-asr,
-   moonshine, cutout, Real-ESRGAN, DeepFilterNet) cukup satu baris manifest.
-3. **`heavy` job helper** — satu fungsi job blocking dengan cancel/progress/
-   budget; dipakai 12 file `logic/*` yang sudah `spawn_blocking`
-   (jolteon, sculta, clipen, hullyeah, caulker, rootcause, bonedry, motion,
-   manimgx, tts) + encode video + caption/vision.
-4. **`frame` primitives** — tipe `RgbaFrame` + crop/scale/overlay/alpha;
-   saat ini tersebar di `video_encode.rs`, `motion.rs`, `image`.
-5. **`audio` primitives** — baca/tulis/mix/resample WAV; dipakai TTS, storyboard,
-   video, voiceover.
+1. **`media-codec`** — satu crate pembungkus codec in-process (vendor
+   `concat-media` + `concat-core` + `concat-stretch`, `ffmpeg-the-third`
+   transitif, tanpa subprocess): `logic/video_encode.rs`, `logic/media_edit.rs`,
+   `logic/media_fx.rs` (denoise), `logic/frame_source.rs` (video frame sample),
+   dan `crates/engines/knowledge/src/media.rs` lewat fitur `media-codec` yang
+   **tidak** di-enable shape web (shell-out `ffmpeg` tetap fallback di build
+   headless `media`). API bersama: `decode_audio`, `decode_audio_wav_segments`,
+   `decode_video_frame_jpegs`, `decode_video_frame_at`, `apply_audio_filter_to_file`.
+2. **`model-store`** (`crates/foundation/model-store`) — satu manifest `ModelSpec`
+   (id, file, repo, family, sha256 opsional) + cache `<data_root>/models` +
+   download resumable `.part` → rename atomik; dipakai `logic/media_caption.rs`
+   (`QWEN3_ASR_0_6B`). Model lain (`supertonic`, MNN, embedder) memakai resolver
+   `kawai_paths::find_model` yang sama.
+3. **`heavy` job helper** (`crates/foundation/heavy`) — `run(token, budget, job)`
+   dengan predikat cancel yang dipoll di blocking pool + `Budget`; dipakai
+   `logic/frame_source.rs`, `logic/media_fx.rs`.
+4. **`frame` primitives** (`crates/foundation/frame`) — `RgbaFrame` +
+   `FrameTransform` (zoom/pan/rotate/opacity) + alpha-over composite + PNG/JPEG;
+   dipakai `frame_source.rs`, `media_fx.rs`, `media-codec`, `knowledge/media.rs`.
+5. **`audio` primitives** (`crates/foundation/audio`) — `pcm_to_wav`,
+   `encode_wav`, `decode_wav`, `split_wav_segments`; dipakai `logic::tts`,
+   `media-codec`, `knowledge/media.rs`.
 
 ### 5.4 Aturan versi & runtime (hindari duplikasi)
 
@@ -695,20 +692,20 @@ Konsekuensi yang harus dijaga:
 ### 5.6 Dampak ke fase
 
 - **Fase 1**: `media-codec` (vendor `concat-media` + `concat-core` +
-  `concat-stretch`) in-process melayani `media_edit` + lane storyboard/video
-  desktop. Shell-out `knowledge/media.rs` **belum** dipindah ke seam ini —
-  `crates/engines/knowledge/src/media.rs` masih `tokio::process::Command`
-  (ditunda bersama konsolidasi `frame`/`audio`, §5.3).
+  `concat-stretch`) in-process melayani `media_edit`, lane storyboard/video,
+  dan `knowledge/media.rs` (fitur `media-codec`, desktop/mobile; shell-out
+  `tokio::process::Command` hanya di build headless `media`, §5.3).
 - **Fase 2**: STT = LiteRT-LM Omni (`qwen3-asr-0.6b`, fallback `moonshine-tiny`)
   lewat seam C + `.so` omni baru (macOS + android_arm64); `concat-speech`
   tidak di-vendor, `whisper-rs`/`ort` tidak dipakai. Pakai `model-store` untuk
   bundle `.litertlm`.
 - **Fase 3**: ✅ selesai TANPA `concat-vision` — seam MNN kawai langsung
   (`ocr_rs::mnn`) untuk matting/upscale/voice-isolation, model `.mnn` ter-pin
-  di `src-tauri/tests/fixtures/`; TTS tetap Supertonic.
+  di `src-tauri/tests/fixtures/`; TTS tetap Supertonic; chroma key + denoise
+  mandiri memakai definisi `concat-effects` (`logic/media_fx.rs`).
 - **Fase 4**: vendor `concat-text` langsung (nol dependensi internal) di atas
   `tiny-skia`/`fontdb` yang sudah ada; reusable ke office.
-- **Fase 5**: 🚧 wiring lengkap — sepuluh crate tambahan di-vendor (termasuk
+- **Fase 5**: ✅ terpasang — sepuluh crate tambahan di-vendor (termasuk
   `concat-log` + `concat-vision` tanpa `infer`), seam `media-compose` + lane
   `logic/media_compose.rs` + panel React terpasang; `wgpu`/`naga` masuk graph
   via `concat-render`; Fase 4b memakai `cpal` untuk voiceover; `supported()`-gated,
@@ -880,8 +877,9 @@ release.
    [PLAN-omni-spike.md](PLAN-omni-spike.md). Seam + lane: lihat status
    Fase 2 (§3) — shim `omni/c/`, binding dlopen, op `media_caption`, tool,
    view, section panel, staging release per platform.
-3. **Konsolidasi** `model-store` + `heavy` job helper + `FrameSource` — baru
-   saat consumer kedua (Omni + OCR/TTS) ada.
+3. **Konsolidasi** `model-store` + `heavy` job helper + `frame`/`audio` +
+   `FrameSource` — ✅ terpasang (§5.1, §5.3), dipakai oleh `frame_source.rs`,
+   `media_fx.rs`, `media_caption.rs`, `media-codec`, dan `knowledge/media.rs`.
 4. **Fase 3 → Fase 4 — ✅ selesai.** Fase 3 TIDAK memakai `concat-vision`:
    lane vision memanggil seam MNN kawai (`ocr_rs::mnn`) dengan model `.mnn`
    ter-pin di `src-tauri/tests/fixtures/`. Fase 4 memakai `concat-text`

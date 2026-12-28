@@ -133,9 +133,18 @@ pub enum MediaCaptionEvent {
     Error { message: String },
 }
 
+/// The captions bundle's entry in the shared model manifest.
+pub const ASR_MODEL: kawai_model_store::ModelSpec = kawai_model_store::ModelSpec {
+    id: "qwen3-asr-0.6b",
+    file: MODEL_FILENAME,
+    repo: MODEL_REPO,
+    family: "litert-omni",
+    sha256: None,
+};
+
 /// Fast path: the bundle is already in the model store.
 pub fn resolve_model_path() -> Result<PathBuf, String> {
-    kawai_paths::find_model(MODEL_FILENAME)
+    kawai_model_store::find(&ASR_MODEL)
         .ok_or_else(|| format!("model not found: install {MODEL_FILENAME} in ~/.kawai/models/"))
 }
 
@@ -145,69 +154,9 @@ pub fn resolve_model_path() -> Result<PathBuf, String> {
 /// headless smoke shares the app's exact fetch path.
 pub async fn ensure_model(
     token: &CancellationToken,
-    mut on_progress: impl FnMut(u64, u64),
+    on_progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
-    if let Some(path) = kawai_paths::find_model(MODEL_FILENAME) {
-        return Ok(path);
-    }
-    let model_dir = kawai_paths::user_models_dir()
-        .ok_or_else(|| "HOME not set — cannot download the captions model".to_string())?;
-    std::fs::create_dir_all(&model_dir)
-        .map_err(|e| format!("create model dir {}: {e}", model_dir.display()))?;
-    let target = model_dir.join(MODEL_FILENAME);
-    let part = model_dir.join(format!("{MODEL_FILENAME}.part"));
-    let url = format!("https://huggingface.co/{MODEL_REPO}/resolve/main/{MODEL_FILENAME}");
-
-    let existing = std::fs::metadata(&part).ok().map(|m| m.len()).unwrap_or(0);
-    let client = kawai_http_client::builder()
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
-    let response = if existing > 0 {
-        client
-            .get(&url)
-            .header("Range", format!("bytes={existing}-"))
-            .send()
-            .await
-            .map_err(|e| format!("captions model request (resume): {e}"))?
-    } else {
-        client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("captions model request: {e}"))?
-    };
-    if !response.status().is_success() && response.status() != reqwest::StatusCode::PARTIAL_CONTENT
-    {
-        return Err(format!("captions model download answered {}", response.status()));
-    }
-    let total = response.content_length().unwrap_or(0) + existing;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&part)
-        .map_err(|e| format!("open {}: {e}", part.display()))?;
-    let mut received = existing;
-    use std::io::Write;
-    let mut stream = response.bytes_stream();
-    use futures_util::StreamExt;
-    loop {
-        tokio::select! {
-            _ = token.cancelled() => {
-                return Err("cancelled".to_string());
-            }
-            chunk = stream.next() => {
-                let Some(chunk) = chunk else { break };
-                let chunk = chunk.map_err(|e| format!("captions model download: {e}"))?;
-                file.write_all(&chunk)
-                    .map_err(|e| format!("write {}: {e}", part.display()))?;
-                received += chunk.len() as u64;
-                on_progress(received, total);
-            }
-        }
-    }
-    std::fs::rename(&part, &target)
-        .map_err(|e| format!("finalize {}: {e}", target.display()))?;
-    Ok(target)
+    kawai_model_store::ensure(&ASR_MODEL, token, on_progress).await
 }
 
 /// Accumulates confirmed windows and carries cancellation into the sink.

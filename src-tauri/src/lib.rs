@@ -252,6 +252,12 @@ pub fn run() {
         // feature is what links the engine.
         #[cfg(feature = "title")]
         commands::media_title,
+        // Chroma-key and audio-denoise lanes — desktop-only at RUNTIME, both
+        // reusing concat-effects package definitions.
+        #[cfg(feature = "media-fx")]
+        commands::media_chroma_key,
+        #[cfg(feature = "media-fx")]
+        commands::media_denoise,
         // Voiceover recording: cpal microphone input → mono WAV in the
         // Library. Desktop-only at RUNTIME (see logic/voiceover.rs).
         #[cfg(feature = "voiceover")]

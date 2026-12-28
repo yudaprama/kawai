@@ -713,6 +713,18 @@ pub mod glb_pose;
 /// no renderer and works on Android, while `pose`/`orbit` sweep the Jolteon
 /// renderer and are feature-gated + runtime-gated inside.
 pub mod motion;
+/// The one frame-source registry for the generator's media lanes (§5.1): a
+/// stored `fileId` — image from any lane, video clip, or 3D mesh — resolves to
+/// a `FrameSource` yielding `RgbaFrame`, with one set of transforms and one
+/// alpha-over overlay path shared by every shot.
+pub mod frame_source;
+/// Standalone chroma-key and audio-denoise lanes (`media_chroma_key`,
+/// `media_denoise`): params and the FFmpeg chain come from the vendored
+/// `concat-effects` catalogue, shared with the Timeline effects panel.
+#[cfg(feature = "media-fx")]
+pub mod media_fx;
+#[cfg(feature = "media-fx")]
+pub mod media_fx_tools;
 // The storyboard lane of the Generator panel: an ordered shot list becomes
 // frames + Supertonic narration clips in the office Library — the composition
 // step between the frame sources and the video lane. Runtime gate is

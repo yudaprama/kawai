@@ -217,6 +217,12 @@ bonedry-core = { git = "https://github.com/wrong-nebula/bonedry", rev = "be28c17
 # FFmpeg shared libraries, so the feature stays out of every Android and web
 # build until the mobile FFmpeg prefix exists (see PLAN-concat-editor.md §8.4).
 media-codec = { path = "../crates/engines/media-codec", optional = true }
+# Shared frame/audio primitives (§5.3 #4, #5) used by the frame-source
+# registry, motion sweeps, TTS and voiceover. Tiny, dependency-light crates.
+kawai-frame = { path = "../crates/foundation/frame" }
+kawai-audio = { path = "../crates/foundation/audio" }
+kawai-heavy = { path = "../crates/foundation/heavy" }
+kawai-model-store = { path = "../crates/foundation/model-store", optional = true }
 # On-device image segmentation for the cutout lane (vision-ai): the MNN
 # inference seam the OCR/TTS stack already links, reused for
 # `logic/media_cutout.rs`. Optional so the web/android shapes never compile it.
@@ -236,6 +242,10 @@ cpal = { version = "0.18", optional = true }
 # project edits, preview frames and MP4 export, in-process. Optional so the
 # web and Android shapes never compile the wgpu graph.
 media-compose = { path = "../crates/engines/media-compose", optional = true }
+# Chroma-key + denoise lanes (`logic/media_fx.rs`): parameters and the FFmpeg
+# chain come from the vendored concat-effects catalogue, the same definitions
+# the Timeline effects panel uses. Optional so web/android never compile it.
+concat-effects = { path = "../crates/vendor/concat-effects", optional = true }
 kawai-tool-catalog = { path = "../crates/foundation/tool-catalog" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iana-time-zone = "0.1"
@@ -411,7 +421,7 @@ bonedry = ["dep:bonedry-cli", "dep:bonedry-core"]
 # shared libraries and is absent from every Android and web build until a
 # mobile FFmpeg prefix exists (PLAN-concat-editor.md §8.4); `supported()`
 # answers at runtime on top of the feature.
-media-edit = ["dep:media-codec"]
+media-edit = ["dep:media-codec", "kawai-knowledge/media-codec"]
 # The vision cluster (`logic/media_cutout.rs` + `media_enhance.rs`, and the
 # agent tools beside them): a Library still becomes a transparent PNG
 # (MediaPipe selfie segmentation) or a restored, enlarged picture
@@ -438,12 +448,15 @@ voiceover = ["dep:cpal"]
 # web-bearing process); `release-desktop` only — release-android and the
 # web shape never carry the GPU graph. `base64` encodes preview RGBA.
 media-compose = ["dep:media-compose", "dep:base64"]
+# Standalone chroma-key and audio-denoise lanes (`logic/media_fx.rs`), desktop
+# only at runtime; reuses concat-effects definitions with no new model.
+media-fx = ["dep:concat-effects", "media-edit"]
 # Captions lane: whole-clip STT through LiteRT-LM Omni (`local-llm/omni` →
 # liblitert-omni C shim) over audio decoded by the media-edit FFmpeg seam.
 # Desktop + Android at runtime (`logic::media_caption::supported`, not web/iOS);
 # the litert-omni dylib must be staged beside liblitert-lm
 # (bundle-litert-dylibs.sh / stage-litert-android.sh / CI).
-captions = ["media-edit", "litert", "local-llm/omni"]
+captions = ["media-edit", "litert", "local-llm/omni", "dep:kawai-model-store"]
 # Computer use (`logic/computer.rs` + the `computer_*` agent tools): the
 # vendored agent-desktop accessibility engines, in-process on a dedicated
 # adapter thread. Desktop-only — the adapter crates exist only for
@@ -472,7 +485,7 @@ computer = ["dep:agent-desktop-core", "dep:agent-desktop-macos", "dep:agent-desk
 # Chromium executable exists in the app sandbox — Chrome ships as an APK;
 # targetSdk 29+ forbids exec from writable dirs) and its openssl chain is
 # vendored for the android target.
-release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "voiceover", "media-compose"]
+release-desktop = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "code", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions", "computer", "vision-ai", "title", "voiceover", "media-compose", "media-fx"]
 release-android = ["litert", "tts", "binance", "accounting", "security", "neurosploit", "jolteon", "sculta", "clipen", "hullyeah", "caulker", "rootcause", "bonedry", "media-edit", "captions"]
 # Play-distributed Android build: identical feature set + the IAP top-up
 # channel (tauri-plugin-iap). Play policy requires digital goods to go
@@ -667,6 +680,18 @@ name = "media_caption_smoke"
 # liblitert-omni dylib staged (CI's omni-spike builds it) and the model bundle
 # (downloaded on first use).
 required-features = ["captions"]
+
+[[example]]
+name = "frame_source_smoke"
+# Real path for the one frame-source registry:/Library still with transform +
+# overlay, cancellation, and a video clip sampled through media-codec.
+required-features = ["media-edit"]
+
+[[example]]
+name = "media_fx_smoke"
+# Real path for the standalone chroma-key and denoise lanes: toolset merge →
+# media_chroma_key / media_denoise → Library PNG/WAV decoded back + refusals.
+required-features = ["media-fx"]
 
 [[example]]
 name = "turn_log_report"

@@ -1846,6 +1846,32 @@ pub async fn media_edit(
     logic::media_edit::edit(&user_id, request).await
 }
 
+/// Auth RPC: the chroma-key lane — a Library still becomes a transparent PNG
+/// using `concat.chroma-key`'s parameters on CPU pixels. No web route on
+/// purpose: the shipped `kawai-web` shape links no `media-fx` graph, the same
+/// deliberate two-wrappers break as `media_edit`.
+#[cfg(feature = "media-fx")]
+#[tauri::command]
+pub async fn media_chroma_key(
+    session: State<'_, Session>,
+    request: logic::media_fx::ChromaRequest,
+) -> Result<logic::media_fx::ChromaOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_fx::chroma_key(&user_id, request).await
+}
+
+/// Auth RPC: the audio-denoise lane — a Library clip's hum and hiss are
+/// cleaned through `concat.denoise`'s FFmpeg chain in-process.
+#[cfg(feature = "media-fx")]
+#[tauri::command]
+pub async fn media_denoise(
+    session: State<'_, Session>,
+    request: logic::media_fx::DenoiseRequest,
+) -> Result<logic::media_fx::DenoiseOutcome, String> {
+    let user_id = session_user_id(&session)?;
+    logic::media_fx::denoise(&user_id, request).await
+}
+
 /// Auth RPC: the still-image cutout lane — a Library still becomes a
 /// transparent PNG through on-device MNN segmentation (ocr-rs seam).
 ///

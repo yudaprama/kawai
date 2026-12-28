@@ -37,6 +37,7 @@ import { renderMediaCutout } from "@/components/ai-elements/tool-renderers/media
 import { renderMediaEnhance } from "@/components/ai-elements/tool-renderers/media-enhance";
 import { renderMediaIsolate } from "@/components/ai-elements/tool-renderers/media-isolate";
 import { renderMediaTitle } from "@/components/ai-elements/tool-renderers/media-title";
+import { renderMediaChroma, renderMediaDenoise } from "@/components/ai-elements/tool-renderers/media-fx";
 import { renderMedia3dModel } from "@/components/ai-elements/tool-renderers/media-3d-model";
 import { renderMediaLevel } from "@/components/ai-elements/tool-renderers/media-level";
 import { renderMediaMesh } from "@/components/ai-elements/tool-renderers/media-mesh";
@@ -1185,6 +1186,69 @@ describe("dispatch gate: media_title claims its painted words", () => {
   it("refuses a foreign payload instead of half-rendering it", () => {
     expect(renderMediaTitle({ kind: "media_cutout", fileId: "doc_x" })).toBeNull();
     expect(renderMediaTitle({ kind: "media_title" })).toBeNull();
+  });
+});
+
+/** `media_chroma` and `media_denoise` envelopes from `logic/media_fx_tools.rs`
+ * (the standalone chroma-key and audio-denoise lanes sharing concat-effects
+ * definitions with the Timeline effects panel). */
+const MEDIA_CHROMA_OK = {
+  kind: "media_chroma",
+  lane: "chroma",
+  engine: "concat-effects",
+  fileId: "doc_c1",
+  fileName: "subject-chroma.png",
+  sizeBytes: 20480,
+  width: 1280,
+  height: 720,
+  foregroundFrac: 0.42,
+  keyRgb: [0, 255, 0],
+  elapsedMs: 34,
+  note: "Kunci warna latar selesai.",
+};
+
+const MEDIA_DENOISE_OK = {
+  kind: "media_denoise",
+  lane: "audio",
+  engine: "concat-effects",
+  fileId: "doc_d1",
+  fileName: "voice-denoised.wav",
+  sizeBytes: 172044,
+  durationSecs: 1.5,
+  filter: "afftdn=nf=-25:nr=21",
+  elapsedMs: 48,
+  note: "Derau latar dibersihkan.",
+};
+
+describe("dispatch gate: media_chroma_key and media_denoise claim their results", () => {
+  it("renders the chroma key card with its facts", () => {
+    const node = renderStepReport("media_chroma_key", JSON.stringify(MEDIA_CHROMA_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("subject-chroma.png");
+    expect(markup).toContain("1,280×720");
+    expect(markup).toContain("42% subjek");
+    expect(markup).toContain("key rgb(0,255,0)");
+    expect(markup).toContain("34 ms");
+  });
+
+  it("renders the denoise card with its filter", () => {
+    const node = renderStepReport("media_denoise", JSON.stringify(MEDIA_DENOISE_OK));
+    const markup = renderToStaticMarkup(node as never);
+    expect(markup).toContain("voice-denoised.wav");
+    expect(markup).toContain("afftdn=nf=-25:nr=21");
+    expect(markup).toContain("1.5s");
+  });
+
+  it("renders through the chat registry too", () => {
+    expect(renderToolOutput("media_chroma_key", MEDIA_CHROMA_OK)).not.toBeNull();
+    expect(renderToolOutput("media_denoise", MEDIA_DENOISE_OK)).not.toBeNull();
+  });
+
+  it("refuses a foreign payload instead of half-rendering it", () => {
+    expect(renderMediaChroma({ kind: "media_denoise", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaChroma({ kind: "media_chroma" })).toBeNull();
+    expect(renderMediaDenoise({ kind: "media_chroma", fileId: "doc_x" })).toBeNull();
+    expect(renderMediaDenoise({ kind: "media_denoise" })).toBeNull();
   });
 });
 

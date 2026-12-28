@@ -7715,6 +7715,7 @@ dependencies = [
  "coinmarketcap",
  "composio",
  "concat-doc",
+ "concat-effects",
  "cpal",
  "entertainment",
  "finance",
@@ -7735,6 +7736,7 @@ dependencies = [
  "kawai-agent-contract",
  "kawai-analytics",
  "kawai-api-types",
+ "kawai-audio",
  "kawai-auth",
  "kawai-cli",
  "kawai-constants",
@@ -7745,9 +7747,12 @@ dependencies = [
  "kawai-email-verify",
  "kawai-embedding",
  "kawai-events",
+ "kawai-frame",
+ "kawai-heavy",
  "kawai-http-client",
  "kawai-knowledge",
  "kawai-memory",
+ "kawai-model-store",
  "kawai-monad",
  "kawai-office",
  "kawai-paths",
@@ -7898,6 +7903,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kawai-audio"
+version = "0.1.0"
+
+[[package]]
 name = "kawai-auth"
 version = "0.1.0"
 dependencies = [
@@ -8024,6 +8033,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kawai-frame"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "kawai-futures-risk"
 version = "0.1.0"
 dependencies = [
@@ -8032,6 +8048,14 @@ dependencies = [
  "serde_json",
  "ta",
  "tokio",
+]
+
+[[package]]
+name = "kawai-heavy"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -8071,6 +8095,7 @@ dependencies = [
  "kawai-tools",
  "kawai-vision",
  "libsql",
+ "media-codec",
  "office_oxide",
  "pdf_oxide",
  "ragloader",
@@ -8100,6 +8125,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "kawai-model-store"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "kawai-http-client",
+ "kawai-paths",
+ "reqwest 0.13.4",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -9070,6 +9108,8 @@ version = "0.1.0"
 dependencies = [
  "concat-core",
  "concat-media",
+ "kawai-audio",
+ "kawai-frame",
  "serde",
 ]
 

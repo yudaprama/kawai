@@ -110,41 +110,7 @@ fn tts_model_dir() -> Result<PathBuf, TtsError> {
 
 /// Convert f32 PCM samples to WAV bytes.
 pub fn pcm_to_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
-    let num_channels: u16 = 1;
-    let bits_per_sample: u16 = 16;
-    let byte_rate = sample_rate * num_channels as u32 * bits_per_sample as u32 / 8;
-    let block_align = num_channels * bits_per_sample / 8;
-    let data_size = (samples.len() * 2) as u32;
-    let file_size = 36 + data_size;
-
-    let mut wav = Vec::with_capacity(44 + samples.len() * 2);
-
-    // RIFF header
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&file_size.to_le_bytes());
-    wav.extend_from_slice(b"WAVE");
-
-    // fmt chunk
-    wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&num_channels.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&byte_rate.to_le_bytes());
-    wav.extend_from_slice(&block_align.to_le_bytes());
-    wav.extend_from_slice(&bits_per_sample.to_le_bytes());
-
-    // data chunk
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_size.to_le_bytes());
-
-    for &sample in samples {
-        let clamped = sample.clamp(-1.0, 1.0);
-        let value = (clamped * 32767.0) as i16;
-        wav.extend_from_slice(&value.to_le_bytes());
-    }
-
-    wav
+    kawai_audio::pcm_to_wav(samples, sample_rate)
 }
 
 // ── Supertonic engine cache (feature ON) ───────────────────────────────────

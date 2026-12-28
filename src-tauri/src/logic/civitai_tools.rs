@@ -1068,6 +1068,10 @@ pub fn toolset(user_id: &str) -> Option<ToolSet> {
     if let Some(mut title) = crate::logic::media_title_tools::toolset(user_id) {
         set.merge(&mut title);
     }
+    #[cfg(feature = "media-fx")]
+    if let Some(mut fx) = crate::logic::media_fx_tools::toolset(user_id) {
+        set.merge(&mut fx);
+    }
     if set.get_tool_definitions().is_empty() {
         None
     } else {
@@ -1194,6 +1198,11 @@ pub fn catalog_toolset() -> ToolSet {
     {
         let mut title = crate::logic::media_title_tools::catalog_toolset();
         set.merge(&mut title);
+    }
+    #[cfg(feature = "media-fx")]
+    {
+        let mut fx = crate::logic::media_fx_tools::catalog_toolset();
+        set.merge(&mut fx);
     }
     set
 }

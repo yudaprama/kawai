@@ -51,26 +51,31 @@ pub struct ShotArgs {
     pub at: Option<f64>,
     pub azimuth: Option<f32>,
     pub elevation: Option<f32>,
-    /// Make the frame MOVE for the shot's whole screen time (`kenburns` on an
-    /// `imageFileId`; `pose`/`orbit` on a `fileId`).
+    /// Alpha-over this Library PNG (e.g. a `media_title` result) on every
+    /// frame of the shot.
+    pub overlay_file_id: Option<String>,
+    /// Make the frame MOVE for the shot's whole screen time through the shared
+    /// frame-source registry.
     pub motion: Option<MotionArgs>,
 }
 
-/// A moving shot: `pose` samples a rigged `.glb`'s clip, `orbit` sweeps the
-/// camera around a stored model, `kenburns` slow-zooms the shot's own image.
+/// A moving shot: `"kenburns"`/`"zoom"`, `"pan"`, `"rotate"`, `"transform"`
+/// work on any Library image or video; `"video"` sweeps a stored clip;
+/// `"pose"`/`"orbit"` sweep a stored mesh on desktop.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MotionArgs {
-    /// `"pose"`, `"orbit"`, or `"kenburns"`.
     pub kind: String,
-    /// Pose: first sampled second (default 0). Orbit: starting azimuth in
-    /// degrees (default the shot's `azimuth`). KenBurns: starting zoom factor
-    /// (default 1.0).
+    /// Start of the sweep (meaning depends on `kind`).
     pub from: Option<f64>,
-    /// Pose: last sampled second (default the clip's end). Orbit: ending
-    /// azimuth in degrees (default `from` + 360). KenBurns: ending zoom factor
-    /// (default 1.2; 1.0–4.0, zoom-out allowed).
+    /// End of the sweep (meaning depends on `kind`).
     pub to: Option<f64>,
+    pub pan_x: Option<f64>,
+    pub pan_y: Option<f64>,
+    pub rotate_deg: Option<f64>,
+    pub opacity: Option<f64>,
+    pub transform: Option<storyboard::MotionTransform>,
+    pub overlay_file_id: Option<String>,
 }
 
 impl From<MotionArgs> for storyboard::MotionRequest {
@@ -79,6 +84,12 @@ impl From<MotionArgs> for storyboard::MotionRequest {
             kind: args.kind,
             from: args.from,
             to: args.to,
+            pan_x: args.pan_x,
+            pan_y: args.pan_y,
+            rotate_deg: args.rotate_deg,
+            opacity: args.opacity,
+            transform: args.transform,
+            overlay_file_id: args.overlay_file_id,
         }
     }
 }
@@ -99,7 +110,7 @@ impl AgentTool for StoryboardTool {
              \n\
              `shots` ({}–{}), each requires `narration` (any language; ≤{} chars) and exactly one frame source: `imageFileId` (a Library PNG/JPEG/WebP — works on Android and never renders), or desktop-only `fileId` (stored model; rigged .glb plus `at` poses a clip), or desktop-only `script` (Jolteon-Pipe). `azimuth`/`elevation` apply only to a rendered model.\n\
              \n\
-             Add `motion` to make a shot MOVE for its whole line. On an `imageFileId` shot (Android included) the kind is `{{\"kind\":\"kenburns\"}}` — a slow zoom over the image itself, `from`/`to` are zoom factors (default 1.0→1.2, up to 4.0, zoom-out allowed). On a desktop `fileId` shot: `{{\"kind\":\"pose\",\"from\":0,\"to\":2.5}}` samples a rigged .glb's clip in seconds, `{{\"kind\":\"orbit\",\"from\":22,\"to\":382}}` sweeps the camera in degrees (default one full turn). The request is validated HERE (a bad range fails the shot, not a later encode); media_video_render renders the frames — the still here stays the shot's poster.\n\
+             Add `motion` to make a shot MOVE for its whole line through one frame-source registry: on ANY `imageFileId` (including Clipen/Jolteon/media_title results, Android) `kenburns`/`zoom` (zoom factors 1.0–4.0, default 1.0→1.2), `pan` (-1..=1), `rotate` (degrees), or `transform` (explicit `zoomFrom/zoomTo/panXFrom/panXTo/panYFrom/panYTo/rotateFrom/rotateTo/opacity`); `{{\"kind\":\"video\",\"from\":0,\"to\":3}}` samples a stored video clip; on a desktop `fileId` mesh `{{\"kind\":\"pose\",\"from\":0,\"to\":2.5}}` samples a rigged .glb in seconds and `{{\"kind\":\"orbit\",\"from\":22,\"to\":382}}` sweeps the camera in degrees (default one full turn). `overlayFileId` alpha-overs a transparent Library PNG (e.g. media_title) on every frame. The request is validated HERE (a bad range fails the shot, not a later encode); media_video_render renders the frames — the still here stays the shot's poster.\n\
              \n\
              Shared: `name` (story title), `resolution` (rendered shots only, \"WIDTHxHEIGHT\", default 1280x720), `voice` (Supertonic M1–F5). A video requires all source frames to have identical even dimensions; it refuses a mismatch rather than stretching composition.\n\
              \n\
@@ -129,13 +140,19 @@ impl AgentTool for StoryboardTool {
                             "at": { "type": "number", "description": "Seconds into the rig's animation to pose at (desktop fileId + .glb only)." },
                             "azimuth": { "type": "number", "description": "Desktop model-render orbit angle degrees (default 22)." },
                             "elevation": { "type": "number", "description": "Desktop model-render camera elevation degrees (default 18)." },
+                            "overlayFileId": { "type": "string", "description": "Transparent Library PNG alpha-overed on every frame of the shot (e.g. a media_title result)." },
                             "motion": {
                                 "type": "object",
-                                "description": "Make the frame move for the shot's whole narration: kenburns on an imageFileId (works on Android), pose/orbit on a desktop fileId.",
+                                "description": "Make the frame move for the shot's whole narration through the shared frame-source registry.",
                                 "properties": {
-                                    "kind": { "type": "string", "enum": ["pose", "orbit", "kenburns"], "description": "pose samples a rigged .glb's clip; orbit sweeps the camera around the model; kenburns slow-zooms the shot's own image." },
-                                    "from": { "type": "number", "description": "Pose: first sampled second (default 0). Orbit: starting azimuth degrees (default the shot's azimuth). KenBurns: starting zoom factor (default 1.0)." },
-                                    "to": { "type": "number", "description": "Pose: last sampled second (default the clip's end). Orbit: ending azimuth degrees (default from + 360). KenBurns: ending zoom factor (default 1.2; 1.0–4.0, zoom-out allowed)." }
+                                    "kind": { "type": "string", "enum": ["kenburns", "zoom", "pan", "rotate", "transform", "video", "pose", "orbit"], "description": "kenburns/zoom/pan/rotate/transform on any Library image or video; video samples a stored clip; pose/orbit sweep a desktop 3D mesh." },
+                                    "from": { "type": "number", "description": "Start of the sweep (zoom factor, pan fraction, degrees or source seconds depending on kind)." },
+                                    "to": { "type": "number", "description": "End of the sweep (zoom factor, pan fraction, degrees or source seconds depending on kind)." },
+                                    "panX": { "type": "number", "description": "Optional constant horizontal pan in -1..=1." },
+                                    "panY": { "type": "number", "description": "Optional constant vertical pan in -1..=1." },
+                                    "rotateDeg": { "type": "number", "description": "Optional constant rotation in degrees." },
+                                    "opacity": { "type": "number", "description": "Frame opacity in 0..=1." },
+                                    "transform": { "type": "object", "description": "Explicit per-knob interpolation: zoomFrom/zoomTo, panXFrom/panXTo, panYFrom/panYTo, rotateFrom/rotateTo, opacity." }
                                 },
                                 "required": ["kind"]
                             }
@@ -181,6 +198,7 @@ impl AgentTool for StoryboardTool {
                         at: s.at,
                         azimuth: s.azimuth,
                         elevation: s.elevation,
+                        overlay_file_id: s.overlay_file_id,
                         motion: s.motion.map(Into::into),
                     })
                     .collect(),
@@ -263,6 +281,7 @@ mod tests {
                         file_id: "doc_glb".to_string(),
                         azimuth: 22.0,
                         elevation: 18.0,
+                        ..Default::default()
                     }),
                 },
                 ShotOutcome {
@@ -386,14 +405,17 @@ mod tests {
         let params = tool.parameters();
         let motion_schema = &params["properties"]["shots"]["items"]["properties"]["motion"];
         assert_eq!(motion_schema["required"][0], "kind");
-        assert_eq!(motion_schema["properties"]["kind"]["enum"][0], "pose");
+        assert_eq!(motion_schema["properties"]["kind"]["enum"][0], "kenburns");
         let enum_kinds: Vec<&str> = motion_schema["properties"]["kind"]["enum"]
             .as_array()
             .expect("enum")
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
-        assert_eq!(enum_kinds, ["pose", "orbit", "kenburns"]);
+        assert_eq!(
+            enum_kinds,
+            ["kenburns", "zoom", "pan", "rotate", "transform", "video", "pose", "orbit"]
+        );
     }
 
     #[test]
