@@ -3,31 +3,28 @@ name: evals
 # agent_eval quality gates — the orchestration-quality suites, run in
 # PARALLEL with ci.yml and the release build (this is why ci no longer
 # carries them: an on-device eval battery must not serialize the
-# push→draft-release pipeline). Four suites, TWO ubuntu jobs — the old
-# four-macos-jobs shape paid four model downloads + four cold release
-# compiles per event, and macOS runner capacity is scarce (queued jobs
-# cancel during the crunch):
+# push→draft-release pipeline). Four suites, TWO jobs:
 #
-#   office-analytics    office: 20 scenarios, gate 19/20 (PLAN H1/L12)
-#                       analytics: 18 data-agent scenarios, gate 16/18
-#                       (2-attempt retry — temp=1.0 sampling can drop an
-#                       assert cluster in one run; a real regression fails
-#                       both attempts)
-#   screener-coder      screener: 10 crypto-screener/structure scenarios,
-#                       gate 8/10
-#                       coder: 10 vibe-coding routing scenarios
+#   office-analytics    macos-26 (arm64). office: 20 scenarios, gate 19/20
+#                       (PLAN H1/L12); analytics: 18 data-agent scenarios,
+#                       gate 16/18 (2-attempt retry — temp=1.0 sampling can
+#                       drop an assert cluster in one run; a real regression
+#                       fails both attempts). The analytics floor is an
+#                       arm64 number: x86_64 CPU kernels deterministically
+#                       flip six borderline scenarios to the schema tool
+#                       (12/18 on EVERY ubuntu run, identical scenario set
+#                       both attempts), while office's 20/20 headroom clears
+#                       x86_64 easily — so the pair hosts on the platform
+#                       its floor is real on.
+#   screener-coder      ubuntu-22.04 (x86_64 — its floors hold there).
+#                       screener: 10 crypto-screener/structure scenarios,
+#                       gate 8/10; coder: 10 vibe-coding routing scenarios
 #                       (builtin.coder vocabulary), gate 8/10 — the code
-#                       tier's quality signal (PLAN-code-tools.md)
+#                       tier's quality signal (PLAN-code-tools.md).
 #
-# All run on-device against the E4B fixture on CPU — the quality signal is
-# OS-independent, so the ubuntu pool (never queued) hosts them; the engine
-# dylib restores the SHARED linux cache key (ci.yml linux-build /
-# portable-smoke / catalog-seed fill it), so bazel only runs on a miss.
-# Platform caveat: x86_64 CPU kernels can flip a borderline scenario vs
-# the arm64 numbers the gates were pinned on — treat the first Linux runs
-# as the re-baselining window; if the 16384-budget Linux kill signature
-# (local_llm_smoke, 2026-10-25/26) ever appears here at 8192, the fallback
-# is one line (runs-on: macos-26).
+# All run on-device against the E4B fixture on CPU; the litert dylib comes
+# from the prebuilt fork release (bazel only on a miss, per-OS cache
+# namespace), so ubuntu pays no macOS queue and macOS pays no re-baseline.
 #
 # PRs are intentionally NOT a trigger: the suites are non-gating, and
 # every PR commit ran the full battery for a signal the next main push
@@ -49,7 +46,7 @@ concurrency:
 
 jobs:
   office-analytics:
-    runs-on: ubuntu-22.04
+    runs-on: macos-26
     timeout-minutes: 240
     # Bot bump commits (chore(release): vX) only move the version string —
     # nothing to eval. The bot's own bump commit is pushed with GITHUB_TOKEN
@@ -74,23 +71,24 @@ jobs:
           # copies of the same tree, and that churn pushed the repo over the
           # 10 GB Actions-cache quota which evicted linux-build's litert
           # dylibs between runs (the rebuild-litert-every-time loop,
-          # 2026-10-26/27). Linux suffix: compiled artifacts are per-OS; the
-          # dead macos entry stays behind.
-          shared-key: eval-suites-linux
+          # 2026-10-26/27). macOS suffix: compiled artifacts are per-OS, so
+          # screener-coder keeps its own linux entry.
+          shared-key: eval-suites-macos
           cache-on-failure: true
 
       - name: Init submodules (local-llm + cognee-litert-lm + crates + kawai-embedding + office_oxide + kawai-vault)
         run: git submodule update --init --recursive local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
 
-      # Cached LiteRT-LM shared-object set — SAME key as ci.yml's
-      # linux-build, portable-smoke and catalog-seed (repo-wide cache), so
-      # this job usually restores instead of building. NO restore-keys: a
-      # partial hit would restore a .so built from different sources.
+      # Cached LiteRT-LM dylib set — same key + path as macos-smoke.yml,
+      # so repo-wide actions/cache shares one entry and the bazel fallback
+      # only runs when the prebuilt release asset is missing. NO
+      # restore-keys: a partial hit would restore a dylib built from
+      # different sources.
       - name: Fetch prebuilt LiteRT-LM native libs
         id: litert-fetch
         run: |
           set -euo pipefail
-          if bash scripts/fetch-litert-dylibs.sh linux-x86_64; then
+          if bash scripts/fetch-litert-dylibs.sh macos-arm64; then
             echo "fetched=true" >> "$GITHUB_OUTPUT"
           else
             echo "fetched=false" >> "$GITHUB_OUTPUT"
@@ -109,43 +107,34 @@ jobs:
         with:
           path: cognee-litert-lm/native
           save-always: true
-          key: litert-lib-linux-x86_64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/prebuilt/linux_x86_64/*.so') }}
+          key: litert-lib-macos26-arm64-${{ steps.litert-lib-key.outputs.sha }}-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/prebuilt/macos_arm64/*.dylib') }}
 
       - name: Mount bazel cache
         if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
-          path: ~/.cache/bazel
-          key: bazel-linux-x86_64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
-          restore-keys: bazel-linux-x86_64-
+          path: |
+            ~/.cache/bazel
+            /private/var/tmp/_bazel_runner
+          key: bazel-macos26-arm64-${{ hashFiles('cognee-litert-lm/vendor/LiteRT-LM/WORKSPACE', 'cognee-litert-lm/vendor/LiteRT-LM/.bazelrc') }}
+          restore-keys: bazel-macos26-arm64-
 
-      # bindgen needs libclang; bazel needs clang-18; the eval builds the
-      # src-tauri lib, which links tauri (GTK/webkit headers). Same apt set
-      # as ci.yml's linux jobs (ubuntu-22.04 keeps glibc >= 2.35).
-      - name: Install system deps
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libclang-dev
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang-18
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 1000
-          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 1000
-
-      - name: Build litert-lm shared library
+      # The bazel fallback needs JDK 17 (macOS runners export it versioned).
+      - name: Build litert-lm dylib
         if: steps.litert-fetch.outputs.fetched != 'true' && steps.litert-lib.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_arm64"
           cd cognee-litert-lm/vendor/LiteRT-LM
-          bazel build //c:litert-lm --config=linux_x86_64 --jobs=6
+          bazel build //c:litert-lm --config=macos_arm64 --jobs=6
           mkdir -p ../../native
-          cp bazel-bin/c/liblitert-lm.so ../../native/
-          # Companion libraries are load-time dependencies of the engine
-          # (libwebgpu_dawn.so); stage them next to the main .so so
-          # LD_LIBRARY_PATH=<native> resolves them.
-          cp prebuilt/linux_x86_64/*.so ../../native/
+          cp bazel-bin/c/liblitert-lm.dylib ../../native/
+          install_name_tool -id @rpath/liblitert-lm.dylib ../../native/liblitert-lm.dylib
+          # Companion dylibs are load-time dependencies of the engine
+          # (libwebgpu_dawn.dylib); the bundler stages every prebuilt
+          # companion next to the main dylib and strips the baked-in
+          # _solib rpaths.
+          bash ../../../scripts/bundle-litert-dylibs.sh
 
       # Download directly: the 4.8 GB model must not crowd out rust/bazel
       # caches in the repository-wide Actions cache budget.
@@ -165,7 +154,6 @@ jobs:
         env:
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
           KAWAI_LLM_MAX_TOKENS: "8192"
           EVAL_MIN_PASS: "19"
@@ -196,7 +184,6 @@ jobs:
         env:
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/cognee-litert-lm/native
-          LD_LIBRARY_PATH: ${{ github.workspace }}/cognee-litert-lm/native
           LLVM_PROFILE_FILE: /dev/null
           KAWAI_LLM_MAX_TOKENS: "8192"
           EVAL_SUITE: analytics
