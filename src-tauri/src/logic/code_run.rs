@@ -1207,6 +1207,36 @@ async fn save_run_turns(
     Ok(())
 }
 
+/// The workspace a run-history op addresses: the explicit root, else the
+/// active workspace (error when none is picked). The three run ops share it.
+async fn resolve_run_root(user_id: &str, workspace_root: Option<String>) -> Result<String, String> {
+    match workspace_root {
+        Some(root) if !root.trim().is_empty() => Ok(root),
+        _ => code::active_workspace_root(user_id)
+            .await
+            .ok_or_else(|| "no workspace picked — pick a project folder in the Coding tab first".to_string()),
+    }
+}
+
+/// Decode one `code_runs` row into its snapshot (turns + the journaled recap
+/// for its turn count). A decode failure is the caller's error.
+async fn decode_snapshot(
+    conn: &libsql::Connection,
+    run_id: String,
+    workspace_root: String,
+    turns_json: String,
+) -> Result<CodeRunSnapshot, String> {
+    let turns: Vec<CodeRunTurn> =
+        serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
+    let recap = load_recap(conn, &run_id, turns.len() as i64).await.ok().flatten();
+    Ok(CodeRunSnapshot {
+        run_id,
+        workspace_root,
+        turns,
+        recap,
+    })
+}
+
 /// `code_get_latest_run`: the newest persisted run for `workspace_root` (the
 /// active workspace when None) — the Coding page reloads its transcript from
 /// this on open and after each settled run.
@@ -1214,13 +1244,7 @@ pub async fn latest_run(
     user_id: &str,
     workspace_root: Option<String>,
 ) -> Result<Option<CodeRunSnapshot>, String> {
-    let root = match workspace_root {
-        Some(root) if !root.trim().is_empty() => root,
-        _ => code::active_workspace_root(user_id)
-            .await
-            .ok_or_else(|| "no workspace picked — pick a project folder in the Coding tab first"
-                .to_string())?,
-    };
+    let root = resolve_run_root(user_id, workspace_root).await?;
     let conn = kawai_db::db_connection(user_id)
         .await
         .map_err(|e| format!("open local db: {e}"))?;
@@ -1238,15 +1262,122 @@ pub async fn latest_run(
     let run_id: String = row.get(0).map_err(|e| format!("read run: {e}"))?;
     let workspace_root: String = row.get(1).map_err(|e| format!("read run: {e}"))?;
     let turns_json: String = row.get(2).map_err(|e| format!("read run: {e}"))?;
-    let turns: Vec<CodeRunTurn> =
-        serde_json::from_str(&turns_json).map_err(|e| format!("decode run: {e}"))?;
-    let recap = load_recap(&conn, &run_id, turns.len() as i64).await.ok().flatten();
-    Ok(Some(CodeRunSnapshot {
-        run_id,
-        workspace_root,
-        turns,
-        recap,
-    }))
+    decode_snapshot(&conn, run_id, workspace_root, turns_json)
+        .await
+        .map(Some)
+}
+
+/// One past run in the session browser's list: facts flattened over the
+/// run's turns (the turns JSON stays the source of truth — no summary
+/// columns, so nothing can drift from the transcript).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRunSummary {
+    pub run_id: String,
+    /// Row `updated_at` (ms epoch) — the list orders by it.
+    pub updated_at: i64,
+    /// The first turn's goal (what started the run).
+    pub goal: String,
+    pub turns: usize,
+    pub tool_calls: usize,
+    /// Distinct file paths touched across the run's turns.
+    pub changed_files: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub elapsed_ms: u64,
+    /// The last turn's stop reason (`answered` | `maxRounds` | `timeBudget` |
+    /// `modelError` | `stopped`).
+    pub stop_reason: String,
+    /// The last turn's error, when the run ended in one.
+    pub error: Option<String>,
+}
+
+/// `code_list_runs`: the newest runs for `workspace_root` (the active
+/// workspace when None), newest first. `limit` clamps to 1..=100 (default
+/// 50). A row whose turns JSON no longer decodes is skipped, never fatal —
+/// one corrupt row cannot hide the history.
+pub async fn list_runs(
+    user_id: &str,
+    workspace_root: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<CodeRunSummary>, String> {
+    let root = resolve_run_root(user_id, workspace_root).await?;
+    let cap = limit.unwrap_or(50).clamp(1, 100);
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, updated_at, turns FROM code_runs \
+             WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT ?",
+            libsql::params![root.as_str(), i64::from(cap)],
+        )
+        .await
+        .map_err(|e| format!("read runs: {e}"))?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(|e| format!("read runs: {e}"))? {
+        let run_id: String = row.get(0).map_err(|e| format!("read runs: {e}"))?;
+        let updated_at: i64 = row.get(1).map_err(|e| format!("read runs: {e}"))?;
+        let turns_json: String = row.get(2).map_err(|e| format!("read runs: {e}"))?;
+        let Ok(turns) = serde_json::from_str::<Vec<CodeRunTurn>>(&turns_json) else {
+            continue;
+        };
+        let Some(first) = turns.first() else {
+            continue;
+        };
+        let last = turns.last().expect("checked non-empty");
+        let mut files = std::collections::BTreeSet::new();
+        for turn in &turns {
+            for info in &turn.changed_files {
+                files.insert(info.path.clone());
+            }
+        }
+        out.push(CodeRunSummary {
+            goal: first.goal.clone(),
+            turns: turns.len(),
+            tool_calls: turns.iter().map(|t| t.tools.len()).sum(),
+            changed_files: files.len(),
+            input_tokens: turns.iter().map(|t| t.input_tokens).sum(),
+            output_tokens: turns.iter().map(|t| t.output_tokens).sum(),
+            elapsed_ms: turns.iter().map(|t| t.elapsed_ms).sum(),
+            stop_reason: last.stop_reason.clone(),
+            error: last.error.clone(),
+            run_id,
+            updated_at,
+        });
+    }
+    Ok(out)
+}
+
+/// `code_get_run`: one persisted run by id for `workspace_root` (the active
+/// workspace when None) — the session browser's detail view. A missing id or
+/// an id from ANOTHER workspace reads as None (the same no-bleed rule as run
+/// continuation: history never crosses roots).
+pub async fn get_run(
+    user_id: &str,
+    run_id: &str,
+    workspace_root: Option<String>,
+) -> Result<Option<CodeRunSnapshot>, String> {
+    let root = resolve_run_root(user_id, workspace_root).await?;
+    let conn = kawai_db::db_connection(user_id)
+        .await
+        .map_err(|e| format!("open local db: {e}"))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, workspace_root, turns FROM code_runs WHERE id = ? AND workspace_root = ?",
+            libsql::params![run_id, root.as_str()],
+        )
+        .await
+        .map_err(|e| format!("read run: {e}"))?;
+    let Some(row) = rows.next().await.map_err(|e| format!("read run: {e}"))? else {
+        return Ok(None);
+    };
+    let run_id: String = row.get(0).map_err(|e| format!("read run: {e}"))?;
+    let workspace_root: String = row.get(1).map_err(|e| format!("read run: {e}"))?;
+    let turns_json: String = row.get(2).map_err(|e| format!("read run: {e}"))?;
+    decode_snapshot(&conn, run_id, workspace_root, turns_json)
+        .await
+        .map(Some)
 }
 
 /// The journaled idle recap for one `(run_id, turn_count)` pair, if any.
@@ -1284,12 +1415,7 @@ narrative, fix internals, secondary to-dos and tangents.";
 /// there is no run to recap. The caller's idle timer decides WHEN to ask —
 /// this op only generates and journals.
 pub async fn recap(user_id: &str, workspace_root: Option<String>) -> Result<Option<String>, String> {
-    let root = match workspace_root {
-        Some(root) if !root.trim().is_empty() => root,
-        _ => code::active_workspace_root(user_id)
-            .await
-            .ok_or_else(|| "no workspace picked — pick a project folder in the Coding tab first".to_string())?,
-    };
+    let root = resolve_run_root(user_id, workspace_root).await?;
     let conn = kawai_db::db_connection(user_id)
         .await
         .map_err(|e| format!("open local db: {e}"))?;

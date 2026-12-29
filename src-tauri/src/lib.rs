@@ -350,6 +350,10 @@ pub fn run() {
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_get_latest_run,
         #[cfg(all(feature = "code", feature = "litert"))]
+        commands::code_list_runs,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::code_get_run,
+        #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_recap,
         #[cfg(feature = "code")]
         commands::code_files,

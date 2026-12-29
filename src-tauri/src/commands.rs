@@ -3233,6 +3233,36 @@ pub async fn code_recap(
     let user_id = session_user_id(&session)?;
     logic::code_run::recap(&user_id, workspace_root).await
 }
+/// Authenticated RPC: the newest runs for a workspace (the active one when
+/// `workspaceRoot` is omitted), newest first — the Coding page's session
+/// browser list. Tauri only (same deliberate two-wrappers break as
+/// `code_run`).
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_list_runs(
+    session: State<'_, Session>,
+    workspace_root: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<logic::code_run::CodeRunSummary>, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_run::list_runs(&user_id, workspace_root, limit).await
+}
+
+/// Authenticated RPC: one persisted run by id for a workspace (the active one
+/// when `workspaceRoot` is omitted) — the session browser's detail view; a
+/// missing or cross-workspace id reads as None. Tauri only (same deliberate
+/// two-wrappers break as `code_run`).
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_get_run(
+    session: State<'_, Session>,
+    run_id: String,
+    workspace_root: Option<String>,
+) -> Result<Option<logic::code_run::CodeRunSnapshot>, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_run::get_run(&user_id, &run_id, workspace_root).await
+}
+
 /// Authenticated RPC: gitignore-aware workspace file paths for the Coding
 /// composer's @-mention autocomplete (`query` is a literal fragment; empty
 /// lists the top level). Tauri only (same deliberate two-wrappers break as

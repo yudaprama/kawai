@@ -45,6 +45,7 @@ import { ToolCallPreview } from "./tool-preview";
 import { ComposerSuggest } from "./composer-suggest";
 import type { CodeCommand } from "./composer-commands";
 import { useComposerAutocomplete } from "./use-composer-autocomplete";
+import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
 
 /** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
 type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
@@ -169,6 +170,13 @@ export function CodingPage({ active }: { active: boolean }) {
   const { settings, update } = useCodingSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
+  // Session browser (omp's resume picker): the workspace's past runs, one
+  // loaded into the transcript read-only while selected. A submit returns
+  // to the live view.
+  const [history, setHistory] = useState<RunSummary[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [viewing, setViewing] = useState<{ runId: string; goal: string } | null>(null);
+  const [viewTurns, setViewTurns] = useState<TurnEntry[]>([]);
   const streamCtrl = useRef<StreamControl | null>(null);
   const stoppingRef = useRef(false);
   // The run id the next submit continues (null → the backend mints one).
@@ -258,6 +266,51 @@ export function CodingPage({ active }: { active: boolean }) {
     void refreshCheckpoints();
   }, [active, refreshCheckpoints]);
 
+  const openHistory = useCallback(() => {
+    if (phaseRef.current !== "idle") return;
+    setHistoryOpen((v) => !v);
+  }, []);
+
+  // The list fetches on open (and on a workspace switch while open) — the
+  // browser browses the ACTIVE workspace only, matching run continuation.
+  // `workspacePath` is the trigger (referenced so the deps lint accepts it).
+  useEffect(() => {
+    if (!historyOpen) return;
+    void workspacePath;
+    let cancelled = false;
+    void call<RunSummary[]>("code_list_runs", {})
+      .then((rows) => {
+        if (!cancelled) setHistory(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [historyOpen, workspacePath]);
+
+  /** Load one past run into the transcript (read-only review; live view
+   *  returns via the banner or the next submit). */
+  const viewRun = useCallback((s: RunSummary) => {
+    if (phaseRef.current !== "idle") return;
+    setHistoryOpen(false);
+    void call<CodeRunSnapshot | null>("code_get_run", { runId: s.runId })
+      .then((snap) => {
+        if (!snap) return;
+        setViewing({ goal: s.goal, runId: s.runId });
+        setViewTurns(snap.turns.map(withId));
+      })
+      .catch(() => {
+        // A missing/stale row just leaves the live view in place.
+      });
+  }, []);
+
+  const exitView = useCallback(() => {
+    setViewing(null);
+    setViewTurns([]);
+  }, []);
+
   /** Adopt the newest persisted snapshot. `seq` must still be the latest
    *  submit; the snapshot is adopted only when it GREW past what this run
    *  started from (a stopped run persists nothing — it stays live). */
@@ -315,6 +368,8 @@ export function CodingPage({ active }: { active: boolean }) {
         setRecap(snap?.recap ?? null);
         setCurrentGoal(null);
         setOutcome(null);
+        setViewing(null);
+        setViewTurns([]);
         runRef.current = initialCodeRunState();
         setRun(runRef.current);
       } catch {
@@ -574,9 +629,10 @@ export function CodingPage({ active }: { active: boolean }) {
   const tierLabel =
     run.tier === "device" ? t("coding.tierDevice") : run.tier === "cloud" ? t("coding.tierCloud") : null;
 
+  const shownTurns = viewing != null ? viewTurns : turns;
   const persistedTools = useMemo(() => {
     const map = new Map<string, CodeToolEntry>();
-    for (const turn of turns) {
+    for (const turn of shownTurns) {
       turn.tools.forEach((record, i) => {
         map.set(`${turn.id}:t${i}`, {
           args: record.args,
@@ -591,14 +647,32 @@ export function CodingPage({ active }: { active: boolean }) {
       });
     }
     return map;
-  }, [turns]);
+  }, [shownTurns]);
 
   // The newest streaming call preview, destructured so the rows memo can
   // list it as one stable dep (the reducer replaces the object per event).
   const preview = run.preview;
   const rows = useMemo<TranscriptRow[]>(() => {
     const out: TranscriptRow[] = [];
-    for (const turn of turns) {
+    // The session browser's banner sits above the viewed turns; the rows
+    // render the SELECTED source (viewed past run, else the live session).
+    if (viewing != null) {
+      out.push({
+        content: (
+          <div className="bg-accent/10 flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs">
+            <span className="text-muted-foreground min-w-0 truncate">
+              {t("coding.viewingPast")} · <span className="font-mono">{viewing.goal}</span>
+            </span>
+            <Button className="h-6 shrink-0 px-2 text-[11px]" onClick={exitView} size="sm" variant="ghost">
+              {t("coding.backToLive")}
+            </Button>
+          </div>
+        ),
+        id: "viewing:banner",
+        kind: "marker",
+      });
+    }
+    for (const turn of shownTurns) {
       out.push({ content: turn.goal, id: `${turn.id}:goal`, kind: "user" });
       for (let i = 0; i < turn.tools.length; i++) {
         const entry = persistedTools.get(`${turn.id}:t${i}`);
@@ -614,7 +688,8 @@ export function CodingPage({ active }: { active: boolean }) {
           content: (
             <ChangedFilesRail
               files={turn.changedFiles}
-              onUndo={(file) => void undoFile(file, turn.id)}
+              // A viewed past run is read-only review — no Undo there.
+              onUndo={viewing == null ? (file) => void undoFile(file, turn.id) : undefined}
               undoing={undoing}
             />
           ),
@@ -728,9 +803,12 @@ export function CodingPage({ active }: { active: boolean }) {
     return out;
   }, [
     currentGoal,
+    exitView,
     notes,
     outcome,
     persistedTools,
+    shownTurns,
+    viewing,
     recap,
     run.answer,
     preview,
@@ -741,7 +819,6 @@ export function CodingPage({ active }: { active: boolean }) {
     run.thinking,
     run.tools,
     t,
-    turns,
     undoFile,
     undoing,
   ]);
@@ -803,6 +880,10 @@ export function CodingPage({ active }: { active: boolean }) {
     const goal = input.trim();
     if (!goal || !hasWorkspace) return;
     setInput("");
+    // A submit always lands in the live view — an open past-run review
+    // closes first.
+    setViewing(null);
+    setViewTurns([]);
     // omp keeps the composer live while the agent works: Enter queues the
     // draft; the queue replays when this run settles.
     if (phaseRef.current !== "idle") {
@@ -972,6 +1053,18 @@ export function CodingPage({ active }: { active: boolean }) {
                 </span>
               )}
               <Button
+                aria-expanded={historyOpen}
+                aria-label={t("coding.history")}
+                className="text-muted-foreground hover:text-foreground"
+                disabled={busy}
+                onClick={openHistory}
+                size="sm"
+                title={t("coding.history")}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="history" />
+              </Button>
+              <Button
                 aria-expanded={settingsOpen}
                 aria-label={t("coding.settings")}
                 className="text-muted-foreground hover:text-foreground"
@@ -984,6 +1077,48 @@ export function CodingPage({ active }: { active: boolean }) {
               </Button>
             </span>
           </div>
+          {historyOpen && (
+            <div className="bg-card mx-auto mb-1.5 max-w-3xl rounded-md border px-1.5 py-1.5 text-xs">
+              {history.length === 0 ? (
+                <p className="text-muted-foreground px-2 py-1.5">{t("coding.historyEmpty")}</p>
+              ) : (
+                <ul className="max-h-64 overflow-y-auto">
+                  {history.map((s) => {
+                    const outcome = runOutcome(s);
+                    return (
+                      <li key={s.runId}>
+                        <button
+                          className={cn(
+                            "hover:bg-accent flex w-full items-center gap-2 rounded px-2 py-1.5 text-left",
+                            viewing?.runId === s.runId && "bg-accent",
+                          )}
+                          onClick={() => viewRun(s)}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              outcome === "ok" && "bg-success",
+                              outcome === "err" && "bg-destructive",
+                              outcome === "limit" && "bg-muted-foreground",
+                            )}
+                          />
+                          <span className="text-foreground min-w-0 flex-1 truncate">{s.goal}</span>
+                          <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+                            {s.turns} turns · {s.toolCalls} tools · {s.changedFiles} files
+                          </span>
+                          <span className="text-muted-foreground w-8 shrink-0 text-right font-mono text-[10px]">
+                            {formatRunAge(s.updatedAt, Date.now())}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
           {settingsOpen && (
             <div className="bg-card mx-auto mb-1.5 flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2 text-xs">
               <label className="flex items-center gap-1.5">
@@ -1240,7 +1375,8 @@ function ChangedFilesRail({
   undoing,
 }: {
   files: Array<ChangedFile | CodeRunChangedFile>;
-  onUndo: (file: ChangedFile | CodeRunChangedFile) => void;
+  /** Absent in the session browser's read-only review of a past run. */
+  onUndo?: (file: ChangedFile | CodeRunChangedFile) => void;
   undoing: string | null;
 }) {
   const { t } = useI18n();
@@ -1260,15 +1396,21 @@ function ChangedFilesRail({
                 </span>
               )}
             </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 shrink-0 px-2 text-[11px]"
-              disabled={undoing !== null}
-              onClick={() => onUndo(file)}
-            >
-              {undoing === file.path ? <Icon name="loader-circle" className="size-3 animate-spin" /> : t("coding.undo")}
-            </Button>
+            {onUndo && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 shrink-0 px-2 text-[11px]"
+                disabled={undoing !== null}
+                onClick={() => onUndo(file)}
+              >
+                {undoing === file.path ? (
+                  <Icon name="loader-circle" className="size-3 animate-spin" />
+                ) : (
+                  t("coding.undo")
+                )}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
