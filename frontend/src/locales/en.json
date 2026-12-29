@@ -188,7 +188,7 @@
       "noFilesMatch": "No files match. Keep typing or import below.",
       "addLinkTitle": "Ingest a YouTube video transcript into your knowledge base",
       "addLink": "Add link",
-      "addFilesTitle": "Import documents & images (.docx .xlsx .pptx .pdf .png .jpg …)",
+      "addFilesTitle": "Import documents, images & media (.docx .pdf .png .mp4 .mp3 …)",
       "addFiles": "Add files",
       "newSessionBlocked": "Can't start a new session while a plan is being created",
       "escStopArmed": "Press Esc again to stop the run",
@@ -1645,7 +1645,15 @@
     "noMatchingEffects": "No matching effects.",
     "export": "Export MP4",
     "stop": "Stop",
-    "exporting": "Rendering…"
+    "exporting": "Rendering…",
+    "splitHere": "Split at playhead",
+    "speed": "Speed",
+    "speedRamp": "keyed ramp",
+    "transform": "Transform",
+    "offsetX": "Offset X",
+    "offsetY": "Offset Y",
+    "scale": "Scale",
+    "rotation": "Rotation"
   },
   "voiceoverGenerator": {
     "title": "Voiceover recorder",

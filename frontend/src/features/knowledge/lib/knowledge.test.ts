@@ -52,8 +52,27 @@ describe("classifySource", () => {
     }
   });
 
-  it("still rejects extensions the backend store does not accept (xlsm)", () => {
+  it("classifies media extensions the video lanes consume as files", () => {
+    for (const name of [
+      "clip.mp4",
+      "demo.WEBM",
+      "take.mov",
+      "v.m4v",
+      "song.mp3",
+      "voice.wav",
+      "a.m4a",
+      "s.aac",
+      "o.ogg",
+      "o.oga",
+      "s.flac",
+    ]) {
+      expect(classifySource(name, {}).kind).toBe("file");
+    }
+  });
+
+  it("still rejects extensions the backend store does not accept (xlsm, mkv)", () => {
     expect(classifySource("macro.xlsm", {}).kind).toBe("unsupported");
+    expect(classifySource("movie.mkv", {}).kind).toBe("unsupported");
   });
 });
 
@@ -78,6 +97,12 @@ describe("isTabularExt", () => {
 describe("ADD_FILE_ACCEPT", () => {
   it("includes the tabular data extensions", () => {
     for (const ext of ["csv", "tsv", "parquet"]) {
+      expect(ADD_FILE_ACCEPT).toContain(`.${ext}`);
+    }
+  });
+
+  it("includes the media extensions the video lane pickers list", () => {
+    for (const ext of ["mp4", "webm", "mov", "m4v", "mp3", "wav", "m4a", "aac", "ogg", "oga", "flac"]) {
       expect(ADD_FILE_ACCEPT).toContain(`.${ext}`);
     }
   });

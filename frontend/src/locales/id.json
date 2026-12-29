@@ -188,7 +188,7 @@
       "noFilesMatch": "Tidak ada berkas yang cocok. Lanjut mengetik atau impor di bawah.",
       "addLinkTitle": "Ambil transkrip video YouTube ke basis pengetahuanmu",
       "addLink": "Tambah tautan",
-      "addFilesTitle": "Impor dokumen & gambar (.docx .xlsx .pptx .pdf .png .jpg …)",
+      "addFilesTitle": "Impor dokumen, gambar & media (.docx .pdf .png .mp4 .mp3 …)",
       "addFiles": "Tambah berkas",
       "newSessionBlocked": "Tidak dapat memulai sesi baru saat rencana sedang dibuat",
       "escStopArmed": "Tekan Esc lagi untuk menghentikan jalankan",
@@ -1643,7 +1643,15 @@
     "noMatchingEffects": "Tidak ada efek yang cocok.",
     "export": "Ekspor MP4",
     "stop": "Hentikan",
-    "exporting": "Merender…"
+    "exporting": "Merender…",
+    "splitHere": "Pecah di playhead",
+    "speed": "Kecepatan",
+    "speedRamp": "ramp berkunci",
+    "transform": "Transformasi",
+    "offsetX": "Geser X",
+    "offsetY": "Geser Y",
+    "scale": "Skala",
+    "rotation": "Rotasi"
   },
   "voiceoverGenerator": {
     "title": "Perekam voiceover",

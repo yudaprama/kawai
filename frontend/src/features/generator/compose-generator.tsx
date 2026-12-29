@@ -11,6 +11,13 @@
 //! in the Library, so the result plays through the same inline player as
 //! every other lane.
 //!
+//! The strip under the preview is the editing surface: drag a clip body to
+//! move it (across lanes too), drag either edge to trim it, click the ruler
+//! or an empty track to seek, and the inspector splits the selected clip at
+//! the playhead or sets its speed and picture placement. Every gesture
+//! commits one `concat-doc` edit op on pointer-up, so the answered
+//! inspection stays the single source of truth.
+//!
 //! Desktop only: the backend's `supported()` refuses web and mobile, and the
 //! section hides itself where the lane cannot run.
 
@@ -20,15 +27,26 @@ import { renderMediaEdit } from "@/components/ai-elements/tool-renderers/media-e
 import { Icon } from "@/components/shared/icon";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/hooks/use-i18n";
+import type { TranslationKey } from "@/lib/i18n";
 import { call, errText, type KnowledgeFileInfo } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform } from "@/platform";
 import { useKnowledgeFiles } from "@/features/knowledge/hooks/use-knowledge-files";
 import { EffectsPanel, type ClipEffect, type ClipTransition, type EffectPackageInfo } from "./compose-effects";
+import {
+  clampHeadTrim,
+  clampMove,
+  clampTailTrim,
+  clampTransform,
+  MIN_CLIP_SECONDS,
+  snapToFrame,
+  tickStep,
+} from "./compose-timeline";
 
 /** Extensions the backend accepts, mirrored here only to pick the form fields. */
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -40,6 +58,25 @@ const PREVIEW_WIDTH = 480;
 const PREVIEW_HEIGHT = 270;
 /** A paused scrub redraws after the playhead settles this long. */
 const SCRUB_DEBOUNCE_MS = 120;
+/** Lane rows are fixed-height so drag-over-row lane targeting is exact. */
+const LANE_ROW_PX = 28;
+
+/** A picture-placement field the inspector edits. */
+type TransformField = "offsetX" | "offsetY" | "scale" | "rotation";
+
+/** The placement inputs: the doc-held ranges and a sensible step each. */
+const TRANSFORM_FIELDS: Array<{
+  field: TransformField;
+  key: TranslationKey;
+  min: number;
+  max: number;
+  step: number;
+}> = [
+  { field: "offsetX", key: "composeGenerator.offsetX", min: -3, max: 3, step: 0.05 },
+  { field: "offsetY", key: "composeGenerator.offsetY", min: -3, max: 3, step: 0.05 },
+  { field: "scale", key: "composeGenerator.scale", min: 0.05, max: 8, step: 0.1 },
+  { field: "rotation", key: "composeGenerator.rotation", min: -180, max: 180, step: 1 },
+];
 
 /** One `media_compose_status` answer. */
 interface ComposeStatus {
@@ -48,25 +85,45 @@ interface ComposeStatus {
   previewsOnCpu: boolean;
 }
 
+/** One inspected clip — the seam's `ClipInfo`. */
+interface ClipRow {
+  id: string;
+  lane: string;
+  start: number;
+  seconds: number;
+  kind: string;
+  name: string;
+  media: string | null;
+  /** Constant pace (source per timeline); null for a keyed ramp. */
+  speed: number | null;
+  /** Source seconds the window starts at; null when unknown. */
+  sourceIn: number | null;
+  transform: { offsetX: number; offsetY: number; scale: number; rotation: number };
+  effects: ClipEffect[];
+  transition: ClipTransition | null;
+  audioFilters: ClipEffect[];
+}
+
 /** One `media_compose_*` project inspection (the Rust `ProjectInfo`). */
 interface ProjectInfo {
   width: number;
   height: number;
   fps: number;
   endSeconds: number;
-  clips: Array<{
-    id: string;
-    lane: string;
-    start: number;
-    seconds: number;
-    kind: string;
-    name: string;
-    media: string | null;
-    effects: ClipEffect[];
-    transition: ClipTransition | null;
-    audioFilters: ClipEffect[];
-  }>;
+  lanes: Array<{ id: string; order: string; visible: boolean; muted: boolean }>;
+  clips: ClipRow[];
   media: Array<{ id: string; name: string; kind: string; seconds: number | null; hasSound: boolean }>;
+}
+
+/** One live editing gesture on the strip. */
+type DragMode = "move" | "head" | "tail";
+
+interface DragState {
+  clipId: string;
+  mode: DragMode;
+  startX: number;
+  dt: number;
+  laneId: string;
 }
 
 /** One `media_compose_preview_frame` answer. */
@@ -163,6 +220,14 @@ function TimelineEditor() {
   const [pickFileId, setPickFileId] = useState("");
   const [catalog, setCatalog] = useState<EffectPackageInfo[] | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  /** The live drag gesture; `dragRef` mirrors it for the pointer handlers. */
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const seekingRef = useRef(false);
+  const lanesRef = useRef<HTMLDivElement | null>(null);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const [speedDraft, setSpeedDraft] = useState("");
+  const [transformDrafts, setTransformDrafts] = useState({ offsetX: "", offsetY: "", scale: "", rotation: "" });
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -323,6 +388,95 @@ function TimelineEditor() {
     void applyEdits([{ op: "removeClips", items: [clipId], ripple: true }]);
   };
 
+  // ── strip gestures ──────────────────────────────────────────────────────
+
+  /** Timeline seconds per screen pixel, measured on the ruler track. */
+  const secondsPerPx = () => {
+    const rect = rulerRef.current?.getBoundingClientRect();
+    const end = Math.max(info?.endSeconds ?? 0, 0.1);
+    return rect && rect.width > 0 ? end / rect.width : 0;
+  };
+
+  /** One edit op per gesture, committed on pointer-up. */
+  const commitDrag = (state: DragState) => {
+    const clip = info?.clips.find((c) => c.id === state.clipId);
+    if (!clip) return;
+    const fps = info?.fps ?? 30;
+    if (state.mode === "move") {
+      const start = snapToFrame(clampMove(clip.start, state.dt), fps);
+      const lane = state.laneId !== clip.lane ? state.laneId : null;
+      if (start !== clip.start || lane) {
+        void applyEdits([{ op: "moveClips", moves: [{ item: clip.id, start, ...(lane ? { lane } : {}) }] }]);
+      }
+      return;
+    }
+    const media = clip.media != null ? info?.media.find((m) => m.id === clip.media) : null;
+    const dt =
+      state.mode === "head"
+        ? snapToFrame(clampHeadTrim(state.dt, clip), fps)
+        : snapToFrame(clampTailTrim(state.dt, clip, media?.seconds ?? null), fps);
+    if (dt !== 0) {
+      void applyEdits([{ op: "trimClip", item: clip.id, edge: state.mode, delta: dt, ripple: false }]);
+    }
+  };
+
+  const beginClipDrag = (e: React.PointerEvent, clip: ClipRow, mode: DragMode) => {
+    stopPlayback();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelectedClipId(clip.id);
+    setDragState({ clipId: clip.id, mode, startX: e.clientX, dt: 0, laneId: clip.lane });
+  };
+
+  const onDragMove = (e: React.PointerEvent) => {
+    const state = dragRef.current;
+    if (!state) return;
+    const perPx = secondsPerPx();
+    if (perPx <= 0) return;
+    const dt = (e.clientX - state.startX) * perPx;
+    let laneId = state.laneId;
+    if (state.mode === "move" && lanesRef.current && info) {
+      const rows = lanesRef.current.getBoundingClientRect();
+      const index = Math.min(info.lanes.length - 1, Math.max(0, Math.floor((e.clientY - rows.top) / LANE_ROW_PX)));
+      laneId = info.lanes[index]?.id ?? laneId;
+    }
+    setDragState({ ...state, dt, laneId });
+  };
+
+  const endDrag = () => {
+    const state = dragRef.current;
+    setDragState(null);
+    if (state) commitDrag(state);
+  };
+
+  const setDragState = (next: DragState | null) => {
+    dragRef.current = next;
+    setDrag(next);
+  };
+
+  const seekTo = (clientX: number, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const end = Math.max(info?.endSeconds ?? 0, 0.1);
+    const at = Math.min(end, Math.max(0, ((clientX - rect.left) / rect.width) * end));
+    setTime(snapToFrame(at, info?.fps ?? 30));
+  };
+
+  const beginSeek = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-clip]")) return;
+    stopPlayback();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    seekingRef.current = true;
+    seekTo(e.clientX, e.currentTarget);
+  };
+
+  const onSeekMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (seekingRef.current) seekTo(e.clientX, e.currentTarget);
+  };
+
+  const endSeek = () => {
+    seekingRef.current = false;
+  };
+
   // ── preview audio ───────────────────────────────────────────────────────
   const pauseAllAudio = useCallback(() => {
     for (const el of audioElsRef.current.values()) el.pause();
@@ -404,6 +558,54 @@ function TimelineEditor() {
       },
     ]);
   };
+
+  // ── clip inspector: split, speed, placement ─────────────────────────────
+  const canSplit =
+    selectedClip != null &&
+    time > selectedClip.start + MIN_CLIP_SECONDS &&
+    time < selectedClip.start + selectedClip.seconds - MIN_CLIP_SECONDS;
+
+  const splitAtPlayhead = () => {
+    if (!selectedClip || !canSplit) return;
+    void applyEdits([{ op: "splitClips", items: [selectedClip.id], at: snapToFrame(time, info?.fps ?? 30) }]);
+  };
+
+  const commitSpeed = () => {
+    if (!selectedClip) return;
+    const value = Number(speedDraft);
+    if (!Number.isFinite(value) || value <= 0) return;
+    if (Math.abs(value - (selectedClip.speed ?? 1)) < 1e-4) return;
+    void applyEdits([
+      { op: "setClipSpeed", item: selectedClip.id, speed: Math.min(16, Math.max(1 / 16, value)), ripple: false },
+    ]);
+  };
+
+  const commitTransformField = (field: TransformField) => {
+    if (!selectedClip) return;
+    const raw = Number(transformDrafts[field]);
+    if (!Number.isFinite(raw)) return;
+    void applyEdits([{ op: "setClipTransform", item: selectedClip.id, [field]: clampTransform(field, raw) }]);
+  };
+
+  // The inspector drafts follow the selected clip and its refreshed values
+  // (the projection is a fresh object on every apply).
+  useEffect(() => {
+    setSpeedDraft(selectedClip ? String(Math.round((selectedClip.speed ?? 1) * 1000) / 1000) : "");
+  }, [selectedClip]);
+
+  useEffect(() => {
+    const placement = selectedClip?.transform;
+    setTransformDrafts(
+      placement
+        ? {
+            offsetX: String(Math.round(placement.offsetX * 1000) / 1000),
+            offsetY: String(Math.round(placement.offsetY * 1000) / 1000),
+            scale: String(Math.round(placement.scale * 1000) / 1000),
+            rotation: String(Math.round(placement.rotation * 1000) / 1000),
+          }
+        : { offsetX: "", offsetY: "", scale: "", rotation: "" },
+    );
+  }, [selectedClip]);
 
   // Scrub: redraw (debounced) whenever the playhead moves while paused.
   useEffect(() => {
@@ -497,6 +699,45 @@ function TimelineEditor() {
     pauseAllAudio();
   };
 
+  // ── strip projection ────────────────────────────────────────────────────
+  const endSeconds = Math.max(info?.endSeconds ?? 0, 0.1);
+  const timePct = Math.min(time / endSeconds, 1);
+  const tickStepSeconds = tickStep(endSeconds);
+  const rulerTicks: number[] = [];
+  for (let at = 0; at <= endSeconds + 1e-9; at += tickStepSeconds) rulerTicks.push(Math.round(at * 100) / 100);
+
+  /** The clip as the live drag shows it; the info projection otherwise. */
+  const shownClip = (clip: ClipRow): ClipRow => {
+    if (!drag || drag.clipId !== clip.id || drag.dt === 0) return clip;
+    const fps = info?.fps ?? 30;
+    if (drag.mode === "move") {
+      return { ...clip, start: snapToFrame(clampMove(clip.start, drag.dt), fps), lane: drag.laneId };
+    }
+    if (drag.mode === "head") {
+      const dt = snapToFrame(clampHeadTrim(drag.dt, clip), fps);
+      return {
+        ...clip,
+        start: snapToFrame(clip.start + dt, fps),
+        seconds: Math.max(MIN_CLIP_SECONDS, clip.seconds - dt),
+      };
+    }
+    const media = clip.media != null ? info?.media.find((m) => m.id === clip.media) : null;
+    const dt = snapToFrame(clampTailTrim(drag.dt, clip, media?.seconds ?? null), fps);
+    return { ...clip, seconds: Math.max(MIN_CLIP_SECONDS, clip.seconds + dt) };
+  };
+
+  const isAudioClip = (clip: ClipRow) =>
+    clip.kind === "soundLayer" ||
+    (clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind === "audio");
+
+  const showTransform =
+    selectedClip != null &&
+    (selectedClip.kind === "title" ||
+      selectedClip.kind === "shape" ||
+      (selectedClip.kind === "media" &&
+        selectedClip.media != null &&
+        info?.media.find((m) => m.id === selectedClip.media)?.kind !== "audio"));
+
   return (
     <SectionShell
       info={info ? { width: info.width, height: info.height, fps: info.fps } : null}
@@ -581,6 +822,104 @@ function TimelineEditor() {
               </div>
             </div>
 
+            {/* ── timeline strip: drag to move, edges to trim, ruler to seek ── */}
+            {info && info.clips.length > 0 && (
+              <div className="relative select-none">
+                <div className="flex">
+                  <div className="w-9 shrink-0" />
+                  <div
+                    className="border-border/50 relative h-6 flex-1 cursor-pointer touch-none border-b"
+                    onPointerCancel={endSeek}
+                    onPointerDown={beginSeek}
+                    onPointerMove={onSeekMove}
+                    onPointerUp={endSeek}
+                    ref={rulerRef}
+                  >
+                    {rulerTicks.map((tickAt) => (
+                      <span
+                        className="text-muted-foreground absolute top-0.5 text-[0.5625rem] leading-none"
+                        key={tickAt}
+                        style={{ left: `${(tickAt / endSeconds) * 100}%` }}
+                      >
+                        {Number(tickAt.toFixed(2))}s
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div ref={lanesRef}>
+                  {info.lanes.map((lane) => (
+                    <div className="flex" key={lane.id}>
+                      <div className="text-muted-foreground flex w-9 shrink-0 items-center truncate pr-1 text-[0.5625rem]">
+                        {lane.order}
+                      </div>
+                      <div
+                        className="border-border/50 relative h-7 flex-1 touch-none border-b"
+                        onPointerCancel={endSeek}
+                        onPointerDown={beginSeek}
+                        onPointerMove={onSeekMove}
+                        onPointerUp={endSeek}
+                      >
+                        {info.clips
+                          .filter((clip) => shownClip(clip).lane === lane.id)
+                          .map((clip) => {
+                            const shown = shownClip(clip);
+                            return (
+                              <div
+                                className={`border-primary/30 bg-primary/15 absolute inset-y-0.5 flex min-w-0 cursor-grab touch-none items-center gap-1 overflow-hidden rounded-[6px] border px-1.5 active:cursor-grabbing ${
+                                  selectedClipId === clip.id ? "ring-primary z-10 ring-1" : ""
+                                }`}
+                                data-clip={clip.id}
+                                key={clip.id}
+                                onPointerCancel={endDrag}
+                                onPointerDown={(e) => beginClipDrag(e, clip, "move")}
+                                onPointerMove={onDragMove}
+                                onPointerUp={endDrag}
+                                style={{
+                                  left: `${(shown.start / endSeconds) * 100}%`,
+                                  width: `${Math.max((shown.seconds / endSeconds) * 100, 0.4)}%`,
+                                }}
+                              >
+                                {isAudioClip(clip) && (
+                                  <Icon name="music" className="text-muted-foreground size-3 shrink-0" />
+                                )}
+                                <span className="min-w-0 flex-1 truncate">{shown.name || shown.id}</span>
+                                <span className="text-muted-foreground shrink-0 font-mono text-[0.5625rem]">
+                                  {shown.seconds.toFixed(1)}s
+                                </span>
+                                <span
+                                  className="bg-primary/40 absolute inset-y-0 left-0 w-1.5 cursor-ew-resize touch-none"
+                                  onPointerCancel={endDrag}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    beginClipDrag(e, clip, "head");
+                                  }}
+                                  onPointerMove={onDragMove}
+                                  onPointerUp={endDrag}
+                                />
+                                <span
+                                  className="bg-primary/40 absolute inset-y-0 right-0 w-1.5 cursor-ew-resize touch-none"
+                                  onPointerCancel={endDrag}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    beginClipDrag(e, clip, "tail");
+                                  }}
+                                  onPointerMove={onDragMove}
+                                  onPointerUp={endDrag}
+                                />
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  className="bg-destructive pointer-events-none absolute top-0 bottom-0 z-20 w-px"
+                  style={{ left: `calc(2.25rem + (100% - 2.25rem) * ${timePct})` }}
+                />
+              </div>
+            )}
+
             {/* ── clip list ── */}
             {info && info.clips.length > 0 && (
               <div className="flex flex-col gap-1.5">
@@ -599,10 +938,7 @@ function TimelineEditor() {
                       onClick={() => setSelectedClipId(selectedClipId === clip.id ? null : clip.id)}
                       type="button"
                     >
-                      {(clip.kind === "soundLayer" ||
-                        (clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind === "audio")) && (
-                        <Icon name="music" className="text-muted-foreground size-3.5 shrink-0" />
-                      )}
+                      {isAudioClip(clip) && <Icon name="music" className="text-muted-foreground size-3.5 shrink-0" />}
                       <span className="truncate text-xs">
                         {clip.name || clip.id}{" "}
                         <span className="text-muted-foreground font-mono text-[0.625rem]">
@@ -629,6 +965,72 @@ function TimelineEditor() {
                     </Button>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* ── selected clip: split, speed, placement ── */}
+            {selectedClip && (
+              <div className="flex flex-col gap-2 rounded-[8px] border p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium">{selectedClip.name || selectedClip.id}</span>
+                  <Button
+                    disabled={!canSplit || busy}
+                    onClick={splitAtPlayhead}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <Icon name="scissors" className="size-3.5" />
+                    {t("composeGenerator.splitHere")}
+                  </Button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Label className="text-muted-foreground shrink-0 text-xs" htmlFor="compose-clip-speed">
+                    {t("composeGenerator.speed")}
+                  </Label>
+                  <Input
+                    className="h-8 w-20 rounded-[8px] max-md:h-11"
+                    id="compose-clip-speed"
+                    max={16}
+                    min={1 / 16}
+                    onBlur={commitSpeed}
+                    onChange={(e) => setSpeedDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitSpeed();
+                    }}
+                    step={0.05}
+                    type="number"
+                    value={speedDraft}
+                  />
+                  {selectedClip.speed == null && (
+                    <span className="text-muted-foreground text-[0.625rem]">{t("composeGenerator.speedRamp")}</span>
+                  )}
+                </div>
+                {showTransform && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {TRANSFORM_FIELDS.map(({ field, key, min, max, step: fieldStep }) => (
+                      <div className="flex flex-col gap-0.5" key={field}>
+                        <Label className="text-muted-foreground text-[0.625rem]" htmlFor={`compose-tr-${field}`}>
+                          {t(key)}
+                        </Label>
+                        <Input
+                          className="h-8 rounded-[8px] max-md:h-11"
+                          id={`compose-tr-${field}`}
+                          max={max}
+                          min={min}
+                          onBlur={() => commitTransformField(field)}
+                          onChange={(e) => setTransformDrafts({ ...transformDrafts, [field]: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitTransformField(field);
+                          }}
+                          step={fieldStep}
+                          type="number"
+                          value={transformDrafts[field]}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

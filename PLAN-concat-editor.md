@@ -451,11 +451,22 @@ warna/roda/kurva, dan durasi transisi.
 - Preview layer di React:
   `frontend/src/features/generator/compose-generator.tsx` (section
   collapsible di lane video, desktop-gated): buat proyek, tambah media
-  Library (`addClipAtFirstFree`), daftar klip + hapus, kanvas RGBA
+  Library (`addClipAtFirstFree`), kanvas RGBA
   `media_compose_preview_frame` dengan scrub + play rAF, audio sync lewat
   `<audio>` (bytes Library `office_read_file`), ekspor `media_compose_render`
   dengan progress live + stop; hasil ditampilkan via view registry
-  `media-edit.tsx` (`<video>` inline).
+  `media-edit.tsx` (`<video>` inline). Strip linimasa di bawah kanvas adalah
+  permukaan edit: drag badan klip untuk memindah (antar-lane juga, op
+  `moveClips`), drag tepi untuk trim (`trimClip`, dibatasi awal timeline,
+  awal/ujung sumber lewat `ClipInfo.sourceIn`/`speed`, dan panjang minimum
+  — matematika murni di `compose-timeline.ts` + test-nya), klik
+  ruler/track kosong untuk seek, dan inspector klip memecah di playhead
+  (`splitClips`), mengeset kecepatan (`setClipSpeed`, 1/16–16×, ramp
+  berkunci tetap ditandai) dan penempatan gambar (`setClipTransform`,
+  rentang yang dipegang dokumen). Setiap gestur meng-commit SATU op edit
+  saat pointer-up; `ClipInfo` membawa `speed`/`sourceIn`/`transform` agar
+  inspector menampilkan nilai berjalan; daftar klip tetap ada untuk
+  pilih + hapus (ripple). Keyframes menyusul (belum di seam, belum di UI).
 - Gate keras: `supported()` =
   `cfg!(all(feature = "media-compose", not(feature = "web")))`; fitur hanya
   di `release-desktop` — `release-android` dan kedua shape web tidak
