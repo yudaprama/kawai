@@ -1,8 +1,8 @@
 diff --git a/src/linux_reflink.rs b/src/linux_reflink.rs
-index d95b982..ad18f9a 100644
+index fbef9a1..2d393ef 100644
 --- a/src/linux_reflink.rs
 +++ b/src/linux_reflink.rs
-@@ -191,9 +191,27 @@ mod imp {
+@@ -130,9 +130,27 @@ mod imp {
  	/// Not following preserves symlink timestamps instead of mutating the link
  	/// target.
  	fn set_times_nofollow(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {

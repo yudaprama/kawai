@@ -1,8 +1,8 @@
 diff --git a/src/sys/spawn/unix/warm.rs b/src/sys/spawn/unix/warm.rs
-index f061f68..4b0f2ee 100644
+index e18cb5e..7cd98ed 100644
 --- a/src/sys/spawn/unix/warm.rs
 +++ b/src/sys/spawn/unix/warm.rs
-@@ -664,7 +664,7 @@ fn refuses(env: &EnvView) -> bool {
+@@ -671,7 +671,7 @@ fn refuses(env: &EnvView) -> bool {
  	set(b"PYTHONINSPECT")
  		|| set(b"PYTHONVERBOSE")
  		|| set(b"PYTHONPROFILEIMPORTTIME")

@@ -1,5 +1,5 @@
 diff --git a/src/bash/vm/proc.rs b/src/bash/vm/proc.rs
-index c9780a6..34db74c 100644
+index 3d8923a..83298b0 100644
 --- a/src/bash/vm/proc.rs
 +++ b/src/bash/vm/proc.rs
 @@ -818,15 +818,17 @@ impl Vproc {

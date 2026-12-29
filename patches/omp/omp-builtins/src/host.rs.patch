@@ -1,5 +1,5 @@
 diff --git a/src/host.rs b/src/host.rs
-index 64584a9..f863e03 100644
+index 27eeaec..e7c56bc 100644
 --- a/src/host.rs
 +++ b/src/host.rs
 @@ -1905,7 +1905,20 @@ impl ChildEnv {

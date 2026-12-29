@@ -1,5 +1,5 @@
 diff --git a/src/grep/mod.rs b/src/grep/mod.rs
-index e67ebdb..92ccd2f 100644
+index 7e4a68f..615290c 100644
 --- a/src/grep/mod.rs
 +++ b/src/grep/mod.rs
 @@ -30,6 +30,7 @@

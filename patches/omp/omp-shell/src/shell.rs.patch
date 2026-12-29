@@ -1,5 +1,5 @@
 diff --git a/src/shell.rs b/src/shell.rs
-index cd8dd7d..5cd841c 100644
+index 13b111f..c9e33fd 100644
 --- a/src/shell.rs
 +++ b/src/shell.rs
 @@ -27,7 +27,37 @@ use tokio::io::AsyncReadExt as _;
@@ -49,3 +49,91 @@ index cd8dd7d..5cd841c 100644
  	minimizer,
  	mounts::Mounts,
  	output_decode::CaptureDecoder,
+@@ -448,6 +477,32 @@ impl Shell {
+ 		&self,
+ 		options: ShellRunOptions,
+ 		on_chunk: Option<Sender<String>>,
++		cancel_token: CancelToken,
++	) -> Result<ShellRunResult> {
++		self.run_output(options, ShellOutput::Text, cancel_token)
++			.await
++	}
++
++	/// One command on this shell's persistent session, with stdout/stderr
++	/// delivered as raw byte chunks on separate channels — the one-shot
++	/// [`execute_shell_streams`] contract, but over the session that stays
++	/// between runs (variables, `cd`s, functions, background jobs persist).
++	/// Everything else is [`Shell::run`]'s: the same cancellation ladder,
++	/// the same background-job retention, the same result shape.
++	pub async fn run_streams(
++		&self,
++		options: ShellRunOptions,
++		streams: StreamSinks,
++		cancel_token: CancelToken,
++	) -> Result<ShellRunResult> {
++		self.run_output(options, ShellOutput::Streams(streams), cancel_token)
++			.await
++	}
++
++	async fn run_output(
++		&self,
++		options: ShellRunOptions,
++		output: ShellOutput,
+ 		mut cancel_token: CancelToken,
+ 	) -> Result<ShellRunResult> {
+ 		let taps = options.pipe_taps.clone();
+@@ -473,7 +528,7 @@ impl Shell {
+ 			self.process,
+ 			self.mounts.clone(),
+ 			run_config,
+-			on_chunk,
++			output,
+ 			&mut cancel_token,
+ 		)
+ 		.await;
+@@ -612,6 +667,20 @@ pub struct StreamSinks {
+ 	pub stderr: Option<Sender<Bytes>>,
+ }
+ 
++/// What a [`Shell`] run does with its output.
++///
++/// `Text` folds the run into the decoded, minimized transcript
++/// ([`Shell::run`]); `Streams` taps stdout and stderr as raw byte channels
++/// with no decoding and no merging ([`Shell::run_streams`]) — the same
++/// surface the one-shot [`execute_shell_streams`] builds for its own
++/// session.
++#[derive(Default)]
++pub enum ShellOutput {
++	#[default]
++	Text,
++	Streams(StreamSinks),
++}
++
+ /// One-shot execution that delivers stdout/stderr as raw byte chunks.
+ ///
+ /// Bytes are delivered on separate channels with no UTF-8 decoding and no
+@@ -743,7 +812,7 @@ async fn run_shell_session(
+ 	process: bool,
+ 	mounts: Mounts,
+ 	run_config: ShellRunConfig,
+-	on_chunk: Option<Sender<String>>,
++	output: ShellOutput,
+ 	ct: &mut CancelToken,
+ ) -> Result<ShellRunResult> {
+ 	let tokio_cancel = CancellationToken::new();
+@@ -769,7 +838,14 @@ async fn run_shell_session(
+ 			if process {
+ 				run_process_command(core, &run_config, tokio_cancel).await
+ 			} else {
+-				run_shell_command(core, &run_config, on_chunk, tokio_cancel).await
++				match output {
++					ShellOutput::Text => {
++						run_shell_command(core, &run_config, None, tokio_cancel).await
++					},
++					ShellOutput::Streams(sinks) => {
++						run_shell_command_streams(core, &run_config, sinks, tokio_cancel).await
++					},
++				}
+ 			}
+ 		}
+ 	});
