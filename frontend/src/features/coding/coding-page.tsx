@@ -1089,6 +1089,13 @@ export function CodingPage({ active }: { active: boolean }) {
                   {run.maxRounds != null && run.round > 0 && (
                     <span>{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
                   )}
+                  {run.usage != null && run.usage.maxContextChars > 0 && (
+                    <span
+                      title={`${formatTokenCount(run.usage.inputTokens)} in · ${formatTokenCount(run.usage.outputTokens)} out`}
+                    >
+                      ctx {Math.min(100, Math.round((run.usage.contextChars / run.usage.maxContextChars) * 100))}%
+                    </span>
+                  )}
                 </span>
               )}
               <Button

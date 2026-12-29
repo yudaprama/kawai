@@ -18,6 +18,13 @@ export type CodeRunEvent =
   | { type: "toolPreview"; index: number; tool: string; args: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; id: string; tool: string; args: string; intent?: string | null }
+  | {
+      type: "usage";
+      inputTokens: number;
+      outputTokens: number;
+      contextChars: number;
+      maxContextChars: number;
+    }
   | { type: "toolResult"; id: string; tool: string; ok: boolean; elapsedMs: number; output: string }
   | { type: "answer"; text: string }
   | { type: "compacted"; summarized: number }
@@ -82,6 +89,16 @@ export interface CodeRunState {
   compactions: number;
   summary: CodeRunSummary | null;
   error: string | null;
+  /** The newest round's context metering (omp's status line): cumulative
+   *  provider usage plus the context size the round actually sent, against
+   *  the tier's transcript budget. Replace semantics — last round wins;
+   *  a new run starts null. */
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    contextChars: number;
+    maxContextChars: number;
+  } | null;
   /** Streaming call preview (omp parity): the newest completed ```tool
    *  fence parsed while the model was still typing — a pending edit card
    *  fills the generation dead air. Cleared the moment the real `toolCall`
@@ -105,6 +122,7 @@ export function initialCodeRunState(): CodeRunState {
     summary: null,
     error: null,
     preview: null,
+    usage: null,
   };
 }
 
@@ -132,6 +150,17 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
       // Streaming preview while the fence types — last completed fence
       // wins; the real toolCall clears it.
       return { ...state, preview: { tool: action.tool, args: action.args } };
+    case "usage":
+      // Replace — each event carries the run's cumulative totals.
+      return {
+        ...state,
+        usage: {
+          inputTokens: action.inputTokens,
+          outputTokens: action.outputTokens,
+          contextChars: action.contextChars,
+          maxContextChars: action.maxContextChars,
+        },
+      };
     case "thinking":
       // Replace, never append — the backend carries the full retained tail.
       return { ...state, thinking: action.text };

@@ -302,6 +302,31 @@ describe("turn stats formatting", () => {
   });
 });
 
+describe("round usage metering", () => {
+  it("replaces per round and resets on a new run", () => {
+    const base: CodeRunAction[] = [
+      { type: "started", goal: "g", maxRounds: 4, tier: "cloud" },
+      { type: "round", index: 1, maxRounds: 4 },
+      { type: "usage", inputTokens: 120, outputTokens: 30, contextChars: 4000, maxContextChars: 96_000 },
+    ];
+    expect(fold(base).usage).toEqual({
+      inputTokens: 120,
+      outputTokens: 30,
+      contextChars: 4000,
+      maxContextChars: 96_000,
+    });
+    // The next round replaces the metering wholesale (cumulative totals).
+    const next = fold([
+      ...base,
+      { type: "usage", inputTokens: 320, outputTokens: 70, contextChars: 9000, maxContextChars: 96_000 },
+    ]);
+    expect(next.usage?.inputTokens).toBe(320);
+    // A new run starts null.
+    const fresh = fold([{ type: "started", goal: "g2", maxRounds: 4, tier: "cloud" }]);
+    expect(fresh.usage).toBeNull();
+  });
+});
+
 describe("streaming call preview", () => {
   it("holds the newest preview, clears on toolCall, round, and answer", () => {
     const base: CodeRunAction[] = [

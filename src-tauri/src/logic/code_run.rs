@@ -209,6 +209,16 @@ pub enum CodeRunEvent {
         args: String,
         intent: Option<String>,
     },
+    /// One model round completed — the run's cumulative provider usage plus
+    /// the context size the round actually SENT (the rendered task, chars)
+    /// against the tier's transcript budget. The status line reads this;
+    /// it carries no new capability, only metering visibility.
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        context_chars: usize,
+        max_context_chars: usize,
+    },
     /// The tool finished. `ok` is the tool's own success flag; an error is
     /// still fed back to the model as content (error-as-reply), never fatal.
     ToolResult {
@@ -993,6 +1003,15 @@ pub(crate) async fn run_loop<M: CodeModel>(
             Ok(Ok(reply)) => {
                 input_tokens += reply.usage.input_tokens;
                 output_tokens += reply.usage.output_tokens;
+                // The round's context metering: cumulative usage plus the
+                // size of the rendered task that just went to the model
+                // (chars — the transcript budget's own unit).
+                let _ = tx.send(CodeRunEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                    context_chars: task.chars().count(),
+                    max_context_chars: limits.transcript_chars,
+                });
                 reply.text
             }
         };
@@ -1949,6 +1968,13 @@ mod tests {
         let events = drain(&mut rx).await;
         assert!(events.iter().any(|e| matches!(e, CodeRunEvent::Answer { .. })));
         assert!(events.iter().any(|e| matches!(e, CodeRunEvent::Round { index: 1, .. })));
+        // Each round reports the context metering (cumulative usage + the
+        // rendered task size against the tier budget).
+        assert!(events.iter().any(|e| matches!(
+            e,
+            CodeRunEvent::Usage { context_chars, max_context_chars, .. }
+                if *context_chars > 0 && *max_context_chars == limits().transcript_chars
+        )));
     }
 
     #[tokio::test]
@@ -1975,7 +2001,20 @@ mod tests {
         // Both the tool-call round and the answering round are tallied.
         assert_eq!(outcome.input_tokens, 320);
         assert_eq!(outcome.output_tokens, 70);
-        let _ = drain(&mut rx).await;
+        let events = drain(&mut rx).await;
+        // One Usage per round, cumulative: 120/30 then 320/70.
+        let usage: Vec<(u64, u64)> = events
+            .iter()
+            .filter_map(|e| match e {
+                CodeRunEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                    ..
+                } => Some((*input_tokens, *output_tokens)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(usage, vec![(120, 30), (320, 70)]);
     }
 
     #[tokio::test]
