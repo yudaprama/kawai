@@ -189,6 +189,45 @@ pub async fn code_revert(user_id: &str, path: &str, remove: bool) -> Result<Code
     }
 }
 
+/// One workspace file path (`code_files`).
+#[cfg(feature = "code")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFileInfo {
+    pub path: String,
+    pub size: Option<u64>,
+}
+
+/// `code_files` payload: capped path list for the composer's @-mention
+/// autocomplete.
+#[cfg(feature = "code")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFileList {
+    pub files: Vec<CodeFileInfo>,
+    pub truncated: bool,
+}
+
+/// `code_files`: gitignore-aware path lookup over the ACTIVE workspace for
+/// the composer's @-autocomplete (`code_tools::glob::list_files` — the
+/// `code_glob` engine, no EditStore involvement). `query` is a literal
+/// fragment; empty lists the top level. Feature `code` — the lookup reads
+/// the coder's workspace, nothing else.
+#[cfg(feature = "code")]
+pub async fn code_files(user_id: &str, query: &str) -> Result<CodeFileList, String> {
+    let root = active_workspace_root(user_id)
+        .await
+        .ok_or_else(|| "no active workspace".to_string())?;
+    let (files, truncated) = code_tools::glob::list_files(std::path::Path::new(&root), query, 30).await?;
+    Ok(CodeFileList {
+        files: files
+            .into_iter()
+            .map(|f| CodeFileInfo { path: f.path, size: f.size })
+            .collect(),
+        truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

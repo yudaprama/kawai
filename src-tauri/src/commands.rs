@@ -3233,6 +3233,19 @@ pub async fn code_recap(
     let user_id = session_user_id(&session)?;
     logic::code_run::recap(&user_id, workspace_root).await
 }
+/// Authenticated RPC: gitignore-aware workspace file paths for the Coding
+/// composer's @-mention autocomplete (`query` is a literal fragment; empty
+/// lists the top level). Tauri only (same deliberate two-wrappers break as
+/// `code_run`).
+#[cfg(feature = "code")]
+#[tauri::command]
+pub async fn code_files(
+    session: State<'_, Session>,
+    query: Option<String>,
+) -> Result<logic::code::CodeFileList, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code::code_files(&user_id, query.as_deref().unwrap_or("")).await
+}
 
 #[tauri::command]
 pub async fn codegraph_is_available() -> bool {

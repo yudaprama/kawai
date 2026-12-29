@@ -1,4 +1,4 @@
-import { useCallback, useEffect, memo, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, memo, useMemo, useRef, useState, type ReactNode } from "react";
 // Static like platform/index.ts: the module resolves everywhere, only the
 // native dialog CALL is gated behind runningInTauri.
 import { open } from "@tauri-apps/plugin-dialog";
@@ -26,6 +26,7 @@ import {
   codeRunOutcome,
   codeRunReducer,
   codeTurnOutcome,
+  formatClock,
   formatTokenCount,
   formatTurnDuration,
   initialCodeRunState,
@@ -38,6 +39,12 @@ import {
   type CodeRunTurn,
   type CodeToolEntry,
 } from "./code-run-state";
+import { codeToolStub } from "./code-tool-stub";
+import { deriveEditPreview } from "./code-edit-preview";
+import { ToolCallPreview } from "./tool-preview";
+import { ComposerSuggest } from "./composer-suggest";
+import type { CodeCommand } from "./composer-commands";
+import { useComposerAutocomplete } from "./use-composer-autocomplete";
 
 /** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
 type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
@@ -60,7 +67,9 @@ type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
  * back to finished work) — the changed-file rail below each turn is the
  * review surface, and every row carries an Undo action (`code_revert`
  * restores the run's pre-image or deletes a created file). One run is in
- * flight per page.
+ * flight per page; Enter while it runs queues the draft (omp's pending
+ * dock slot) and the next run auto-starts on settle — a user stop parks
+ * the queue and leaves the stopped run live.
  */
 
 interface WorkspaceInfo {
@@ -74,6 +83,8 @@ interface WorkspaceList {
 }
 
 /** Running → stopping: one in-flight run per page. */
+/** One queued follow-up: the draft plus its own id (React key + remove target). */
+type QueuedGoal = { id: string; goal: string };
 
 /** A persisted turn plus its page-local id (React key + undo target). */
 type TurnEntry = CodeRunTurn & { id: string };
@@ -166,6 +177,32 @@ export function CodingPage({ active }: { active: boolean }) {
   const runSeqRef = useRef(0);
   const turnsBeforeRunRef = useRef(0);
   const phaseRef = useRef<RunPhase>("idle");
+  // ── queued follow-ups (omp's pendingMessages dock slot) ─────────────────
+  // The composer stays live while a run is in flight: Enter queues the
+  // draft, and the next run starts the moment the current one settles —
+  // except after a user Stop, which parks the queue until the next submit.
+  const [queue, setQueue] = useState<QueuedGoal[]>([]);
+  const queueRef = useRef<QueuedGoal[]>([]);
+  const advanceRef = useRef(true);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const startedAtRef = useRef(0);
+
+  const enqueue = useCallback((goal: string) => {
+    queueRef.current = [...queueRef.current, { goal, id: crypto.randomUUID() }];
+    setQueue(queueRef.current);
+  }, []);
+
+  const removeQueued = useCallback((id: string) => {
+    queueRef.current = queueRef.current.filter((q) => q.id !== id);
+    setQueue(queueRef.current);
+  }, []);
+
+  // Live elapsed clock for the working row; resets on each launch.
+  useEffect(() => {
+    if (phase === "idle") return;
+    const timer = setInterval(() => setElapsedMs(Date.now() - startedAtRef.current), 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
 
   const applyRun = useCallback((action: CodeRunAction) => {
     runRef.current = codeRunReducer(runRef.current, action);
@@ -257,6 +294,9 @@ export function CodingPage({ active }: { active: boolean }) {
     const ctrl = streamCtrl.current;
     if (!ctrl) return;
     stoppingRef.current = true;
+    // A user Stop parks the queue: they halted the agent on purpose, so the
+    // next queued goal must not auto-fire under them.
+    advanceRef.current = false;
     ctrl.cancel();
     setPhaseSync("stopping");
   }, [setPhaseSync]);
@@ -385,6 +425,145 @@ export function CodingPage({ active }: { active: boolean }) {
     [restoring, refreshCheckpoints],
   );
 
+  // ── slash commands + local notes (omp's /commands and dock reports) ─────
+  // The composer's `/` opens these at message start; each runs against ops
+  // the page already has and lands its result as a marker row at the
+  // transcript's end. Notes are page-local chatter — a workspace switch
+  // clears them.
+  const [notes, setNotes] = useState<Array<{ id: string; node: ReactNode }>>([]);
+  const pushNote = useCallback((node: ReactNode) => {
+    setNotes((prev) => [...prev.slice(-3), { id: crypto.randomUUID(), node }]);
+  }, []);
+
+  useEffect(() => {
+    // Referenced so the exhaustive-deps lint accepts the trigger-only dep:
+    // a workspace switch invalidates page-local notes (they reference the
+    // old workspace's ops).
+    void workspacePath;
+    setNotes([]);
+  }, [workspacePath]);
+
+  /** `/undo` — revert the newest turn's changed files (live run first, else
+   *  the last persisted turn). Rows that fail stay in the rail for a manual
+   *  Undo; the note reports the count that came back. */
+  const undoLastTurn = useCallback(async () => {
+    if (phaseRef.current !== "idle") return;
+    const live = runRef.current.changedFiles;
+    const last = turns[turns.length - 1];
+    const files = live.length > 0 ? live : (last?.changedFiles ?? []);
+    const owner = live.length > 0 ? "live" : last?.id;
+    if (files.length === 0 || owner == null) {
+      pushNote(<span className="tr-recap">{t("coding.noteNothingToUndo")}</span>);
+      return;
+    }
+    const done = new Set<string>();
+    for (const file of files) {
+      try {
+        await call("code_revert", { path: file.path, remove: file.created });
+        done.add(file.path);
+      } catch {
+        // Leave the failed row in the rail for a manual Undo.
+      }
+    }
+    if (owner === "live") {
+      runRef.current = {
+        ...runRef.current,
+        changedFiles: runRef.current.changedFiles.filter((f) => !done.has(f.path)),
+      };
+      setRun(runRef.current);
+    } else {
+      setTurns((prev) =>
+        prev.map((entry) =>
+          entry.id === owner ? { ...entry, changedFiles: entry.changedFiles.filter((f) => !done.has(f.path)) } : entry,
+        ),
+      );
+    }
+    pushNote(<span className="tr-recap">{t("coding.noteReverted", { count: done.size })}</span>);
+  }, [pushNote, t, turns]);
+
+  /** `/diff` — the workspace against the newest checkpoint (the op's
+   *  default), patch capped in the note. */
+  const showDiff = useCallback(async () => {
+    try {
+      const diff = await call<{
+        base: string | null;
+        files: Array<{ path: string; status: string }>;
+        patch: string | null;
+        truncated: boolean;
+      }>("code_git_diff", {});
+      if (!diff.patch) {
+        pushNote(<span className="tr-recap">{t("coding.diffClean", { base: diff.base ?? "HEAD" })}</span>);
+        return;
+      }
+      const lines = diff.patch.split("\n");
+      pushNote(
+        <div className="tr-recap space-y-1">
+          <div>{t("coding.diffNote", { base: diff.base ?? "HEAD" })}</div>
+          <pre className="text-muted-foreground max-h-64 overflow-auto font-mono text-[11px] whitespace-pre">
+            {lines.slice(0, 160).join("\n")}
+          </pre>
+          {(diff.truncated || lines.length > 160) && (
+            <div className="text-muted-foreground text-[10px]">{t("coding.diffTruncated")}</div>
+          )}
+        </div>,
+      );
+    } catch (err) {
+      pushNote(<span className="tr-recap">{errText(err)}</span>);
+    }
+  }, [pushNote, t]);
+
+  /** `/recap` — force the idle recap now instead of waiting out the timer. */
+  const forceRecap = useCallback(async () => {
+    if (!workspacePath) return;
+    try {
+      const next = await call<string | null>("code_recap", { workspaceRoot: workspacePath });
+      if (next) setRecap(next);
+      else pushNote(<span className="tr-recap">{t("coding.noteRecapNone")}</span>);
+    } catch (err) {
+      pushNote(<span className="tr-recap">{errText(err)}</span>);
+    }
+  }, [pushNote, t, workspacePath]);
+
+  /** `/help` — list the commands. The names are the fixed registry below. */
+  const showHelp = useCallback(() => {
+    const rows: Array<[string, string]> = [
+      ["undo", t("coding.cmdUndo")],
+      ["diff", t("coding.cmdDiff")],
+      ["recap", t("coding.cmdRecap")],
+      ["help", t("coding.cmdHelp")],
+    ];
+    pushNote(
+      <div className="tr-recap space-y-0.5">
+        <div className="text-foreground font-medium">{t("coding.cmdsTitle")}</div>
+        {rows.map(([name, description]) => (
+          <div key={name}>
+            <span className="text-primary font-mono">/{name}</span>{" "}
+            <span className="text-muted-foreground">{description}</span>
+          </div>
+        ))}
+      </div>,
+    );
+  }, [pushNote, t]);
+
+  const commands = useMemo<CodeCommand[]>(
+    () => [
+      { name: "undo", description: t("coding.cmdUndo"), run: () => void undoLastTurn() },
+      { name: "diff", description: t("coding.cmdDiff"), run: () => void showDiff() },
+      { name: "recap", description: t("coding.cmdRecap"), run: () => void forceRecap() },
+      { name: "help", description: t("coding.cmdHelp"), run: showHelp },
+    ],
+    [forceRecap, showDiff, showHelp, t, undoLastTurn],
+  );
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const ac = useComposerAutocomplete({
+    commands,
+    enabled: hasWorkspace,
+    setValue: setInput,
+    textareaRef,
+    value: input,
+  });
+
   // ── transcript rows (omp transcript model) ──────────────────────────────
   // Every surface folds into ordered rows — persisted turns first (oldest
   // history), then the live run. TranscriptList owns tail-follow + windowing;
@@ -414,13 +593,21 @@ export function CodingPage({ active }: { active: boolean }) {
     return map;
   }, [turns]);
 
+  // The newest streaming call preview, destructured so the rows memo can
+  // list it as one stable dep (the reducer replaces the object per event).
+  const preview = run.preview;
   const rows = useMemo<TranscriptRow[]>(() => {
     const out: TranscriptRow[] = [];
     for (const turn of turns) {
       out.push({ content: turn.goal, id: `${turn.id}:goal`, kind: "user" });
       for (let i = 0; i < turn.tools.length; i++) {
         const entry = persistedTools.get(`${turn.id}:t${i}`);
-        if (entry) out.push({ content: <CodeToolCard entry={entry} />, id: entry.id, kind: "tool" });
+        if (entry)
+          out.push({
+            content: <CodeToolCard entry={entry} previewLabel={t("coding.previewing")} />,
+            id: entry.id,
+            kind: "tool",
+          });
       }
       if (turn.changedFiles.length > 0) {
         out.push({
@@ -473,10 +660,24 @@ export function CodingPage({ active }: { active: boolean }) {
       });
     }
     for (const entry of run.tools) {
-      out.push({ content: <CodeToolCard entry={entry} />, id: `live:t${entry.id}`, kind: "tool" });
+      out.push({
+        content: <CodeToolCard entry={entry} previewLabel={t("coding.previewing")} />,
+        id: `live:t${entry.id}`,
+        kind: "tool",
+      });
     }
     if (run.streamText)
       out.push({ content: <AnswerWithReport text={run.streamText} />, id: "live:prose", kind: "assistant" });
+    // The streaming call preview (omp parity): a completed fence parsed
+    // while the model was still typing — the pending edit, before dispatch.
+    // Cleared by the real toolCall, so the running card takes over 1:1.
+    if (preview) {
+      out.push({
+        content: <ToolCallPreview args={preview.args} previewLabel={t("coding.previewing")} tool={preview.tool} />,
+        id: "live:preview",
+        kind: "tool",
+      });
+    }
     if (run.changedFiles.length > 0) {
       out.push({
         content: (
@@ -523,13 +724,16 @@ export function CodingPage({ active }: { active: boolean }) {
         kind: "marker",
       });
     }
+    for (const note of notes) out.push({ content: note.node, id: note.id, kind: "marker" });
     return out;
   }, [
     currentGoal,
+    notes,
     outcome,
     persistedTools,
     recap,
     run.answer,
+    preview,
     run.changedFiles,
     run.compactions,
     run.streamText,
@@ -557,37 +761,69 @@ export function CodingPage({ active }: { active: boolean }) {
     .filter(Boolean)
     .join(" · ");
 
+  /** Launch one run for `goal` — the shared body of a composer submit and a
+   *  queued follow-up auto-start. */
+  const startRun = useCallback(
+    (goal: string) => {
+      if (!hasWorkspace || phaseRef.current !== "idle") return;
+      setOutcome(null);
+      setRecap(null);
+      setUndoError(null);
+      stoppingRef.current = false;
+      advanceRef.current = true;
+      turnsBeforeRunRef.current = turns.length;
+      runSeqRef.current += 1;
+      setCurrentGoal(goal);
+      runRef.current = initialCodeRunState();
+      setRun(runRef.current);
+      startedAtRef.current = Date.now();
+      setElapsedMs(0);
+      setPhaseSync("running");
+      // A new run opens at its tail (omp re-arms on connect).
+      scroll.jumpToTail();
+      const streamId = crypto.randomUUID();
+      streamCtrl.current = streamOperation<CodeRunEvent>(
+        "code_run",
+        { goal, streamId, runId: runIdRef.current ?? undefined },
+        {
+          onEvent: (event) => applyRun(event),
+          onDone: finishRun,
+          onError: (err) => {
+            applyRun({ type: "error", message: err.message });
+            finishRun();
+          },
+        },
+        streamId,
+      );
+    },
+    [applyRun, finishRun, hasWorkspace, scroll.jumpToTail, setPhaseSync, turns.length],
+  );
+
   const submit = useCallback(() => {
     const goal = input.trim();
-    if (!goal || phaseRef.current !== "idle" || !hasWorkspace) return;
+    if (!goal || !hasWorkspace) return;
     setInput("");
-    setOutcome(null);
-    setRecap(null);
-    setUndoError(null);
-    stoppingRef.current = false;
-    turnsBeforeRunRef.current = turns.length;
-    runSeqRef.current += 1;
-    setCurrentGoal(goal);
-    runRef.current = initialCodeRunState();
-    setRun(runRef.current);
-    setPhaseSync("running");
-    // A new run opens at its tail (omp re-arms on connect).
-    scroll.jumpToTail();
-    const streamId = crypto.randomUUID();
-    streamCtrl.current = streamOperation<CodeRunEvent>(
-      "code_run",
-      { goal, streamId, runId: runIdRef.current ?? undefined },
-      {
-        onEvent: (event) => applyRun(event),
-        onDone: finishRun,
-        onError: (err) => {
-          applyRun({ type: "error", message: err.message });
-          finishRun();
-        },
-      },
-      streamId,
-    );
-  }, [applyRun, finishRun, hasWorkspace, input, scroll.jumpToTail, setPhaseSync, turns.length]);
+    // omp keeps the composer live while the agent works: Enter queues the
+    // draft; the queue replays when this run settles.
+    if (phaseRef.current !== "idle") {
+      enqueue(goal);
+      return;
+    }
+    startRun(goal);
+  }, [enqueue, hasWorkspace, input, startRun]);
+
+  // Settled (not user-stopped) runs replay the queue: fire the head once per
+  // settle. `phase` flips back to running synchronously (phaseRef inside
+  // startRun), so a re-render mid-dequeue cannot double-launch.
+  const queueLength = queue.length;
+  useEffect(() => {
+    if (phase !== "idle" || queueLength === 0 || !hasWorkspace || !advanceRef.current) return;
+    const next = queueRef.current[0];
+    if (next == null) return;
+    queueRef.current = queueRef.current.slice(1);
+    setQueue(queueRef.current);
+    startRun(next.goal);
+  }, [hasWorkspace, phase, queueLength, startRun]);
 
   // ── render ───────────────────────────────────────────────────────────────
 
@@ -726,9 +962,13 @@ export function CodingPage({ active }: { active: boolean }) {
             </button>
             <span className="flex items-center gap-1.5">
               {busy && (
-                <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                <span className="text-muted-foreground flex items-center gap-1.5 font-mono text-xs">
                   <Icon className="size-3.5 animate-spin" name="loader-circle" />
                   {t("coding.running")}
+                  <span>{formatClock(elapsedMs)}</span>
+                  {run.maxRounds != null && run.round > 0 && (
+                    <span>{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
+                  )}
                 </span>
               )}
               <Button
@@ -774,18 +1014,51 @@ export function CodingPage({ active }: { active: boolean }) {
               </span>
             </div>
           )}
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
+          {queue.length > 0 && (
+            <div className="mx-auto mb-1.5 max-w-3xl">
+              <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+                {t("coding.queued")} · {queue.length}
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {queue.map((q) => (
+                  <li className="flex items-center gap-2" key={q.id}>
+                    <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{q.goal}</span>
+                    <Button
+                      aria-label={t("coding.removeQueued")}
+                      className="text-muted-foreground hover:text-foreground h-6 shrink-0 px-1.5"
+                      onClick={() => removeQueued(q.id)}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <Icon className="size-3" name="x" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="relative mx-auto flex max-w-3xl items-end gap-2">
+            {ac.open && (
+              <ComposerSuggest
+                emptyLabel={t("coding.noFiles")}
+                items={ac.items}
+                onPick={ac.pick}
+                selected={ac.selected}
+              />
+            )}
             <Textarea
               className="min-h-9 flex-1 resize-none"
-              disabled={busy}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
               onKeyDown={(e) => {
+                if (ac.handleKeyDown(e)) return;
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   void submit();
                 }
               }}
+              onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
               placeholder={t("coding.composerPlaceholder")}
+              ref={textareaRef}
               rows={1}
               value={input}
             />
@@ -858,23 +1131,38 @@ function AnswerWithReport({ text }: { text: string }) {
 
 /** One tool round on the omp-borrowed card chrome: derived summary +
  *  elapsed chip in the header, raw fence args and the registry report
- *  (`renderStepReport`) in the body. A card that mounted running opens when
- *  it settles; persisted (already-settled) cards render expanded. Memoized
+ *  (`renderStepReport`) in the body. Settled cards collapse to head +
+ *  result stub — the omp presenter model (head = call summary, stub =
+ *  envelope headline fact) — and only failures open by default. Memoized
  *  on the entry identity: a streaming token re-render skips every settled
  *  card in the window. */
-const CodeToolCard = memo(function CodeToolCard({ entry }: { entry: CodeToolEntry }) {
+const CodeToolCard = memo(function CodeToolCard({
+  entry,
+  previewLabel,
+}: {
+  entry: CodeToolEntry;
+  previewLabel: string;
+}) {
   return (
     <ToolCard
       argsText={entry.args}
-      defaultOpen={entry.state !== "running"}
+      defaultOpen={entry.state === "failed"}
       error={entry.state === "failed"}
       hasResult={entry.state !== "running"}
       intent={entry.intent}
       meta={entry.elapsedMs != null ? <Badge>{`${entry.elapsedMs} ms`}</Badge> : undefined}
       name={entry.tool}
       running={entry.state === "running"}
+      stub={codeToolStub(entry.tool, entry.output)}
     >
-      {entry.output ? renderStepReport(entry.tool, entry.output) : null}
+      {/* omp's presenter model while the tool runs: the call IS the
+       * preview — write-ish tools show their args-derived diff until the
+       * result replaces it with the real report. */}
+      {entry.state === "running" && deriveEditPreview(entry.tool, entry.args) != null ? (
+        <ToolCallPreview args={entry.args} previewLabel={previewLabel} tool={entry.tool} />
+      ) : entry.output ? (
+        renderStepReport(entry.tool, entry.output)
+      ) : null}
       {entry.output ? <ReportAiButton excerpt={entry.output} /> : null}
     </ToolCard>
   );

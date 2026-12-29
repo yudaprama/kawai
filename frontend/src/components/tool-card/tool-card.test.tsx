@@ -24,6 +24,24 @@ describe("ToolCard", () => {
     expect(html).not.toContain("body");
   });
 
+  it("renders the result stub under a collapsed head, never under an open one", () => {
+    const collapsed = render(
+      <ToolCard hasResult name="code_grep" stub="12 matches · 3 files">
+        body
+      </ToolCard>,
+    );
+    expect(collapsed).toContain("tv-stub");
+    expect(collapsed).toContain("12 matches · 3 files");
+    expect(collapsed).not.toContain("tv-body");
+    const open = render(
+      <ToolCard defaultOpen hasResult name="code_grep" stub="12 matches · 3 files">
+        body
+      </ToolCard>,
+    );
+    expect(open).toContain("tv-body");
+    expect(open).not.toContain("tv-stub");
+  });
+
   it("titles the header with the intent and opens the body on demand", () => {
     const html = render(
       <ToolCard defaultOpen intent="read the config" name="code_read">

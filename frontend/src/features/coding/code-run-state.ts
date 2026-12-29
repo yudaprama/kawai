@@ -15,6 +15,7 @@ export type CodeRunEvent =
   | { type: "started"; goal: string; maxRounds: number; tier: string }
   | { type: "round"; index: number; maxRounds: number }
   | { type: "textDelta"; text: string }
+  | { type: "toolPreview"; index: number; tool: string; args: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; id: string; tool: string; args: string; intent?: string | null }
   | { type: "toolResult"; id: string; tool: string; ok: boolean; elapsedMs: number; output: string }
@@ -81,6 +82,11 @@ export interface CodeRunState {
   compactions: number;
   summary: CodeRunSummary | null;
   error: string | null;
+  /** Streaming call preview (omp parity): the newest completed ```tool
+   *  fence parsed while the model was still typing — a pending edit card
+   *  fills the generation dead air. Cleared the moment the real `toolCall`
+   *  (full args, post-parse) takes over, or the round ends. */
+  preview: { tool: string; args: string } | null;
 }
 
 export function initialCodeRunState(): CodeRunState {
@@ -98,6 +104,7 @@ export function initialCodeRunState(): CodeRunState {
     compactions: 0,
     summary: null,
     error: null,
+    preview: null,
   };
 }
 
@@ -113,7 +120,18 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
     case "round":
       // A new model call started — its stream replaces any prior one, and
       // the prior round's reasoning preview goes with it.
-      return { ...state, round: action.index, maxRounds: action.maxRounds, streamText: "", thinking: "" };
+      return {
+        ...state,
+        round: action.index,
+        maxRounds: action.maxRounds,
+        streamText: "",
+        thinking: "",
+        preview: null,
+      };
+    case "toolPreview":
+      // Streaming preview while the fence types — last completed fence
+      // wins; the real toolCall clears it.
+      return { ...state, preview: { tool: action.tool, args: action.args } };
     case "thinking":
       // Replace, never append — the backend carries the full retained tail.
       return { ...state, thinking: action.text };
@@ -137,7 +155,7 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
       } else {
         tools.push(entry);
       }
-      return { ...state, tools, streamText: "" };
+      return { ...state, tools, streamText: "", preview: null };
     }
     case "toolResult": {
       const idx = state.tools.findIndex((t) => t.id === action.id);
@@ -161,7 +179,7 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
       return { ...state, tools, changedFiles: appendChangedFiles(state.changedFiles, action.output) };
     }
     case "answer":
-      return { ...state, answer: action.text, streamText: "" };
+      return { ...state, answer: action.text, streamText: "", preview: null };
     case "compacted":
       return { ...state, compactions: state.compactions + 1 };
     case "finished":
@@ -271,6 +289,17 @@ export function formatTurnDuration(ms: number): string {
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${m}m ${String(s).padStart(2, "0")}s`;
+}
+
+/** Live elapsed clock (`01:23`, `1:02:33`) for the composer's working row. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 /** The settled outcome of a PERSISTED turn, derived the same way the live

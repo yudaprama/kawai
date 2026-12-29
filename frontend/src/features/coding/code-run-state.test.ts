@@ -3,6 +3,7 @@ import {
   codeRunReducer,
   codeRunOutcome,
   codeTurnOutcome,
+  formatClock,
   formatTokenCount,
   formatTurnDuration,
   initialCodeRunState,
@@ -298,6 +299,40 @@ describe("turn stats formatting", () => {
     expect(formatTurnDuration(520)).toBe("520ms");
     expect(formatTurnDuration(14_900)).toBe("14.9s");
     expect(formatTurnDuration(64_000)).toBe("1m 04s");
+  });
+});
+
+describe("streaming call preview", () => {
+  it("holds the newest preview, clears on toolCall, round, and answer", () => {
+    const base: CodeRunAction[] = [
+      { type: "started", goal: "g", maxRounds: 4, tier: "device" },
+      { type: "round", index: 1, maxRounds: 4 },
+      { type: "toolPreview", index: 0, tool: "code_edit", args: '{"path":"a.ts"}' },
+    ];
+    expect(fold(base).preview).toEqual({ tool: "code_edit", args: '{"path":"a.ts"}' });
+    // A later fence replaces the held one.
+    expect(fold([...base, { type: "toolPreview", index: 1, tool: "code_write", args: "{}" }]).preview?.tool).toBe(
+      "code_write",
+    );
+    // The real dispatch clears it and opens the card.
+    const dispatched = fold([
+      ...base,
+      { type: "toolPreview", index: 1, tool: "code_write", args: "{}" },
+      { type: "toolCall", id: "call-1", tool: "code_write", args: "{}" },
+    ]);
+    expect(dispatched.preview).toBeNull();
+    expect(dispatched.tools).toHaveLength(1);
+    // A new round or the answer clears it too.
+    expect(fold([...base, { type: "round", index: 2, maxRounds: 4 }]).preview).toBeNull();
+    expect(fold([...base, { type: "answer", text: "done" }]).preview).toBeNull();
+  });
+});
+
+describe("formatClock", () => {
+  it("renders mm:ss, zero-padded, and h:mm:ss past the hour", () => {
+    expect(formatClock(0)).toBe("00:00");
+    expect(formatClock(83_400)).toBe("01:23");
+    expect(formatClock(3_753_000)).toBe("1:02:33");
   });
 });
 

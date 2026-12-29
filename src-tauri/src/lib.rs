@@ -351,6 +351,8 @@ pub fn run() {
         commands::code_get_latest_run,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_recap,
+        #[cfg(feature = "code")]
+        commands::code_files,
         #[cfg(feature = "computer")]
         commands::computer_status,
         #[cfg(feature = "computer")]

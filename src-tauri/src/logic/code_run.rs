@@ -184,6 +184,17 @@ pub enum CodeRunEvent {
     /// everything from the ```tool marker on is suppressed (the reply is a
     /// call, not prose). The final `answer` event stays authoritative.
     TextDelta { text: String },
+    /// A completed ```tool fence became parseable WHILE the model was still
+    /// generating (omp's streaming call preview — the device tier spends
+    /// seconds typing a call, and this fills that dead air with the pending
+    /// edit). One event per completed fence, in reply order; the real
+    /// `toolCall` (full args, post-parse) supersedes it. Preview-only: the
+    /// run never dispatches from this event.
+    ToolPreview {
+        index: usize,
+        tool: String,
+        args: String,
+    },
     /// Provider reasoning preview (cloud tier) — a trailing slice capped at
     /// ~16,000 chars with REPLACE semantics: each event carries the full
     /// retained tail, throttled to at most one per 800 ms plus a final
@@ -598,6 +609,61 @@ fn compaction_span(steps: &[StepRecord], goal: &str, limits: &LoopLimits) -> Opt
     Some(steps.len() - KEEP_FULL_STEPS)
 }
 
+/// Scan `text` from byte offset `scan` for COMPLETED ```tool fences and
+/// return `(resume offset, inside an open fence, bodies so far)` — the
+/// bodies of every fence completing at or after `scan`, in order. An
+/// unterminated trailing fence is not reported; `inside` says the resume
+/// point sits INSIDE it, so the next delta's call (with the same offset)
+/// looks for its closer instead of a new opener — a fence completed across
+/// deltas is caught then. Opener semantics mirror the parser (ASCII
+/// case-insensitive ```tool); the closer is the first literal ```.
+fn scan_fences(text: &str, scan: usize, inside: bool) -> (usize, bool, Vec<String>) {
+    let bytes = text.as_bytes();
+    let mut bodies = Vec::new();
+    let mut cursor = scan.min(text.len());
+    // True when `cursor` sits inside a fence whose closer has not arrived
+    // yet — the caller resumes with the previous call's flag.
+    let mut inside = inside;
+    loop {
+        if !inside {
+            let mut i = cursor;
+            let mut opener = None;
+            while i + 7 <= bytes.len() {
+                if &bytes[i..i + 3] == b"```" && bytes[i + 3..i + 7].eq_ignore_ascii_case(b"tool") {
+                    opener = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            let Some(start) = opener else {
+                return (cursor, false, bodies);
+            };
+            cursor = start + 7;
+            inside = true;
+        }
+        let Some(end_rel) = text[cursor..].find("```") else {
+            // Fence still open — resume at the body head next time.
+            return (cursor, true, bodies);
+        };
+        bodies.push(text[cursor..cursor + end_rel].trim().to_string());
+        cursor += end_rel + 3;
+        inside = false;
+    }
+}
+
+/// Tolerant parse of one fence body into `(tool, args JSON text)` for the
+/// streaming preview — mirrors the parser's tolerance (an info-string line
+/// before the JSON is dropped) but stays silent on anything unparsable or
+/// without a `tool` name: a half-typed body that later completes will have
+/// been scanned as one fence only after its closer arrives, and a malformed
+/// one is the repair round's business, not the preview's.
+fn preview_call(body: &str) -> Option<(String, String)> {
+    let json_from = body.find('{')?;
+    let value: serde_json::Value = serde_json::from_str(body[json_from..].trim()).ok()?;
+    let tool = value.get("tool")?.as_str()?.to_string();
+    Some((tool, value.to_string()))
+}
+
 /// Run the compaction summarizer over `fold` steps and return the digest
 /// text. Falls back to the loop's elision on any failure (timeout, model
 /// error, empty reply) — the caller leaves the steps untouched then.
@@ -841,10 +907,32 @@ pub(crate) async fn run_loop<M: CodeModel>(
         // back everything from the ```tool marker on (a Mutex so the closure
         // stays Sync across the await).
         let filter = Mutex::new(ProseDeltaFilter::new());
+        // Streaming call preview (omp parity): the fence body streams in
+        // token by token, so scan the accumulated reply for COMPLETED
+        // ```tool fences and emit one ToolPreview per new one. `(scan
+        // offset, inside an open fence, fences emitted)` — resuming at the
+        // scan offset keeps the per-delta cost proportional to the new bytes.
+        let preview_state = Mutex::new((String::new(), 0usize, false, 0usize));
         let on_delta = |delta: &str| {
             if let Some(text) = filter.lock().unwrap().push(delta) {
                 let _ = tx.send(CodeRunEvent::TextDelta { text });
             }
+            let (buf, scan, inside, done) = &mut *preview_state.lock().unwrap();
+            buf.push_str(delta);
+            let (next, still_inside, bodies) = scan_fences(buf, *scan, *inside);
+            for body in bodies {
+                let Some((tool, args)) = preview_call(&body) else {
+                    continue;
+                };
+                let _ = tx.send(CodeRunEvent::ToolPreview {
+                    index: *done,
+                    tool,
+                    args: cap_text(&args, EVENT_OUTPUT_CHARS),
+                });
+                *done += 1;
+            }
+            *scan = next;
+            *inside = still_inside;
         };
         let on_delta = &on_delta as &(dyn Fn(&str) + Send + Sync);
         // The round's reasoning preview: the shared tail doubles as the
@@ -1631,6 +1719,56 @@ mod tests {
                 })
             })
         }
+    }
+
+    #[test]
+    fn scan_fences_finds_completed_spans_and_resumes() {
+        let full = "```tool\n{\"tool\":\"code_write\",\"path\":\"a.rs\",\"content\":\"x\"}\n```\nafter\n```tool\n{\"tool\":\"code_read\",\"path\":\"b.rs\"}\n```";
+        let (scan, inside, bodies) = scan_fences(full, 0, false);
+        assert!(!inside);
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        // One pass consumes BOTH fences — the resume point sits past the
+        // last closer.
+        assert_eq!(scan, full.len());
+
+        // Resuming at the returned offset finds nothing new.
+        let (_, inside, again) = scan_fences(full, scan, inside);
+        assert!(!inside);
+        assert!(again.is_empty());
+
+        // An unterminated trailing fence is not reported, but the resume
+        // point carries the in-fence flag — completion across deltas is
+        // caught then (the same offset, now inside).
+        let growing = "```tool\n{\"tool\":\"code_edit\"";
+        let (scan, inside, bodies) = scan_fences(growing, 0, false);
+        assert!(bodies.is_empty());
+        assert!(inside);
+        // The closure accumulates ONE buffer and resumes scan+inside into
+        // it — the closer completing across deltas is found that way.
+        let mut buf = growing.to_string();
+        buf.push_str("}\n```");
+        let (next, inside, bodies) = scan_fences(&buf, scan, inside);
+        assert_eq!(bodies.len(), 1);
+        assert!(!inside);
+        assert_eq!(next, buf.len());
+    }
+
+    #[test]
+    fn scan_fences_is_opener_insensitive_and_skips_prose_fences() {
+        let mixed = "```TOOL\n{\"tool\":\"code_read\",\"path\":\"a\"}\n```\n```rust\nfn x() {}\n```\nplain ``` not a call";
+        let (_, inside, bodies) = scan_fences(mixed, 0, false);
+        assert!(!inside);
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+    }
+
+    #[test]
+    fn preview_call_tolerates_info_string_and_rejects_garbage() {
+        let (tool, args) = preview_call("json\n{\"tool\":\"code_edit\",\"path\":\"a.rs\"}").expect("info string");
+        assert_eq!(tool, "code_edit");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&args).unwrap()["path"], "a.rs");
+        assert!(preview_call("{\"tool\":\"code_edit\"").is_none(), "unterminated JSON");
+        assert!(preview_call("{\"path\":\"a.rs\"}").is_none(), "no tool name");
+        assert!(preview_call("a bare name").is_none());
     }
 
     fn fence(tool: &str, args: serde_json::Value) -> String {

@@ -4,7 +4,7 @@
  *  registries (`renderStepReport` / `renderToolOutput`) — this module is
  *  chrome only, per PLAN-omp-webui.md.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { PathText } from "./primitives";
 import { summarizeToolArgs } from "./tool-summary";
 import { argsDigest, parseArgsText, partialTail } from "./util";
@@ -33,6 +33,8 @@ export interface ToolCardProps {
   intent?: string;
   /** Streaming partial output tail while running (tail-capped 2048). */
   partial?: string;
+  /** Result headline under the collapsed head — the omp `⎿` line. */
+  stub?: string | null;
   defaultOpen?: boolean;
   className?: string;
   /** Body content — the registry view (`renderStepReport` output). */
@@ -108,22 +110,16 @@ export function ToolCard({
   hasResult,
   intent,
   partial,
+  stub,
   defaultOpen,
   className,
   children,
 }: ToolCardProps): ReactNode {
+  // Collapse is the omp presenter model: the head carries the call summary,
+  // the stub carries the result headline, the body opens on demand. Failed
+  // cards default open (caller's defaultOpen) so an error is never hidden
+  // behind a click.
   const [open, setOpen] = useState(defaultOpen ?? false);
-  // A card that mounted running reveals its report the moment the result
-  // lands — the user watched the tool run; hiding the outcome behind a
-  // collapsed header reads as a broken stream. Already-settled cards honor
-  // defaultOpen instead (persisted history renders expanded).
-  const wasRunning = useRef(running === true);
-  useEffect(() => {
-    if (wasRunning.current && running === false) {
-      wasRunning.current = false;
-      setOpen(true);
-    }
-  }, [running]);
 
   const status = statusOf(running, error, hasResult);
   const intentLabel = intent?.trim() || undefined;
@@ -151,6 +147,14 @@ export function ToolCard({
         </span>
         <span aria-hidden="true" className="tv-chev" />
       </button>
+      {!open && stub && (
+        <div className="tv-stub">
+          <span aria-hidden="true" className="tv-stub-mark">
+            ⎿
+          </span>
+          <span className="tv-stub-text">{stub}</span>
+        </div>
+      )}
       {open && (
         <div className="tv-body">
           {argsLine && (
