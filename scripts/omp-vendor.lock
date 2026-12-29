@@ -1,20 +1,36 @@
-# Pinned upstream commit for the vendored oh-my-pi crates
-# (crates/vendor/omp-{edit,xfs,ast,vfs,diff}, consumed by
-# crates/toolsets/code-tools).
+# Pinned upstream commits for the vendored crates consumed by
+# crates/toolsets/code-tools (the builtin.coder engines, the in-process
+# shell, the pure-Rust web reader, and the diff primitives they render with).
 #
-# OMP_REF is the identity we pin and OMP_SHA is the commit it must resolve to.
-# Both are a SHA, never a tag: upstream re-cuts releases (v19.4.9 was force-
-# moved to a new commit 31 minutes after it was first pushed), so a tag name
-# is not a stable identity — `scripts/omp-drift.sh` flags a moved tag and
-# `scripts/omp-resync.sh --ref <tag>` records the SHA it resolved at copy time.
-# OMP_TAG is the human label the pin corresponds to.
+# TWO sources, one vendor tree:
+#
+#   OMP_*   oh-my-pi (github.com/can1357/oh-my-pi) — the omp-* engine crates.
+#   TERN_*  stencil-hq/tern — lib/{diff,hash,encoding,filetype,xml}, vendored
+#           as omp-stencil-*. oh-my-pi ≥ 19.8.15 deleted its crates/diff in
+#           favour of stencil-diff (an external tern crate); kawai vendors
+#           the whole tern closure directly (its own branch=main deps are
+#           not reproducible).
+#
+# Each entry is a SHA, never a tag: upstreams re-cut releases (oh-my-pi's
+# v19.4.9 was force-moved to a new commit 31 minutes after it was first
+# pushed), so a tag name is not a stable identity — `scripts/omp-drift.sh`
+# flags a moved tag and `scripts/omp-resync.sh --ref <tag>` (or `--tern-ref`)
+# records the SHA it resolved at copy time.
 #
 # Consumers:
 #   scripts/omp-resync.sh --check        is the vendor tree reproducible?
-#   scripts/omp-resync.sh --ref <tag>    move the pin, copy + patch
+#   scripts/omp-resync.sh --ref <tag>    move the oh-my-pi pin, copy + patch
+#   scripts/omp-resync.sh --tern-ref <sha>  move the tern pin, copy + patch
 #   scripts/omp-resync.sh --emit-patches after fixing a patch by hand
-#   scripts/omp-drift.sh                 is upstream ahead of us?
+#   scripts/omp-drift.sh                 is oh-my-pi ahead of us?
 OMP_REPO="https://github.com/can1357/oh-my-pi.git"
-OMP_TAG="v19.8.14"
-OMP_REF="b5d5c0788df0edc83b960a1765eae2158de9b53e"
-OMP_SHA="b5d5c0788df0edc83b960a1765eae2158de9b53e"
+OMP_TAG="v19.8.16"
+OMP_REF="83588ff44170f7d425c20e3d09a708fb8ee18a76"
+OMP_SHA="83588ff44170f7d425c20e3d09a708fb8ee18a76"
+
+TERN_REPO="https://github.com/stencil-hq/tern.git"
+TERN_TAG="13af02eae3032e7a8e4fc8a018760a189957ecbb"
+# The SHA oh-my-pi's own Cargo.lock resolved at v19.8.16 — what upstream
+# itself tested its stencil-diff consumers against.
+TERN_REF="13af02eae3032e7a8e4fc8a018760a189957ecbb"
+TERN_SHA="13af02eae3032e7a8e4fc8a018760a189957ecbb"

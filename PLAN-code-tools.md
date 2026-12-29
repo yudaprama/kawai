@@ -46,7 +46,7 @@ komentar `kawai vendor diff` yang menjelaskan alasan tiap perubahan:
 |---|---|---|
 | `vendor/xutf` | **Shim** (bukan copy): API subset `xutf` upstream yang nightly-only (`portable_simd`) — find/lines/UnitSet/width/Ucd/`Text` boundary helpers/NFC, stable Rust | Dipasang lewat `[patch.crates-io]` di **kedua** workspace (crates/ + src-tauri/) sehingga baris `use xutf::…` crate vendor tetap identik upstream |
 | `vendor/omp-vfs` | Async FS + helper path | 1 patch stable (`from_utf8_lossy` non-unix) |
-| `vendor/omp-diff` | Primitive diff jsdiff-compatible | — |
+| `vendor/omp-stencil-{diff,hash,encoding,filetype,xml}` | Closure crate tern `stencil-hq/tern` (Myers diff + encoding + filetype), menggantikan `omp-diff` yang dihapus upstream ≥ 19.8.15 | — (pin SHA tersendiri di lock; `--tern-ref`) |
 | `vendor/omp-xfs` | Walker ignore-aware, grep engine (dialect agent), glob, watch | 6 patch; `pcre2` jadi **cargo feature** (default on); Android drop feature → pure-Rust `grep-regex` (kehilangan lookaround/backreference) |
 | `vendor/omp-ast` | ast-grep + 17 grammar tree-sitter linked | `wasm` feature OFF default (tanpa wasmtime/cmake; grammar di luar set linked → `GrammarError::Invalid`) |
 | `vendor/omp-edit` | Engine edit 5 mode (replace/hashline/patch/apply_patch/sloppy), streaming preview, snapshot, path_policy, prompt `.md` per mode | 2 patch stable (`NumBuffer`, `transcoded_len`); sibling → path vendor; error string sengaja byte-identical upstream (model-trained) |
@@ -68,7 +68,7 @@ opt-level` di `crates/Cargo.toml` — tes walk upstream menuntut walk 300–400
 level dalam stack 256 KiB; frame debug tanpa opt overflow (resep yang sama
 untuk `omp-shell` di workspace upstream).
 
-Gate suite vendor: `cargo test -p omp-diff -p omp-vfs -p omp-xfs -p omp-ast
+Gate suite vendor: `cargo test -p omp-stencil-diff -p omp-vfs -p omp-xfs -p omp-ast
 -p omp-edit -p omp-iso -p omp-builtins -p omp-shell -p omp-web` — suite upstream
 tiap crate (+ semua suite integrasi patch/apply_patch/parity); gate `cargo
 check -p omp-xfs --no-default-features` (bentuk Android) dan cek silang windows
