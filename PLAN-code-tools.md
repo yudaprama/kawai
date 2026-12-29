@@ -402,8 +402,12 @@ ada hasil tool, sementara `code_edit` butuh hasil round sebelumnya:
   `StreamingScriptedModel`; `kawai-agent` 30 tes mematok `parse_tool_calls`;
   frontend `code-run-state.test.ts` mematok reducer + outcome + turn.
 
-## Fase 3 (parked)
+## Fase 3 (done)
 
-Persistent shell sessions (`omp-shell` session/state lintas panggilan) +
-Windows tanpa WSL — `code_shell` sudah mengirim bash embedded in-process
-satu-shot; yang diparkir hanyalah sesi persisten dan dukungan Windows native.
+Persistent shell sessions + Windows native — keduanya tercapai:
+`code_shell` menjaga SATU sesi omp-shell persisten per workspace (registry
+process-lifetime keyed by root; export/`cd` membawa lintas panggilan; kill
+timeout menyisakan sesi), dan Windows menjalankan semuanya native tanpa
+WSL — `windows-smoke.yml` mengompilasi engine dengan MSVC dan menjalankan
+suite integrasi `#[cfg(windows)]` (builtins, spawn eksternal + pipeline,
+sesi persisten, kill-spares-session).
