@@ -497,6 +497,32 @@ export function CodingPage({ active }: { active: boolean }) {
     void workspacePath;
     setNotes([]);
   }, [workspacePath]);
+  /** omp's resume: arm the composer to CONTINUE the viewed run — the next
+   *  submit reuses its run id, so the backend replays its turns as
+   *  PREVIOUS TURNS context. Purely frontend: `code_run` already takes a
+   *  run id and the refresh-adopt gate compares against the turn count we
+   *  arm here. */
+  const continueRun = useCallback(() => {
+    if (viewing == null || phaseRef.current !== "idle") return;
+    runIdRef.current = viewing.runId;
+    turnsBeforeRunRef.current = viewTurns.length;
+    exitView();
+    pushNote(<span className="tr-recap">{t("coding.noteContinuing", { goal: viewing.goal })}</span>);
+  }, [exitView, pushNote, t, viewTurns.length, viewing]);
+
+  /** `/checkpoint` — commit a manual checkpoint on the chain now (label =
+   *  the newest goal), then refresh the strip. */
+  const makeCheckpoint = useCallback(async () => {
+    if (phaseRef.current !== "idle" || !workspacePath) return;
+    const label = turns.at(-1)?.goal ?? "manual checkpoint";
+    try {
+      const cp = await call<{ id: string }>("code_git_commit", { message: label });
+      await refreshCheckpoints();
+      pushNote(<span className="tr-recap">{t("coding.noteCheckpoint", { id: cp.id.slice(0, 10) })}</span>);
+    } catch (err) {
+      pushNote(<span className="tr-recap">{errText(err)}</span>);
+    }
+  }, [pushNote, refreshCheckpoints, t, turns, workspacePath]);
 
   /** `/undo` — revert the newest turn's changed files (live run first, else
    *  the last persisted turn). Rows that fail stay in the rail for a manual
@@ -585,6 +611,7 @@ export function CodingPage({ active }: { active: boolean }) {
       ["undo", t("coding.cmdUndo")],
       ["diff", t("coding.cmdDiff")],
       ["recap", t("coding.cmdRecap")],
+      ["checkpoint", t("coding.cmdCheckpoint")],
       ["help", t("coding.cmdHelp")],
     ];
     pushNote(
@@ -605,9 +632,10 @@ export function CodingPage({ active }: { active: boolean }) {
       { name: "undo", description: t("coding.cmdUndo"), run: () => void undoLastTurn() },
       { name: "diff", description: t("coding.cmdDiff"), run: () => void showDiff() },
       { name: "recap", description: t("coding.cmdRecap"), run: () => void forceRecap() },
+      { name: "checkpoint", description: t("coding.cmdCheckpoint"), run: () => void makeCheckpoint() },
       { name: "help", description: t("coding.cmdHelp"), run: showHelp },
     ],
-    [forceRecap, showDiff, showHelp, t, undoLastTurn],
+    [forceRecap, makeCheckpoint, showDiff, showHelp, t, undoLastTurn],
   );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -663,9 +691,19 @@ export function CodingPage({ active }: { active: boolean }) {
             <span className="text-muted-foreground min-w-0 truncate">
               {t("coding.viewingPast")} · <span className="font-mono">{viewing.goal}</span>
             </span>
-            <Button className="h-6 shrink-0 px-2 text-[11px]" onClick={exitView} size="sm" variant="ghost">
-              {t("coding.backToLive")}
-            </Button>
+            <span className="flex shrink-0 items-center gap-1">
+              <Button className="h-6 px-2 text-[11px]" onClick={continueRun} size="sm" variant="ghost">
+                {t("coding.continueHere")}
+              </Button>
+              <Button
+                className="text-muted-foreground h-6 px-2 text-[11px]"
+                onClick={exitView}
+                size="sm"
+                variant="ghost"
+              >
+                {t("coding.backToLive")}
+              </Button>
+            </span>
           </div>
         ),
         id: "viewing:banner",
@@ -802,6 +840,7 @@ export function CodingPage({ active }: { active: boolean }) {
     for (const note of notes) out.push({ content: note.node, id: note.id, kind: "marker" });
     return out;
   }, [
+    continueRun,
     currentGoal,
     exitView,
     notes,
