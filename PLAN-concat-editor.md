@@ -466,7 +466,15 @@ warna/roda/kurva, dan durasi transisi.
   rentang yang dipegang dokumen). Setiap gestur meng-commit SATU op edit
   saat pointer-up; `ClipInfo` membawa `speed`/`sourceIn`/`transform` agar
   inspector menampilkan nilai berjalan; daftar klip tetap ada untuk
-  pilih + hapus (ripple). Keyframes menyusul (belum di seam, belum di UI).
+  pilih + hapus (ripple). Keyframe penempatan gambar terpasang (✅):
+  `setClipKey`/`clearClipKey`/`clearClipKeys` pada lima angka gambar
+  (offsetX/offsetY/scale/rotation/opacity), `at` wire = waktu jendela
+  (0 = awal klip) dan seam mengonversinya ke content time lewat offset
+  item, jadi key ikut trim/move/split; diamond di samping tiap field
+  menanam/mengangkat key di playhead, daftar key melompat/menghapus,
+  dan blok klip di strip menampilkan marker diamond (`ClipKeyInfo.at`
+  relatif-jendela; key di luar jendela tidak dilaporkan). Ease selalu
+  LINEAR; volume/stretch belum diberi permukaan.
 - Gate keras: `supported()` =
   `cfg!(all(feature = "media-compose", not(feature = "web")))`; fitur hanya
   di `release-desktop` — `release-android` dan kedua shape web tidak

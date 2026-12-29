@@ -228,7 +228,7 @@ fn effect_edits_refuse_unknown_and_wrong_kind_packages() {
         item: "c1".to_string(),
         effects: vec![effect("concat.nope", &[])],
     };
-    assert!(command_of(&edit)
+    assert!(command_of(&edit, &())
         .unwrap_err()
         .contains("unknown effect package"));
 
@@ -236,7 +236,7 @@ fn effect_edits_refuse_unknown_and_wrong_kind_packages() {
         item: "c1".to_string(),
         effects: vec![effect("concat.echo", &[])],
     };
-    assert!(command_of(&edit)
+    assert!(command_of(&edit, &())
         .unwrap_err()
         .contains("not a visual clip effect"));
 
@@ -245,14 +245,16 @@ fn effect_edits_refuse_unknown_and_wrong_kind_packages() {
         effect: Some(effect("concat.mono", &[])),
         seconds: 0.5,
     };
-    assert!(command_of(&edit).unwrap_err().contains("not a transition"));
+    assert!(command_of(&edit, &())
+        .unwrap_err()
+        .contains("not a transition"));
 
     let edit = Edit::SetClipTransition {
         item: "c1".to_string(),
         effect: Some(effect("concat.fade-white", &[])),
         seconds: 0.0,
     };
-    assert!(command_of(&edit)
+    assert!(command_of(&edit, &())
         .unwrap_err()
         .contains("transition seconds"));
 
@@ -260,7 +262,7 @@ fn effect_edits_refuse_unknown_and_wrong_kind_packages() {
         item: "c1".to_string(),
         filters: vec![effect("concat.mono", &[])],
     };
-    assert!(command_of(&edit)
+    assert!(command_of(&edit, &())
         .unwrap_err()
         .contains("not an audio filter"));
 }

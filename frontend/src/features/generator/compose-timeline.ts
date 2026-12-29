@@ -6,6 +6,23 @@
 /** The shortest clip a trim or split can leave, in seconds. */
 export const MIN_CLIP_SECONDS = 0.1;
 
+/** How near a key must sit to the playhead to be "at" it (the document's
+ *  hair: replacing and removing work within this window). */
+export const KEY_HAIR = 0.001;
+
+/** One keyframe the seam reports: the value `property` holds at `at`
+ *  seconds into the clip's shown window. */
+export interface ClipKey {
+  property: string;
+  at: number;
+  value: number;
+}
+
+/** The key of one number sitting within the hair of `at`, if any. */
+export function keyAt(keys: ClipKey[], property: string, at: number): ClipKey | undefined {
+  return keys.find((key) => key.property === property && Math.abs(key.at - at) <= KEY_HAIR);
+}
+
 /** What the drag math needs about the clip being pulled. */
 export interface TrimBounds {
   start: number;
@@ -70,9 +87,11 @@ export function wrapRotation(deg: number): number {
   return wrapped === -180 ? 180 : wrapped;
 }
 
-/** Clamp + snap a transform field the way the doc holds it. */
-export function clampTransform(field: "offsetX" | "offsetY" | "scale" | "rotation", value: number): number {
+/** Clamp a transform field the way the doc holds it (key values included;
+ *  the document clamps again on its side). */
+export function clampTransform(field: "offsetX" | "offsetY" | "scale" | "rotation" | "opacity", value: number): number {
   if (field === "offsetX" || field === "offsetY") return Math.min(3, Math.max(-3, value));
   if (field === "scale") return Math.min(8, Math.max(0.05, value));
+  if (field === "opacity") return Math.min(1, Math.max(0, value));
   return wrapRotation(value);
 }

@@ -43,9 +43,11 @@ import {
   clampMove,
   clampTailTrim,
   clampTransform,
+  keyAt,
   MIN_CLIP_SECONDS,
   snapToFrame,
   tickStep,
+  type ClipKey,
 } from "./compose-timeline";
 
 /** Extensions the backend accepts, mirrored here only to pick the form fields. */
@@ -61,8 +63,8 @@ const SCRUB_DEBOUNCE_MS = 120;
 /** Lane rows are fixed-height so drag-over-row lane targeting is exact. */
 const LANE_ROW_PX = 28;
 
-/** A picture-placement field the inspector edits. */
-type TransformField = "offsetX" | "offsetY" | "scale" | "rotation";
+/** A picture-placement field the inspector edits (each is keyable). */
+type TransformField = "offsetX" | "offsetY" | "scale" | "rotation" | "opacity";
 
 /** The placement inputs: the doc-held ranges and a sensible step each. */
 const TRANSFORM_FIELDS: Array<{
@@ -76,6 +78,7 @@ const TRANSFORM_FIELDS: Array<{
   { field: "offsetY", key: "composeGenerator.offsetY", min: -3, max: 3, step: 0.05 },
   { field: "scale", key: "composeGenerator.scale", min: 0.05, max: 8, step: 0.1 },
   { field: "rotation", key: "composeGenerator.rotation", min: -180, max: 180, step: 1 },
+  { field: "opacity", key: "composeGenerator.opacity", min: 0, max: 1, step: 0.05 },
 ];
 
 /** One `media_compose_status` answer. */
@@ -98,7 +101,14 @@ interface ClipRow {
   speed: number | null;
   /** Source seconds the window starts at; null when unknown. */
   sourceIn: number | null;
-  transform: { offsetX: number; offsetY: number; scale: number; rotation: number };
+  transform: {
+    offsetX: number;
+    offsetY: number;
+    scale: number;
+    rotation: number;
+    opacity: number;
+    keys: ClipKey[];
+  };
   effects: ClipEffect[];
   transition: ClipTransition | null;
   audioFilters: ClipEffect[];
@@ -227,7 +237,13 @@ function TimelineEditor() {
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const [speedDraft, setSpeedDraft] = useState("");
-  const [transformDrafts, setTransformDrafts] = useState({ offsetX: "", offsetY: "", scale: "", rotation: "" });
+  const [transformDrafts, setTransformDrafts] = useState({
+    offsetX: "",
+    offsetY: "",
+    scale: "",
+    rotation: "",
+    opacity: "",
+  });
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -587,6 +603,39 @@ function TimelineEditor() {
     void applyEdits([{ op: "setClipTransform", item: selectedClip.id, [field]: clampTransform(field, raw) }]);
   };
 
+  // ── keyframes: the playhead plants or lifts one key per field ───────────
+  /** The playhead as seconds into the selected clip's window, or null when
+   *  it stands outside the clip (no key ops then). */
+  const keyTime =
+    selectedClip != null && time >= selectedClip.start && time <= selectedClip.start + selectedClip.seconds
+      ? time - selectedClip.start
+      : null;
+
+  const toggleKey = (field: TransformField) => {
+    if (!selectedClip || keyTime == null) return;
+    const existing = keyAt(selectedClip.transform.keys, field, keyTime);
+    if (existing) {
+      void applyEdits([{ op: "clearClipKey", item: selectedClip.id, property: field, at: existing.at }]);
+      return;
+    }
+    const shown = selectedClip.transform[field];
+    const raw = Number(transformDrafts[field]);
+    const value = clampTransform(field, Number.isFinite(raw) ? raw : shown);
+    void applyEdits([{ op: "setClipKey", item: selectedClip.id, property: field, at: keyTime, value }]);
+  };
+
+  const clearClipKeys = () => {
+    if (!selectedClip) return;
+    const keyed = [...new Set(selectedClip.transform.keys.map((key) => key.property))];
+    if (keyed.length === 0) return;
+    void applyEdits(keyed.map((property) => ({ op: "clearClipKeys", item: selectedClip.id, property })));
+  };
+
+  const removeKey = (key: ClipKey) => {
+    if (!selectedClip) return;
+    void applyEdits([{ op: "clearClipKey", item: selectedClip.id, property: key.property, at: key.at }]);
+  };
+
   // The inspector drafts follow the selected clip and its refreshed values
   // (the projection is a fresh object on every apply).
   useEffect(() => {
@@ -602,8 +651,9 @@ function TimelineEditor() {
             offsetY: String(Math.round(placement.offsetY * 1000) / 1000),
             scale: String(Math.round(placement.scale * 1000) / 1000),
             rotation: String(Math.round(placement.rotation * 1000) / 1000),
+            opacity: String(Math.round(placement.opacity * 1000) / 1000),
           }
-        : { offsetX: "", offsetY: "", scale: "", rotation: "" },
+        : { offsetX: "", offsetY: "", scale: "", rotation: "", opacity: "" },
     );
   }, [selectedClip]);
 
@@ -730,13 +780,25 @@ function TimelineEditor() {
     clip.kind === "soundLayer" ||
     (clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind === "audio");
 
-  const showTransform =
-    selectedClip != null &&
-    (selectedClip.kind === "title" ||
-      selectedClip.kind === "shape" ||
-      (selectedClip.kind === "media" &&
-        selectedClip.media != null &&
-        info?.media.find((m) => m.id === selectedClip.media)?.kind !== "audio"));
+  /** Clips whose picture placement (and its keys) the panel can edit. */
+  const isPicturable = (clip: ClipRow) =>
+    clip.kind === "title" ||
+    clip.kind === "shape" ||
+    (clip.kind === "media" && clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind !== "audio");
+
+  const showTransform = selectedClip != null && isPicturable(selectedClip);
+
+  /** The clip's keyframes as strip markers: one per moment, first field
+   *  named. Empty when the placement is constant. */
+  const keyMarkers = (clip: ClipRow): ClipKey[] => {
+    if (!isPicturable(clip)) return [];
+    const seen = new Map<string, ClipKey>();
+    for (const key of clip.transform.keys) {
+      const spot = key.at.toFixed(3);
+      if (!seen.has(spot)) seen.set(spot, key);
+    }
+    return [...seen.values()];
+  };
 
   return (
     <SectionShell
@@ -882,6 +944,19 @@ function TimelineEditor() {
                                 {isAudioClip(clip) && (
                                   <Icon name="music" className="text-muted-foreground size-3 shrink-0" />
                                 )}
+                                {keyMarkers(clip).map((key) => (
+                                  <button
+                                    className="text-accent absolute bottom-0 size-2 -translate-x-1/2 touch-none"
+                                    key={`${key.property}-${key.at.toFixed(3)}`}
+                                    onClick={() => setTime(snapToFrame(shown.start + key.at, info?.fps ?? 30))}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    style={{ left: `${(key.at / Math.max(shown.seconds, 0.1)) * 100}%` }}
+                                    title={`${key.property} @ ${key.at.toFixed(2)}s = ${key.value}`}
+                                    type="button"
+                                  >
+                                    <Icon className="size-2" name="diamond" />
+                                  </button>
+                                ))}
                                 <span className="min-w-0 flex-1 truncate">{shown.name || shown.id}</span>
                                 <span className="text-muted-foreground shrink-0 font-mono text-[0.5625rem]">
                                   {shown.seconds.toFixed(1)}s
@@ -1008,25 +1083,68 @@ function TimelineEditor() {
                 </div>
                 {showTransform && (
                   <div className="grid grid-cols-2 gap-2">
-                    {TRANSFORM_FIELDS.map(({ field, key, min, max, step: fieldStep }) => (
-                      <div className="flex flex-col gap-0.5" key={field}>
-                        <Label className="text-muted-foreground text-[0.625rem]" htmlFor={`compose-tr-${field}`}>
-                          {t(key)}
-                        </Label>
-                        <Input
-                          className="h-8 rounded-[8px] max-md:h-11"
-                          id={`compose-tr-${field}`}
-                          max={max}
-                          min={min}
-                          onBlur={() => commitTransformField(field)}
-                          onChange={(e) => setTransformDrafts({ ...transformDrafts, [field]: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") commitTransformField(field);
-                          }}
-                          step={fieldStep}
-                          type="number"
-                          value={transformDrafts[field]}
-                        />
+                    {TRANSFORM_FIELDS.map(({ field, key, min, max, step: fieldStep }) => {
+                      const keyedHere = keyTime != null && keyAt(selectedClip.transform.keys, field, keyTime) != null;
+                      return (
+                        <div className="flex flex-col gap-0.5" key={field}>
+                          <div className="flex items-center justify-between">
+                            <Label className="text-muted-foreground text-[0.625rem]" htmlFor={`compose-tr-${field}`}>
+                              {t(key)}
+                            </Label>
+                            <button
+                              className={keyedHere ? "text-accent" : "text-muted-foreground hover:text-foreground"}
+                              disabled={keyTime == null || busy}
+                              onClick={() => toggleKey(field)}
+                              title={keyedHere ? t("composeGenerator.removeKey") : t("composeGenerator.addKey")}
+                              type="button"
+                            >
+                              <Icon className="size-3" name="diamond" />
+                            </button>
+                          </div>
+                          <Input
+                            className="h-8 rounded-[8px] max-md:h-11"
+                            id={`compose-tr-${field}`}
+                            max={max}
+                            min={min}
+                            onBlur={() => commitTransformField(field)}
+                            onChange={(e) => setTransformDrafts({ ...transformDrafts, [field]: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitTransformField(field);
+                            }}
+                            step={fieldStep}
+                            type="number"
+                            value={transformDrafts[field]}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {selectedClip.transform.keys.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground text-[0.625rem]">{t("composeGenerator.keyframes")}</span>
+                      <Button disabled={busy} onClick={clearClipKeys} size="sm" type="button" variant="ghost">
+                        {t("composeGenerator.clearKeys")}
+                      </Button>
+                    </div>
+                    {selectedClip.transform.keys.map((key) => (
+                      <div className="flex items-center gap-1.5" key={`${key.property}-${key.at.toFixed(3)}`}>
+                        <Icon className="text-accent size-3 shrink-0" name="diamond" />
+                        <button
+                          className="flex-1 text-left text-xs"
+                          onClick={() => setTime(snapToFrame(selectedClip.start + key.at, info?.fps ?? 30))}
+                          title={t("composeGenerator.seekToKey")}
+                          type="button"
+                        >
+                          {key.property} · {key.at.toFixed(2)}s
+                        </button>
+                        <span className="text-muted-foreground shrink-0 font-mono text-[0.625rem]">
+                          {Math.round(key.value * 1000) / 1000}
+                        </span>
+                        <Button disabled={busy} onClick={() => removeKey(key)} size="sm" type="button" variant="ghost">
+                          <Icon className="size-3" name="x" />
+                        </Button>
                       </div>
                     ))}
                   </div>

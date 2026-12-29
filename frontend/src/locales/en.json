@@ -1653,7 +1653,13 @@
     "offsetX": "Offset X",
     "offsetY": "Offset Y",
     "scale": "Scale",
-    "rotation": "Rotation"
+    "rotation": "Rotation",
+    "opacity": "Opacity",
+    "keyframes": "Keyframes",
+    "addKey": "Add key at playhead",
+    "removeKey": "Remove key at playhead",
+    "seekToKey": "Move the playhead here",
+    "clearKeys": "Clear all"
   },
   "voiceoverGenerator": {
     "title": "Voiceover recorder",

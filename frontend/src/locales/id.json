@@ -1651,7 +1651,13 @@
     "offsetX": "Geser X",
     "offsetY": "Geser Y",
     "scale": "Skala",
-    "rotation": "Rotasi"
+    "rotation": "Rotasi",
+    "opacity": "Opasitas",
+    "keyframes": "Keyframe",
+    "addKey": "Tambah key di playhead",
+    "removeKey": "Hapus key di playhead",
+    "seekToKey": "Pindahkan playhead ke sini",
+    "clearKeys": "Hapus semua"
   },
   "voiceoverGenerator": {
     "title": "Perekam voiceover",

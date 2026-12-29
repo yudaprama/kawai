@@ -5,6 +5,7 @@ import {
   clampMove,
   clampTransform,
   clampTailTrim,
+  keyAt,
   snapToFrame,
   tickStep,
   wrapRotation,
@@ -127,6 +128,28 @@ describe("wrapRotation", () => {
   });
 });
 
+describe("keyAt", () => {
+  const keys = [
+    { property: "offsetX", at: 0.5, value: 1 },
+    { property: "scale", at: 0.5, value: 2 },
+    { property: "offsetX", at: 1.5, value: 3 },
+  ];
+
+  it("finds the key of one number within the hair", () => {
+    expect(keyAt(keys, "offsetX", 0.5 + 0.0005)?.value).toBe(1);
+    expect(keyAt(keys, "scale", 0.5 - 0.0009)?.value).toBe(2);
+  });
+
+  it("tells the numbers apart at the same moment", () => {
+    expect(keyAt(keys, "scale", 0.5)?.property).toBe("scale");
+  });
+
+  it("misses outside the hair", () => {
+    expect(keyAt(keys, "offsetX", 0.505)).toBeUndefined();
+    expect(keyAt(keys, "opacity", 0.5)).toBeUndefined();
+  });
+});
+
 describe("clampTransform", () => {
   it("holds offsets to ±3 and the scale to the doc's range", () => {
     expect(clampTransform("offsetX", 5)).toBe(3);
@@ -135,7 +158,9 @@ describe("clampTransform", () => {
     expect(clampTransform("scale", 20)).toBe(8);
   });
 
-  it("wraps rotation", () => {
+  it("wraps rotation and holds opacity to 0–1", () => {
     expect(clampTransform("rotation", 400)).toBe(40);
+    expect(clampTransform("opacity", 5)).toBe(1);
+    expect(clampTransform("opacity", -1)).toBe(0);
   });
 });
