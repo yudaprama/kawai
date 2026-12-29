@@ -215,6 +215,18 @@ jobs:
           LITERT_LM_LIB_DIR: ${{ github.workspace }}/cognee-litert-lm/native
         run: cargo test --lib
 
+      # ── code_shell on NATIVE Windows (Fase 3 verification) ──
+      # The FIRST MSVC compile of the vendored omp-shell engine, plus the
+      # windows-gated integration test (tests/windows_shell.rs): builtins,
+      # real external spawns (git) and pipelines, the persistent session
+      # (cwd + exports carry across calls), and a timed-out kill that
+      # spares the session. No WSL anywhere — the coder's shell tier runs
+      # natively or this fails.
+      - name: cargo test (code-tools; native persistent shell)
+        working-directory: crates
+        shell: bash
+        run: cargo test -p code-tools --features shell
+
       # ── Smoke 1: on-device streaming ──
       # NOT cached: the repo's 10 GB Actions-cache quota was thrashing and
       # evicting the litert dylibs between linux-build runs.
