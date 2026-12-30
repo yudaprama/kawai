@@ -3188,6 +3188,7 @@ pub async fn code_run(
     goal: String,
     max_rounds: Option<usize>,
     run_id: Option<String>,
+    mode: Option<String>,
     stream_id: String,
     on_event: Channel<logic::code_run::CodeRunEvent>,
     registry: State<'_, StreamRegistry>,
@@ -3199,7 +3200,7 @@ pub async fn code_run(
         stream_id,
         on_event,
         &registry,
-        logic::code_run::run_stream(&user_id, goal, max_rounds, run_id, token.clone()),
+        logic::code_run::run_stream(&user_id, goal, max_rounds, run_id, mode, token.clone()),
         Some(token),
         "coding",
     )

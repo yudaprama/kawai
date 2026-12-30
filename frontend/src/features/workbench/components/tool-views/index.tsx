@@ -137,6 +137,7 @@ import {
   renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
+import { renderVibeKill, renderVibeList, renderVibeSend, renderVibeSpawn, renderVibeWait } from "./vibe-views";
 import { FileCreatedView, FileListView } from "./file-views";
 import { BrowserView, CalculationView, CodeGraphView, GenericHumanView, ImageExtractView } from "./generic-views";
 import { MarkdownView, PdfPagesView } from "./markdown-views";
@@ -344,6 +345,12 @@ const registry: Record<string, StepView> = {
   code_write: renderCodeWrite,
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
+  // Vibe director worker controls (flat kind-tagged envelopes)
+  vibe_spawn: renderVibeSpawn,
+  vibe_send: renderVibeSend,
+  vibe_list: renderVibeList,
+  vibe_wait: renderVibeWait,
+  vibe_kill: renderVibeKill,
 
   // composio (tool discovery + execute) — execute/authorize carry the
   // "Connect X to continue" banner for not-yet-connected toolkits the step

@@ -80,6 +80,13 @@ import {
   renderCodeSubagent,
   renderCodeWrite,
 } from "@/features/workbench/components/tool-views/code-views";
+import {
+  renderVibeKill,
+  renderVibeList,
+  renderVibeSend,
+  renderVibeSpawn,
+  renderVibeWait,
+} from "@/features/workbench/components/tool-views/vibe-views";
 
 // ---------------------------------------------------------------------------
 // registry
@@ -252,6 +259,11 @@ const registry: Record<string, ToolRenderer> = {
   code_write: renderCodeWrite,
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
+  vibe_spawn: renderVibeSpawn,
+  vibe_send: renderVibeSend,
+  vibe_list: renderVibeList,
+  vibe_wait: renderVibeWait,
+  vibe_kill: renderVibeKill,
   geocode: renderGeocode,
   get_ip_location: renderIpLocation,
   get_iss_position: renderIss,

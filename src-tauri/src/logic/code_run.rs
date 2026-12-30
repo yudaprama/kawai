@@ -509,6 +509,25 @@ fn changed_files(envelope: &str) -> Vec<ChangedFileInfo> {
                     .collect()
             })
             .unwrap_or_default(),
+        // Vibe workers edit the real workspace inside their own loop; the
+        // director's `vibe_spawn`/`vibe_send` result carries their changed
+        // files so the Coding rail, Undo and per-turn git checkpoint see them.
+        Some("code_vibe_spawn" | "code_vibe_send") => value
+            .get("changedFiles")
+            .and_then(|f| f.as_array())
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|f| {
+                        let path = f.get("path")?.as_str()?;
+                        (!path.is_empty()).then(|| ChangedFileInfo {
+                            path: path.to_string(),
+                            created: f.get("created").and_then(|c| c.as_bool()).unwrap_or(false),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -677,7 +696,7 @@ fn preview_call(body: &str) -> Option<(String, String)> {
 /// Run the compaction summarizer over `fold` steps and return the digest
 /// text. Falls back to the loop's elision on any failure (timeout, model
 /// error, empty reply) — the caller leaves the steps untouched then.
-async fn compact<M: CodeModel>(
+async fn compact<M: CodeModel + ?Sized>(
     model: &M,
     steps: &[StepRecord],
     limits: &LoopLimits,
@@ -841,7 +860,7 @@ async fn timed_execute(
 /// the caller emits `Finished`/`Error` from it. `history` (possibly empty)
 /// is rendered ahead of the goal each round.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_loop<M: CodeModel>(
+pub(crate) async fn run_loop<M: CodeModel + ?Sized>(
     model: &M,
     toolset: &ToolSet,
     system: &str,
@@ -1518,6 +1537,7 @@ pub fn run_stream(
     goal: String,
     max_rounds: Option<usize>,
     run_id: Option<String>,
+    mode: Option<String>,
     token: CancellationToken,
 ) -> impl Stream<Item = CodeRunEvent> {
     let user_id = user_id.to_string();
@@ -1532,7 +1552,7 @@ pub fn run_stream(
         let worker = {
             let tx = tx.clone();
             tokio::spawn(async move {
-                run_stream_inner(&user_id, &goal, max_rounds, run_id, &token, &tx).await;
+                run_stream_inner(&user_id, &goal, max_rounds, run_id, mode, &token, &tx).await;
             })
         };
         drop(tx);
@@ -1548,6 +1568,7 @@ async fn run_stream_inner(
     goal: &str,
     max_rounds: Option<usize>,
     run_id: Option<String>,
+    mode: Option<String>,
     token: &CancellationToken,
     tx: &UnboundedSender<CodeRunEvent>,
 ) {
@@ -1572,7 +1593,6 @@ async fn run_stream_inner(
             return;
         }
     };
-    let mut toolset = code_tools::code_toolset(workspace);
     let remote = remote_llm::RemoteLlm::from_env().is_some();
     let mut limits = LoopLimits::for_tier(remote);
     if let Some(cap) = max_rounds {
@@ -1596,26 +1616,55 @@ async fn run_stream_inner(
     }
     let history_text = render_history(&history, limits.history_chars);
     let context_budget = super::code_context::ContextBudget::for_tier(remote);
-    let system = render_system(Path::new(&root), toolset.get_tool_definitions(), context_budget);
+    let model = Arc::new(RemoteCodeModel::new(user_id, None));
+    let vibe = mode.as_deref() == Some("vibe");
+    // Vibe mode (`/vibe` adaptation): read-only director + persistent workers
+    // on the real workspace. The director never edits or runs commands itself.
+    let mut toolset = if vibe {
+        super::code_vibe::build_director_toolset(Arc::new(super::code_vibe::VibeContext {
+            model: model.clone() as Arc<dyn CodeModel>,
+            workspace: workspace.clone(),
+            root: PathBuf::from(&root),
+            limits,
+            context: context_budget,
+            token: token.clone(),
+            scope_key: super::code_vibe::scope_key(user_id, Path::new(&root)),
+        }))
+    } else {
+        code_tools::code_toolset(workspace)
+    };
+    let system = if vibe {
+        super::code_vibe::director_system(Path::new(&root), toolset.get_tool_definitions(), context_budget)
+    } else {
+        render_system(Path::new(&root), toolset.get_tool_definitions(), context_budget)
+    };
     let _ = tx.send(CodeRunEvent::Started {
         goal: goal.clone(),
         max_rounds: limits.max_rounds,
-        tier: if remote { "cloud" } else { "device" }.to_string(),
+        tier: if vibe {
+            "vibe".to_string()
+        } else if remote {
+            "cloud".to_string()
+        } else {
+            "device".to_string()
+        },
     });
-    let model = Arc::new(RemoteCodeModel::new(user_id, None));
     // The child run: same model, same tools, an isolated clone per call. Its
     // limits are a slice of the parent's, so a delegated task can never
-    // outlive the run that asked for it.
-    let mut subagent_limits = limits;
-    subagent_limits.max_rounds = subagent_limits.max_rounds.min(SUBAGENT_MAX_ROUNDS);
-    subagent_limits.budget = subagent_limits.budget.min(SUBAGENT_BUDGET);
-    toolset.add_tool(crate::logic::code_subagent::SubagentTool::new(
-        Arc::clone(&model),
-        PathBuf::from(&root),
-        kawai_paths::user_data_dir(user_id).join("code-isolation"),
-        subagent_limits,
-        context_budget,
-    ));
+    // outlive the run that asked for it. Vibe workers already carry the full
+    // toolset, so the director registers no nested subagent.
+    if !vibe {
+        let mut subagent_limits = limits;
+        subagent_limits.max_rounds = subagent_limits.max_rounds.min(SUBAGENT_MAX_ROUNDS);
+        subagent_limits.budget = subagent_limits.budget.min(SUBAGENT_BUDGET);
+        toolset.add_tool(crate::logic::code_subagent::SubagentTool::new(
+            Arc::clone(&model),
+            PathBuf::from(&root),
+            kawai_paths::user_data_dir(user_id).join("code-isolation"),
+            subagent_limits,
+            context_budget,
+        ));
+    }
     let started = Instant::now();
     let mut outcome = run_loop(
         &*model,
@@ -2251,6 +2300,21 @@ mod tests {
         assert_eq!(
             changed_files(&overwrite.to_string()),
             vec![ChangedFileInfo { path: "new.ts".into(), created: false }]
+        );
+        let vibe = serde_json::json!({
+            "kind": "code_vibe_spawn",
+            "files": ["a.txt"],
+            "changedFiles": [
+                { "path": "a.txt", "created": true },
+                { "path": "src/lib.rs", "created": false }
+            ]
+        });
+        assert_eq!(
+            changed_files(&vibe.to_string()),
+            vec![
+                ChangedFileInfo { path: "a.txt".into(), created: true },
+                ChangedFileInfo { path: "src/lib.rs".into(), created: false },
+            ]
         );
         assert!(changed_files("{\"kind\":\"code_read\"}").is_empty());
         assert!(changed_files("not json").is_empty());

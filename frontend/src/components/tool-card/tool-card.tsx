@@ -36,6 +36,11 @@ export interface ToolCardProps {
   /** Result headline under the collapsed head — the omp `⎿` line. */
   stub?: string | null;
   defaultOpen?: boolean;
+  /** Controlled open state (omp's global "expand tools" cycle). When set,
+   *  overrides the card's own toggle; clicking the head hands control back
+   *  via `onOpenChange`. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
   /** Body content — the registry view (`renderStepReport` output). */
   children?: ReactNode;
@@ -112,6 +117,8 @@ export function ToolCard({
   partial,
   stub,
   defaultOpen,
+  open: controlledOpen,
+  onOpenChange,
   className,
   children,
 }: ToolCardProps): ReactNode {
@@ -119,7 +126,8 @@ export function ToolCard({
   // the stub carries the result headline, the body opens on demand. Failed
   // cards default open (caller's defaultOpen) so an error is never hidden
   // behind a click.
-  const [open, setOpen] = useState(defaultOpen ?? false);
+  const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
+  const open = controlledOpen ?? localOpen;
 
   const status = statusOf(running, error, hasResult);
   const intentLabel = intent?.trim() || undefined;
@@ -131,7 +139,11 @@ export function ToolCard({
       <button
         aria-expanded={open}
         className="tv-head"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const next = !(controlledOpen ?? localOpen);
+          setLocalOpen(next);
+          if (controlledOpen != null) onOpenChange?.(next);
+        }}
         title={intentLabel}
         type="button"
       >

@@ -13,6 +13,7 @@ import {
   renderCodeSubagent,
   renderCodeWrite,
 } from "./code-views";
+import { renderVibeKill, renderVibeSpawn } from "./vibe-views";
 import { MemoryForgottenView, MemorySavedView } from "./memory-views";
 import { renderToolOutput } from "@/components/ai-elements/tool-renderers";
 
@@ -3191,5 +3192,64 @@ describe("dispatch gate: every computer tool claims its output", () => {
     expect(renderComputerLaunch({ kind: "computer_action" })).toBeNull();
     expect(renderComputerDisplays({ kind: "computer_windows" })).toBeNull();
     expect(renderComputerNotifications({ kind: "computer_action" })).toBeNull();
+  });
+});
+
+/** Producer-captured envelopes from `src-tauri/src/logic/code_vibe.rs`. */
+const VIBE_SPAWN = {
+  kind: "code_vibe_spawn",
+  id: "w1",
+  name: "builder",
+  tier: "fast",
+  ok: true,
+  state: "done",
+  answer: "created a.txt",
+  files: ["a.txt"],
+  rounds: 2,
+  elapsedMs: 840,
+  note: "Mode Vibe: director hanya membaca dan memverifikasi; semua perubahan dilakukan worker.",
+};
+
+const VIBE_SEND = { ...VIBE_SPAWN, kind: "code_vibe_send", id: "w2", name: "reviewer", tier: "good" };
+
+const VIBE_WORKER = {
+  id: "w1",
+  name: "builder",
+  tier: "fast",
+  state: "done",
+  turns: 2,
+  files: ["a.txt", "src/lib.rs"],
+  lastBrief: "create a.txt",
+  answer: "created a.txt",
+  elapsedMs: 840,
+};
+
+const VIBE_LIST = { kind: "code_vibe_list", workers: [VIBE_WORKER], note: VIBE_SPAWN.note };
+const VIBE_WAIT = { kind: "code_vibe_wait", workers: [VIBE_WORKER], timeoutMs: null, note: VIBE_SPAWN.note };
+const VIBE_KILL = { kind: "code_vibe_kill", session: "w1", killed: true, note: VIBE_SPAWN.note };
+
+describe("dispatch gate: vibe worker controls claim their output", () => {
+  it.each([
+    ["vibe_spawn", VIBE_SPAWN],
+    ["vibe_send", VIBE_SEND],
+    ["vibe_list", VIBE_LIST],
+    ["vibe_wait", VIBE_WAIT],
+    ["vibe_kill", VIBE_KILL],
+  ])("%s renders a card, never the fallback", (tool, payload) => {
+    const node = renderStepReport(tool, JSON.stringify(payload));
+    expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
+  });
+
+  it("shows the worker name, tier, changed files and answer", () => {
+    const html = renderToStaticMarkup(renderStepReport("vibe_spawn", JSON.stringify(VIBE_SPAWN)) as React.ReactElement);
+    expect(html).toContain("builder");
+    expect(html).toContain("fast");
+    expect(html).toContain("a.txt");
+    expect(html).toContain("created a.txt");
+  });
+
+  it("refuses a foreign kind instead of half-rendering it", () => {
+    expect(renderVibeSpawn({ kind: "code_vibe_send" })).toBeNull();
+    expect(renderVibeKill({ kind: "code_vibe_list" })).toBeNull();
   });
 });

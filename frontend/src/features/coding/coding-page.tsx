@@ -40,11 +40,13 @@ import {
   type CodeToolEntry,
 } from "./code-run-state";
 import { codeToolStub } from "./code-tool-stub";
+import { cycleCardExpansion, partialPreviewTail, type CardExpansion } from "./card-controls";
 import { deriveEditPreview } from "./code-edit-preview";
 import { ToolCallPreview } from "./tool-preview";
 import { ComposerSuggest } from "./composer-suggest";
 import type { CodeCommand } from "./composer-commands";
 import { useComposerAutocomplete } from "./use-composer-autocomplete";
+import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
 
 /** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
@@ -170,6 +172,12 @@ export function CodingPage({ active }: { active: boolean }) {
   const { settings, update } = useCodingSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
+  /** omp's global tool-card expansion cycle (`ctrl+o` / toolbar button).
+   *  `null` = each card's own default (failed open, settled collapsed). */
+  const [cardsExpanded, setCardsExpanded] = useState<CardExpansion>(null);
+  const cycleCards = useCallback(() => setCardsExpanded((cur) => cycleCardExpansion(cur)), []);
+  /** omp's `/vibe` mode: a read-only director over persistent workers. */
+  const [vibe, setVibe] = useState(false);
   // Session browser (omp's resume picker): the workspace's past runs, one
   // loaded into the transcript read-only while selected. A submit returns
   // to the live view.
@@ -353,6 +361,27 @@ export function CodingPage({ active }: { active: boolean }) {
     ctrl.cancel();
     setPhaseSync("stopping");
   }, [setPhaseSync]);
+
+  // omp key parity, scoped to this pane: `ctrl+o` cycles tool-card expansion
+  // and `Escape` interrupts an in-flight run instead of leaving Coding mode
+  // (App's window-level Escape handler only fires when we're idle).
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "o" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        cycleCards();
+        return;
+      }
+      if (e.key === "Escape" && phaseRef.current !== "idle" && !overlayOwnsEscape()) {
+        e.preventDefault();
+        e.stopPropagation();
+        stop();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active, cycleCards, stop]);
 
   // Reload the persisted transcript when the page opens or the workspace
   // changes (idle only — an in-flight run's post-run refresh covers it).
@@ -608,6 +637,7 @@ export function CodingPage({ active }: { active: boolean }) {
   /** `/help` — list the commands. The names are the fixed registry below. */
   const showHelp = useCallback(() => {
     const rows: Array<[string, string]> = [
+      ["vibe", t("coding.cmdVibe")],
       ["undo", t("coding.cmdUndo")],
       ["diff", t("coding.cmdDiff")],
       ["recap", t("coding.cmdRecap")],
@@ -627,15 +657,24 @@ export function CodingPage({ active }: { active: boolean }) {
     );
   }, [pushNote, t]);
 
+  const toggleVibe = useCallback(() => {
+    setVibe((cur) => {
+      const next = !cur;
+      pushNote(<span className="tr-recap">{t(next ? "coding.noteVibeOn" : "coding.noteVibeOff")}</span>);
+      return next;
+    });
+  }, [pushNote, t]);
+
   const commands = useMemo<CodeCommand[]>(
     () => [
+      { name: "vibe", description: t("coding.cmdVibe"), run: toggleVibe },
       { name: "undo", description: t("coding.cmdUndo"), run: () => void undoLastTurn() },
       { name: "diff", description: t("coding.cmdDiff"), run: () => void showDiff() },
       { name: "recap", description: t("coding.cmdRecap"), run: () => void forceRecap() },
       { name: "checkpoint", description: t("coding.cmdCheckpoint"), run: () => void makeCheckpoint() },
       { name: "help", description: t("coding.cmdHelp"), run: showHelp },
     ],
-    [forceRecap, makeCheckpoint, showDiff, showHelp, t, undoLastTurn],
+    [forceRecap, makeCheckpoint, showDiff, showHelp, t, toggleVibe, undoLastTurn],
   );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -655,7 +694,13 @@ export function CodingPage({ active }: { active: boolean }) {
   // CodeToolCard re-renders only the row that actually changed.
   const busy = phase !== "idle";
   const tierLabel =
-    run.tier === "device" ? t("coding.tierDevice") : run.tier === "cloud" ? t("coding.tierCloud") : null;
+    run.tier === "vibe"
+      ? t("coding.tierVibe")
+      : run.tier === "device"
+        ? t("coding.tierDevice")
+        : run.tier === "cloud"
+          ? t("coding.tierCloud")
+          : null;
 
   const shownTurns = viewing != null ? viewTurns : turns;
   const persistedTools = useMemo(() => {
@@ -716,7 +761,14 @@ export function CodingPage({ active }: { active: boolean }) {
         const entry = persistedTools.get(`${turn.id}:t${i}`);
         if (entry)
           out.push({
-            content: <CodeToolCard entry={entry} previewLabel={t("coding.previewing")} />,
+            content: (
+              <CodeToolCard
+                cardsExpanded={cardsExpanded}
+                entry={entry}
+                onCardsExpanded={setCardsExpanded}
+                previewLabel={t("coding.previewing")}
+              />
+            ),
             id: entry.id,
             kind: "tool",
           });
@@ -774,7 +826,14 @@ export function CodingPage({ active }: { active: boolean }) {
     }
     for (const entry of run.tools) {
       out.push({
-        content: <CodeToolCard entry={entry} previewLabel={t("coding.previewing")} />,
+        content: (
+          <CodeToolCard
+            cardsExpanded={cardsExpanded}
+            entry={entry}
+            onCardsExpanded={setCardsExpanded}
+            previewLabel={t("coding.previewing")}
+          />
+        ),
         id: `live:t${entry.id}`,
         kind: "tool",
       });
@@ -840,6 +899,7 @@ export function CodingPage({ active }: { active: boolean }) {
     for (const note of notes) out.push({ content: note.node, id: note.id, kind: "marker" });
     return out;
   }, [
+    cardsExpanded,
     continueRun,
     currentGoal,
     exitView,
@@ -900,7 +960,7 @@ export function CodingPage({ active }: { active: boolean }) {
       const streamId = crypto.randomUUID();
       streamCtrl.current = streamOperation<CodeRunEvent>(
         "code_run",
-        { goal, streamId, runId: runIdRef.current ?? undefined },
+        { goal, mode: vibe ? "vibe" : undefined, streamId, runId: runIdRef.current ?? undefined },
         {
           onEvent: (event) => applyRun(event),
           onDone: finishRun,
@@ -912,7 +972,7 @@ export function CodingPage({ active }: { active: boolean }) {
         streamId,
       );
     },
-    [applyRun, finishRun, hasWorkspace, scroll.jumpToTail, setPhaseSync, turns.length],
+    [applyRun, finishRun, hasWorkspace, scroll.jumpToTail, setPhaseSync, turns.length, vibe],
   );
 
   const submit = useCallback(() => {
@@ -1099,6 +1159,32 @@ export function CodingPage({ active }: { active: boolean }) {
                 </span>
               )}
               <Button
+                aria-label={t("coding.vibeMode")}
+                aria-pressed={vibe}
+                className={cn("text-muted-foreground hover:text-foreground", vibe && "bg-primary/15 text-primary")}
+                onClick={toggleVibe}
+                size="sm"
+                title={t("coding.vibeMode")}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="users" />
+                <span className="text-[11px]">Vibe</span>
+              </Button>
+              <Button
+                aria-label={t("coding.expandTools")}
+                aria-pressed={cardsExpanded === true}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground",
+                  cardsExpanded != null && "bg-accent text-accent-foreground",
+                )}
+                onClick={cycleCards}
+                size="sm"
+                title={`${t("coding.expandTools")} (Ctrl+O)`}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="chevrons-up-down" />
+              </Button>
+              <Button
                 aria-expanded={historyOpen}
                 aria-label={t("coding.history")}
                 className="text-muted-foreground hover:text-foreground"
@@ -1229,7 +1315,10 @@ export function CodingPage({ active }: { active: boolean }) {
             )}
             <Textarea
               className="min-h-9 flex-1 resize-none"
-              onChange={(e) => ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
+              onChange={(e) => {
+                setInput(e.currentTarget.value);
+                ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
+              }}
               onKeyDown={(e) => {
                 if (ac.handleKeyDown(e)) return;
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -1238,7 +1327,7 @@ export function CodingPage({ active }: { active: boolean }) {
                 }
               }}
               onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
-              placeholder={t("coding.composerPlaceholder")}
+              placeholder={t(vibe ? "coding.vibePlaceholder" : "coding.composerPlaceholder")}
               ref={textareaRef}
               rows={1}
               value={input}
@@ -1318,12 +1407,17 @@ function AnswerWithReport({ text }: { text: string }) {
  *  on the entry identity: a streaming token re-render skips every settled
  *  card in the window. */
 const CodeToolCard = memo(function CodeToolCard({
+  cardsExpanded,
   entry,
+  onCardsExpanded,
   previewLabel,
 }: {
+  cardsExpanded: CardExpansion;
   entry: CodeToolEntry;
+  onCardsExpanded: (next: CardExpansion) => void;
   previewLabel: string;
 }) {
+  const pendingPreview = entry.state === "running" ? deriveEditPreview(entry.tool, entry.args) : null;
   return (
     <ToolCard
       argsText={entry.args}
@@ -1333,13 +1427,16 @@ const CodeToolCard = memo(function CodeToolCard({
       intent={entry.intent}
       meta={entry.elapsedMs != null ? <Badge>{`${entry.elapsedMs} ms`}</Badge> : undefined}
       name={entry.tool}
+      onOpenChange={() => onCardsExpanded(null)}
+      open={cardsExpanded ?? undefined}
+      partial={partialPreviewTail(pendingPreview) ?? undefined}
       running={entry.state === "running"}
       stub={codeToolStub(entry.tool, entry.output)}
     >
       {/* omp's presenter model while the tool runs: the call IS the
        * preview — write-ish tools show their args-derived diff until the
        * result replaces it with the real report. */}
-      {entry.state === "running" && deriveEditPreview(entry.tool, entry.args) != null ? (
+      {pendingPreview != null ? (
         <ToolCallPreview args={entry.args} previewLabel={previewLabel} tool={entry.tool} />
       ) : entry.output ? (
         renderStepReport(entry.tool, entry.output)

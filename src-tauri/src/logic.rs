@@ -643,6 +643,10 @@ pub mod code_context;
 pub mod code_run;
 #[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_subagent;
+// Vibe director mode (`/vibe` adaptation): a read-only director over
+// persistent worker sessions on the real workspace.
+#[cfg(all(feature = "code", feature = "litert"))]
+pub mod code_vibe;
 pub mod binance_trade;
 pub mod mexc_trade;
 // In-process futures risk guard (feature `binance`): 15-minute timer over
