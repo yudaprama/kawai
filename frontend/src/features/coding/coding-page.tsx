@@ -13,6 +13,8 @@ import {
 // native dialog CALL is gated behind runningInTauri.
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Icon } from "@/components/shared/icon";
 import { ReportAiButton } from "@/components/shared/report-ai-dialog";
@@ -28,9 +30,9 @@ import { renderStepReport } from "@/features/workbench/components/tool-views";
 import { ToolCard } from "@/components/tool-card/tool-card";
 import { Badge } from "@/components/tool-card/primitives";
 import { TranscriptList, type TranscriptRow } from "@/components/transcript/transcript";
+import { cn } from "@/lib/utils";
 import { ThinkingBlock } from "@/components/transcript/thinking-block";
 import { useTranscriptScroll } from "@/components/transcript/use-transcript-scroll";
-import { cn } from "@/lib/utils";
 import {
   codeRunOutcome,
   codeRunReducer,
@@ -56,6 +58,7 @@ import { ComposerSuggest } from "./composer-suggest";
 import type { CodeCommand } from "./composer-commands";
 import { parseVibeDirective } from "./composer-commands";
 import { useComposerAutocomplete } from "./use-composer-autocomplete";
+import { VibeOnboarding } from "./vibe-onboarding";
 import { VibeWorkerHud, VibeWorkerLiveCard, type VibeWorkerInfo } from "./vibe-console";
 import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
@@ -1519,8 +1522,15 @@ export function CodingPage({ active }: { active: boolean }) {
                   </span>
                 </div>
               )}
+              {/* Vibe onboarding banner — first time per workspace */}
+              <VibeOnboarding workspacePath={workspacePath} />
+              {/* Vibe worker HUD — auto-collapse when idle (no running workers) */}
               {(vibe || roster.length > 0) && (
-                <VibeWorkerHud onToggle={() => setRosterOpen((v) => !v)} open={rosterOpen} workers={roster} />
+                <VibeWorkerHud
+                  onToggle={() => setRosterOpen((v) => !v)}
+                  open={rosterOpen && roster.some((w) => w.state === "running")}
+                  workers={roster}
+                />
               )}
               {queue.length > 0 && (
                 <div className="sh-dock">
@@ -1767,7 +1777,8 @@ function CheckpointsStrip({
   );
 }
 
-/** The changed-file review rail, shared by the live run and persisted turns. */
+/** The changed-file review rail, shared by the live run and persisted turns.
+ *  Enhanced: collapsible (5 default), preview button, armed Undo. */
 function ChangedFilesRail({
   files,
   onUndo,
@@ -1779,40 +1790,148 @@ function ChangedFilesRail({
   undoing: string | null;
 }) {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [previewContent, setPreviewContent] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const DEFAULT_COLLAPSED = 5;
+  const hasMore = files.length > DEFAULT_COLLAPSED;
+  const visibleFiles = expanded || !hasMore ? files : files.slice(0, DEFAULT_COLLAPSED);
+  const hiddenCount = files.length - DEFAULT_COLLAPSED;
+
+  const loadPreview = async (path: string) => {
+    setPreviewFile(path);
+    setPreviewContent(null);
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const result = await call<{ content: string; mimeType: string }>("office_read_file", { path });
+      if (result.mimeType.startsWith("text/")) {
+        setPreviewContent(result.content);
+      } else {
+        setPreviewError(t("coding.previewBinary"));
+      }
+    } catch (err) {
+      setPreviewError(errText(err));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const closePreview = () => {
+    setPreviewFile(null);
+    setPreviewContent(null);
+    setPreviewError(null);
+  };
+
   return (
-    <div className="bg-card rounded-lg border px-3 py-2">
-      <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">
-        {t("coding.changedFiles")}
-      </p>
-      <ul className="mt-1 space-y-0.5">
-        {files.map((file) => (
-          <li key={file.path} className="flex items-center justify-between gap-2">
-            <span className="text-foreground font-mono text-xs break-all">
-              {file.path}
-              {file.created && (
-                <span className="text-muted-foreground ml-1.5 font-sans text-[10px] uppercase">
-                  {t("coding.createdFile")}
-                </span>
-              )}
-            </span>
-            {onUndo && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 shrink-0 px-2 text-[11px]"
-                disabled={undoing !== null}
-                onClick={() => onUndo(file)}
-              >
-                {undoing === file.path ? (
-                  <Icon name="loader-circle" className="size-3 animate-spin" />
-                ) : (
-                  t("coding.undo")
+    <>
+      <div className="border border-border rounded-lg bg-card p-3 space-y-2">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-semibold text-foreground">
+            {t("coding.changedFiles")} ({files.length})
+          </h4>
+          {hasMore && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setExpanded(!expanded)}
+              className="text-xs text-muted-foreground hover:text-foreground h-6 px-2"
+            >
+              <Icon name={expanded ? "chevron-up" : "chevron-down"} className="size-3.5 mr-1" />
+              {expanded ? t("coding.showLess") : t("coding.showMore", { count: hiddenCount })}
+            </Button>
+          )}
+        </div>
+
+        {/* File list */}
+        <div className="space-y-1">
+          {visibleFiles.map((file) => {
+            const fileName = file.path.split("/").pop() || file.path;
+            const dirPath = file.path.substring(0, file.path.length - fileName.length);
+            return (
+              <div key={file.path} className="flex items-center gap-2 px-2 py-1.5 hover:bg-muted/50 rounded group">
+                <Icon
+                  name={file.created ? "file-plus" : "file-text"}
+                  className={cn("size-4 shrink-0", file.created ? "text-success" : "text-warning")}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-foreground font-medium text-sm truncate">{fileName}</span>
+                    <span className="text-muted-foreground text-xs">
+                      ({file.created ? t("coding.created") : t("coding.modified")})
+                    </span>
+                  </div>
+                  {dirPath && <div className="text-muted-foreground text-xs font-mono truncate">{dirPath}</div>}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity h-7 px-2 text-xs"
+                  onClick={() => void loadPreview(file.path)}
+                >
+                  <Icon name="file" className="size-3.5 mr-1" />
+                  {t("coding.preview")}
+                </Button>
+                {onUndo && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0 h-7 px-2 text-xs"
+                    disabled={undoing !== null}
+                    onClick={() => onUndo(file)}
+                    title={file.created ? t("coding.deleteFile") : t("coding.restoreFile")}
+                  >
+                    {undoing === file.path ? (
+                      <Icon name="loader-circle" className="size-3 animate-spin" />
+                    ) : (
+                      <Icon name="undo" className="size-3" />
+                    )}
+                  </Button>
                 )}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Preview Dialog */}
+      <Dialog open={previewFile !== null} onOpenChange={(open) => !open && closePreview()}>
+        <DialogContent className="max-w-4xl max-h-[80vh]">
+          <DialogHeader>
+            <DialogTitle className="font-mono text-sm truncate">{previewFile}</DialogTitle>
+          </DialogHeader>
+          {previewLoading && (
+            <div className="flex items-center justify-center py-12">
+              <Icon name="loader-circle" className="size-6 animate-spin text-muted-foreground" />
+            </div>
+          )}
+          {previewError && <div className="text-destructive text-sm py-4">{previewError}</div>}
+          {previewContent && (
+            <ScrollArea className="h-full max-h-[60vh]">
+              <div className="bg-muted rounded-lg border p-3 space-y-0.5 font-mono text-xs">
+                {previewContent.split("\n").map((line) => {
+                  const cls = line.startsWith("+")
+                    ? "text-success bg-success/5"
+                    : line.startsWith("-")
+                      ? "text-destructive bg-destructive/5"
+                      : line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++")
+                        ? "text-muted-foreground"
+                        : "text-foreground";
+                  return (
+                    <div key={line} className={cn(cls, "whitespace-pre")}>
+                      {line.length > 0 ? line : " "}
+                    </div>
+                  );
+                })}
+              </div>
+            </ScrollArea>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

@@ -79,12 +79,26 @@ export interface VibeWorkerInfo {
   elapsedMs: number;
 }
 
-/** The state glyph color of a roster row. */
-function stateDotClass(state: string): string {
-  if (state === "running") return "bg-primary animate-pulse";
-  if (state === "done") return "bg-success";
-  if (state === "failed") return "bg-destructive";
-  return "bg-muted-foreground";
+/** The state glyph for a roster row — icon instead of dot for clarity. */
+function stateIcon(state: string): string {
+  if (state === "running") return "loader-circle";
+  if (state === "done") return "check-circle";
+  if (state === "failed") return "x-circle";
+  return "circle";
+}
+
+function stateIconClass(state: string): string {
+  if (state === "running") return "text-primary animate-spin";
+  if (state === "done") return "text-success";
+  if (state === "failed") return "text-destructive";
+  return "text-muted-foreground";
+}
+
+/** Simplify tier labels: fast → Quick, good → Deep */
+function simplifyTier(tier: string): string {
+  if (tier === "fast") return "Quick";
+  if (tier === "good") return "Deep";
+  return tier;
 }
 
 /** The pinned roster strip (omp's dock HUD): a `Workers · N running` head
@@ -128,17 +142,23 @@ export function VibeWorkerHud({
         (workers.length === 0 ? (
           <p className="text-muted-foreground px-2.5 py-1.5 text-xs">{t("coding.workersEmpty")}</p>
         ) : (
-          <ul className="mt-1 max-h-48 overflow-y-auto">
+          <ul className="mt-1 max-h-48 overflow-y-auto space-y-0.5">
             {workers.map((w) => (
-              <li className="flex items-center gap-2 px-2.5 py-1.5 text-xs" key={w.id}>
-                <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(w.state))} />
+              <li className="flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 rounded" key={w.id}>
+                <Icon
+                  className={cn("size-4 shrink-0", stateIconClass(w.state))}
+                  name={stateIcon(w.state)}
+                  aria-label={w.state}
+                />
                 <span className="text-foreground shrink-0 font-mono">{w.name}</span>
-                <Badge>{w.tier}</Badge>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                  {simplifyTier(w.tier)}
+                </Badge>
                 <span className="text-muted-foreground min-w-0 flex-1 truncate" title={w.lastBrief}>
                   {w.lastBrief}
                 </span>
                 <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
-                  {t("coding.workerTurns", { turns: w.turns })} · {t("coding.workerFiles", { count: w.files.length })}
+                  {w.turns} turns · {w.files.length} files
                 </span>
               </li>
             ))}
