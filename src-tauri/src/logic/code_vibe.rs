@@ -273,6 +273,94 @@ pub(crate) fn scope_key(user_id: &str, root: &Path) -> String {
 	format!("{user_id}:{}", root.display())
 }
 
+/// Headless entry point for real-model verification (`code_vibe_smoke`): one
+/// director turn over `root` with the exact toolset/persona `code_run` uses in
+/// vibe mode, streaming the same [`CodeRunEvent`] union. No workspace picker,
+/// SQLite or Tauri shell required.
+pub fn run_director(
+	user_id: &str,
+	root: PathBuf,
+	goal: String,
+	max_rounds: Option<usize>,
+	token: CancellationToken,
+) -> impl futures_util::Stream<Item = CodeRunEvent> {
+	let user_id = user_id.to_string();
+	async_stream::stream! {
+		let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CodeRunEvent>();
+		struct AbortOnDrop(tokio::task::JoinHandle<()>);
+		impl Drop for AbortOnDrop {
+			fn drop(&mut self) {
+				self.0.abort();
+			}
+		}
+		let worker = {
+			let tx = tx.clone();
+			tokio::spawn(async move {
+				run_director_inner(&user_id, root, goal, max_rounds, &token, &tx).await;
+			})
+		};
+		drop(tx);
+		let mut _abort = AbortOnDrop(worker);
+		while let Some(event) = rx.recv().await {
+			yield event;
+		}
+	}
+}
+
+async fn run_director_inner(
+	user_id: &str,
+	root: PathBuf,
+	goal: String,
+	max_rounds: Option<usize>,
+	token: &CancellationToken,
+	tx: &tokio::sync::mpsc::UnboundedSender<CodeRunEvent>,
+) {
+	let Ok(workspace) = code_tools::CodeWorkspace::shared(root.clone()) else {
+		let _ = tx.send(CodeRunEvent::Error { message: "invalid workspace root".into() });
+		return;
+	};
+	let remote = remote_llm::RemoteLlm::from_env().is_some();
+	let mut limits = LoopLimits::for_tier(remote);
+	if let Some(cap) = max_rounds {
+		limits.max_rounds = cap.clamp(1, 64);
+	}
+	let context = ContextBudget::for_tier(remote);
+	let model = Arc::new(super::code_run::RemoteCodeModel::new(user_id, None));
+	let toolset = build_director_toolset(Arc::new(VibeContext {
+		model: model.clone() as Arc<dyn CodeModel>,
+		workspace,
+		root: root.clone(),
+		limits,
+		context,
+		token: token.clone(),
+		scope_key: scope_key(user_id, &root),
+	}));
+	let system = director_system(&root, toolset.get_tool_definitions(), context);
+	let _ = tx.send(CodeRunEvent::Started {
+		goal: goal.clone(),
+		max_rounds: limits.max_rounds,
+		tier: "vibe".to_string(),
+	});
+	let started = std::time::Instant::now();
+	let outcome = run_loop(&*model, &toolset, &system, "", &goal, limits, token, tx).await;
+	match outcome.error {
+		Some(message) => {
+			let _ = tx.send(CodeRunEvent::Error { message });
+		}
+		None => {
+			let _ = tx.send(CodeRunEvent::Finished {
+				stop_reason: outcome.stop_reason.to_string(),
+				rounds: outcome.rounds,
+				tool_calls: outcome.tool_calls,
+				files: outcome.files,
+				elapsed_ms: started.elapsed().as_millis() as u64,
+				input_tokens: outcome.input_tokens,
+				output_tokens: outcome.output_tokens,
+			});
+		}
+	}
+}
+
 #[derive(Debug)]
 struct VibeError(String);
 
