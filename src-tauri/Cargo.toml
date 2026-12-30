@@ -554,6 +554,10 @@ name = "remote_smoke"
 required-features = ["litert"]
 
 [[example]]
+name = "code_vibe_smoke"
+required-features = ["litert", "code"]
+
+[[example]]
 name = "thinking_smoke"
 required-features = ["litert", "office"]
 

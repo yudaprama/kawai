@@ -200,6 +200,15 @@ pub enum CodeRunEvent {
     /// retained tail, throttled to at most one per 800 ms plus a final
     /// flush when content starts. Cleared when the next round opens.
     Thinking { text: String },
+    /// Live progress from a Vibe worker while a `vibe_spawn`/`vibe_send` call
+    /// executes (`worker` = worker id, `kind` = `text` | `tool` | `preview` |
+    /// `thinking`, `text` = bounded tail). Replaces the previous tail for that
+    /// worker; the real `toolResult` (flat `code_vibe_*` envelope) settles it.
+    VibeProgress {
+        worker: String,
+        kind: String,
+        text: String,
+    },
     /// The model called one tool (the run dispatches it next). `intent` is the
     /// optional 2–6-word label the call carried, lifted out of `args` before
     /// dispatch so card chrome can title the step without parsing JSON.
