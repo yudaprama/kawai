@@ -979,6 +979,7 @@
     "diffTruncated": "… truncated",
     "noteRecapNone": "No settled turn to recap yet.",
     "running": "Working…",
+    "live": "Live",
     "round": "Round {{index}} / {{max}}",
     "tierCloud": "Cloud",
     "tierDevice": "On-device",

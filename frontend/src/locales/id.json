@@ -979,6 +979,7 @@
     "diffTruncated": "… terpotong",
     "noteRecapNone": "Belum ada giliran yang selesai untuk diringkas.",
     "running": "Sedang bekerja…",
+    "live": "Live",
     "round": "Ronde {{index}} / {{max}}",
     "tierCloud": "Cloud",
     "tierDevice": "Lokal",

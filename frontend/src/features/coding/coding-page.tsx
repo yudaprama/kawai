@@ -1,4 +1,14 @@
-import { useCallback, useEffect, memo, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 // Static like platform/index.ts: the module resolves everywhere, only the
 // native dialog CALL is gated behind runningInTauri.
 import { open } from "@tauri-apps/plugin-dialog";
@@ -51,10 +61,39 @@ import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
 import { useTheme } from "@/hooks/use-theme";
 import { ompSkinVars } from "./omp-skin";
+import { OmpMark, SendHorizontal, Square } from "./omp-icons";
 import "./omp-shell.css";
 
 /** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
 type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
+
+/** omp `lib/format.ts` — home-relative, middle-elided path: "~/…/src/coding". */
+function shortenPath(p: string): string {
+  if (p.length === 0) return "";
+  let out = p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+  const segs = out.split("/");
+  if (segs.length > 4) out = `${segs[0]}/…/${segs.slice(-2).join("/")}`;
+  return out;
+}
+
+/** omp `lib/format.ts::fmtPercent` — "73%", clamped 0–100. */
+function fmtPercent(p: number): string {
+  return `${Math.round(Math.min(100, Math.max(0, p)))}%`;
+}
+
+/** omp Composer textarea metrics: line-height 20px + 8px vertical padding
+ *  × 2 (kept in sync with omp-shell.css). */
+const LINE_PX = 20;
+const PAD_Y = 16;
+const MAX_ROWS = 8;
+
+function autosize(el: HTMLTextAreaElement | null): void {
+  if (!el) return;
+  el.style.height = "0px";
+  const max = MAX_ROWS * LINE_PX + PAD_Y;
+  el.style.height = `${Math.max(LINE_PX + PAD_Y, Math.min(el.scrollHeight, max))}px`;
+  el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+}
 
 /**
  * The Coding mode's center pane — pick ONE project folder, then run the
@@ -111,6 +150,8 @@ export function CodingPage({ active }: { active: boolean }) {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [manualPath, setManualPath] = useState("");
+  /** omp's workspace affordance moved into a header popover (sh-ws-menu). */
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
 
   const refreshWorkspace = useCallback(async () => {
     try {
@@ -127,6 +168,16 @@ export function CodingPage({ active }: { active: boolean }) {
   useEffect(() => {
     if (active) void refreshWorkspace();
   }, [active, refreshWorkspace]);
+
+  // omp popover behavior: a pointer outside the switcher/menu closes it.
+  useEffect(() => {
+    if (!wsMenuOpen) return;
+    const close = (e: PointerEvent) => {
+      if (e.target instanceof Element && !e.target.closest(".sh-ws-menu, .sh-ws-btn")) setWsMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [wsMenuOpen]);
 
   const applyWorkspace = useCallback(
     async (path: string) => {
@@ -772,6 +823,27 @@ export function CodingPage({ active }: { active: boolean }) {
     value: input,
   });
 
+  // omp Composer: grow the textarea with its content (capped at MAX_ROWS) —
+  // the height depends on the controlled value through the DOM ref, which
+  // the dependency analyzer cannot see.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ref-measured autosize
+  useLayoutEffect(() => {
+    autosize(textareaRef.current);
+  }, [input]);
+
+  // omp's IME composition guard: the deferred reset bridges WebKit, where the
+  // confirming Enter keydown lands after `compositionend` (kawai's desktop
+  // shell is a WebKit view).
+  const composingRef = useRef(false);
+  const onCompositionStart = useCallback(() => {
+    composingRef.current = true;
+  }, []);
+  const onCompositionEnd = useCallback(() => {
+    setTimeout(() => {
+      composingRef.current = false;
+    }, 0);
+  }, []);
+
   // ── transcript rows (omp transcript model) ──────────────────────────────
   // Every surface folds into ordered rows — persisted turns first (oldest
   // history), then the live run. TranscriptList owns tail-follow + windowing;
@@ -1125,6 +1197,18 @@ export function CodingPage({ active }: { active: boolean }) {
     startRun(goal);
   }, [enqueue, hasWorkspace, input, runVibeDirective, startRun, toggleVibe]);
 
+  /** omp `shouldSubmitOnEnter` (plus the autocomplete hook's first claim). */
+  const onComposerKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+      if (ac.handleKeyDown(e)) return;
+      if (e.key !== "Enter" || e.shiftKey) return;
+      if (e.nativeEvent.isComposing || composingRef.current) return;
+      e.preventDefault();
+      void submit();
+    },
+    [ac, submit],
+  );
+
   // Settled (not user-stopped) runs replay the queue: fire the head once per
   // settle. `phase` flips back to running synchronously (phaseRef inside
   // startRun), so a re-render mid-dequeue cannot double-launch.
@@ -1145,40 +1229,64 @@ export function CodingPage({ active }: { active: boolean }) {
   return (
     <div className="omp-app" style={ompSkinVars(resolvedTheme)}>
       <div aria-hidden="true" className="sh-ambient" />
-      {/* glass header: workspace identity + recent chips + actions */}
+      {/* glass header — omp HeaderBar structure: brand mark, title (the
+          workspace), shortened cwd, status pill, meta chips, context gauge,
+          then the page actions. Workspace switching (recents + picker +
+          manual path) lives in the sh-ws-menu popover under the sh-ws-btn
+          switcher; the WHERE-edits-land invariant the old composer chip
+          carried is the header's permanent title + cwd. */}
       <header className="sh-header">
-        <div className="sh-header-left min-w-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="sh-eyebrow">{t("coding.workspace")}</span>
-              <span className="sh-cwd" title={workspace?.active?.path}>
-                {workspace?.active?.path ?? t("coding.workspaceEmpty")}
-              </span>
-            </div>
-            {recent.length > 0 && (
-              <div className="sh-chip-row">
-                <span className="sh-cwd">{t("coding.recent")}</span>
-                {recent.slice(0, 6).map((r) => (
-                  <button
-                    className={cn("sh-chip", r.path === workspace?.active?.path && "sh-chip--on")}
-                    key={r.path}
-                    onClick={() => void applyWorkspace(r.path)}
-                    title={r.path}
-                    type="button"
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        <div className="sh-header-left">
+          <span className="sh-brand">
+            <OmpMark />
+            <span className="sh-brand-slash">/</span>
+          </span>
+          <span className="sh-title" title={workspace?.active?.path}>
+            {workspace?.active?.label ?? t("coding.workspaceEmpty")}
+          </span>
+          {workspace?.active && (
+            <span className="sh-cwd" title={workspace.active.path}>
+              {shortenPath(workspace.active.path)}
+            </span>
+          )}
+          <button
+            aria-expanded={wsMenuOpen}
+            aria-label={t("coding.workspace")}
+            className={cn("sh-btn sh-btn-icon sh-ws-btn", wsMenuOpen && "sh-btn-on")}
+            onClick={() => setWsMenuOpen((v) => !v)}
+            title={t("coding.workspace")}
+            type="button"
+          >
+            <Icon className="size-3.5" name="folder" />
+          </button>
         </div>
         <div className="sh-header-right">
-          {desktopPicker && (
-            <button className="sh-btn" disabled={workspaceBusy} onClick={() => void pickFolder()} type="button">
-              <Icon className="size-3.5" name="folder-open" />
-              {t("coding.pickFolder")}
-            </button>
+          <span
+            className={`sh-status sh-status-${statusPhase}`}
+            title={busy ? `${workingLabel} · ${formatClock(elapsedMs)}` : undefined}
+          >
+            <span aria-hidden="true" className={`sh-dot sh-dot-${statusPhase}`} />
+            {statusLabel}
+          </span>
+          {tierLabel && <span className="sh-chip sh-chip-meta">{tierLabel}</span>}
+          {vibe && (
+            <span className="sh-chip sh-chip-meta" title={t("coding.cmdVibe")}>
+              {t("coding.tierVibe")}
+            </span>
+          )}
+          {busy && run.maxRounds != null && run.round > 0 && (
+            <span className="sh-chip sh-chip-meta">{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
+          )}
+          {ctxPct != null && (
+            <span
+              className={ctxPct > 80 ? "sh-gauge sh-gauge-warn" : "sh-gauge"}
+              title={`context · ${fmtPercent(ctxPct)} · ${formatTokenCount(run.usage?.inputTokens ?? 0)} in · ${formatTokenCount(run.usage?.outputTokens ?? 0)} out`}
+            >
+              <span className="sh-gauge-track">
+                <span className="sh-gauge-fill" style={{ width: `${Math.min(100, Math.max(0, ctxPct))}%` }} />
+              </span>
+              <span className="sh-gauge-pct">{fmtPercent(ctxPct)}</span>
+            </span>
           )}
           {hasWorkspace && (
             <>
@@ -1216,34 +1324,73 @@ export function CodingPage({ active }: { active: boolean }) {
             </>
           )}
         </div>
+        {wsMenuOpen && (
+          <div className="sh-ws-menu" role="menu">
+            {recent.length > 0 && <p className="sh-ws-menu-label">{t("coding.recent")}</p>}
+            {recent.slice(0, 6).map((r) => (
+              <button
+                className={cn("sh-ws-menu-row", r.path === workspace?.active?.path && "sh-ws-menu-row--on")}
+                key={r.path}
+                onClick={() => {
+                  setWsMenuOpen(false);
+                  void applyWorkspace(r.path);
+                }}
+                role="menuitem"
+                title={r.path}
+                type="button"
+              >
+                <span className="min-w-0 truncate">{r.label}</span>
+                <span className="sh-ws-menu-path">{shortenPath(r.path)}</span>
+              </button>
+            ))}
+            {desktopPicker && (
+              <button
+                className="sh-ws-menu-row"
+                disabled={workspaceBusy}
+                onClick={() => void pickFolder()}
+                role="menuitem"
+                type="button"
+              >
+                <Icon className="size-3.5" name="folder-open" />
+                {t("coding.pickFolder")}
+              </button>
+            )}
+            {!desktopPicker && (
+              <div className="flex items-center gap-2 p-1.5">
+                <Input
+                  aria-label={t("coding.needsDesktop")}
+                  className="h-7 flex-1 font-mono text-xs"
+                  onChange={(e) => setManualPath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      setWsMenuOpen(false);
+                      void applyWorkspace(manualPath);
+                    }
+                  }}
+                  placeholder={t("coding.pathPlaceholder")}
+                  value={manualPath}
+                />
+                <button
+                  className="sh-btn"
+                  disabled={workspaceBusy || !manualPath.trim()}
+                  onClick={() => {
+                    setWsMenuOpen(false);
+                    void applyWorkspace(manualPath);
+                  }}
+                  type="button"
+                >
+                  {t("coding.applyPath")}
+                </button>
+              </div>
+            )}
+            {workspaceError && (
+              <p className="sh-ws-menu-error" role="alert">
+                {t("coding.loadFailed")}: {workspaceError}
+              </p>
+            )}
+          </div>
+        )}
       </header>
-      {!desktopPicker && (
-        <div className="relative z-10 flex items-center gap-2 px-4 pb-2">
-          <span className="sh-cwd">{t("coding.needsDesktop")}</span>
-          <Input
-            className="h-7 flex-1 font-mono text-xs"
-            onChange={(e) => setManualPath(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void applyWorkspace(manualPath);
-            }}
-            placeholder={t("coding.pathPlaceholder")}
-            value={manualPath}
-          />
-          <button
-            className="sh-btn"
-            disabled={workspaceBusy || !manualPath.trim()}
-            onClick={() => void applyWorkspace(manualPath)}
-            type="button"
-          >
-            {t("coding.applyPath")}
-          </button>
-        </div>
-      )}
-      {workspaceError && (
-        <p className="text-destructive relative z-10 px-4 pb-2 font-mono text-xs" role="alert">
-          {t("coding.loadFailed")}: {workspaceError}
-        </p>
-      )}
 
       {/* inset panel: the transcript column + docked composer, framed on
           the ambient page background (omp's shell model) */}
@@ -1392,33 +1539,19 @@ export function CodingPage({ active }: { active: boolean }) {
                   />
                 )}
                 <div className="sh-composer-inner">
-                  {/* Context chip: WHERE edits will land must always be visible
-                      while the composer is live — misdirected edits are the worst
-                      failure of a coding agent. Click re-picks on desktop. */}
-                  <button
-                    className="sh-cwd-btn"
-                    disabled={!desktopPicker}
-                    onClick={() => desktopPicker && void pickFolder()}
-                    title={workspace?.active?.path}
-                    type="button"
-                  >
-                    <Icon className="size-3.5 shrink-0" name="folder" />
-                    <span className="sh-cwd-label">{workspace?.active?.label}</span>
-                    {desktopPicker && <span aria-hidden="true">⌄</span>}
-                  </button>
+                  {/* omp Composer markup: bare textarea + actions row (queued
+                      pill, Stop, Send). The busy metrics moved to the header
+                      (status pill title + context gauge); the WHERE-edits-land
+                      identity is the header's permanent title + cwd. */}
                   <textarea
-                    className="sh-composer-input min-h-9"
+                    className="sh-composer-input"
                     onChange={(e) => {
                       setInput(e.currentTarget.value);
                       ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
                     }}
-                    onKeyDown={(e) => {
-                      if (ac.handleKeyDown(e)) return;
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        void submit();
-                      }
-                    }}
+                    onCompositionEnd={onCompositionEnd}
+                    onCompositionStart={onCompositionStart}
+                    onKeyDown={onComposerKeyDown}
                     onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
                     placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
                     ref={textareaRef}
@@ -1427,28 +1560,9 @@ export function CodingPage({ active }: { active: boolean }) {
                     value={input}
                   />
                   <div className="sh-composer-actions">
-                    {busy && (
-                      <span className="sh-status" title={workingLabel}>
-                        <Icon className="size-3 animate-spin" name="loader-circle" />
-                        {formatClock(elapsedMs)}
-                        {run.maxRounds != null && run.round > 0 && (
-                          <span>{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
-                        )}
-                        {run.usage != null && run.usage.maxContextChars > 0 && (
-                          <span
-                            title={`${formatTokenCount(run.usage.inputTokens)} in · ${formatTokenCount(run.usage.outputTokens)} out`}
-                          >
-                            ctx {Math.min(100, Math.round((run.usage.contextChars / run.usage.maxContextChars) * 100))}%
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    {/* omp's status-line segment, passive: the only Vibe switch is
-                        the input itself (`/vibe` in, `/vibe` again out) — no button. */}
-                    {vibe && !busy && (
-                      <span className="sh-vibe" title={t("coding.cmdVibe")}>
-                        <span aria-hidden="true" className="sh-vibe-dot" />
-                        Vibe
+                    {busy && queue.length > 0 && (
+                      <span className="sh-queued">
+                        <span className="sh-queued-label">{t("coding.queued")} </span>×{queue.length}
                       </span>
                     )}
                     {busy ? (
@@ -1461,10 +1575,10 @@ export function CodingPage({ active }: { active: boolean }) {
                         className="sh-btn sh-btn-primary"
                         disabled={!input.trim()}
                         onClick={() => void submit()}
+                        title="send (Enter)"
                         type="button"
                       >
-                        <Icon className="size-3.5" name="send" />
-                        {t("coding.send")}
+                        <SendHorizontal size={12} /> <span className="sh-btn-label">{t("coding.send")}</span>
                       </button>
                     )}
                   </div>

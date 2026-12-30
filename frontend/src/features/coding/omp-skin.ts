@@ -61,6 +61,11 @@ const DARK: Record<string, string> = {
   "--sh-accent": "#f068c8",
   "--sh-accent-fg": "#ffffff",
   "--sh-accent-muted": "rgba(237, 74, 191, 0.14)",
+  "--sh-accent-gradient": "linear-gradient(100deg, var(--sh-accent-a), var(--sh-accent-b))",
+  // Brand-mark gradient stops (omp `--mark-*`): mode-agnostic, shared by both blocks.
+  "--sh-mark-a": "oklch(0.7 0.24 340)",
+  "--sh-mark-b": "oklch(0.62 0.21 295)",
+  "--sh-mark-c": "oklch(0.81 0.14 200)",
   "--sh-ambient-a": "rgba(90, 216, 230, 0.07)",
   "--sh-ambient-b": "rgba(237, 74, 191, 0.06)",
   "--sh-ok": "#3ecf8e",
@@ -127,6 +132,11 @@ const LIGHT: Record<string, string> = {
   "--sh-accent": "#c42596",
   "--sh-accent-fg": "#ffffff",
   "--sh-accent-muted": "rgba(212, 46, 163, 0.1)",
+  "--sh-accent-gradient": "linear-gradient(100deg, var(--sh-accent-a), var(--sh-accent-b))",
+  // omp's light block does not override the mark/gradient stops (shared values).
+  "--sh-mark-a": "oklch(0.7 0.24 340)",
+  "--sh-mark-b": "oklch(0.62 0.21 295)",
+  "--sh-mark-c": "oklch(0.81 0.14 200)",
   "--sh-ambient-a": "rgba(31, 169, 187, 0.06)",
   "--sh-ambient-b": "rgba(212, 46, 163, 0.05)",
   "--sh-ok": "#12a36b",
@@ -152,8 +162,8 @@ const LIGHT: Record<string, string> = {
   "--sh-font-mono": "var(--font-mono)",
 };
 
-/** omp tokens.css carries `--mark-*` brand gradient stops; the Coding page
- *  has no brand mark, so they are not ported. */
+/** omp tokens.css carries `--mark-*` brand gradient stops; the OmpMark glyph
+ *  on the page header resolves them through the `--sh-mark-*` entries above. */
 export function ompSkinVars(mode: ResolvedTheme): CSSProperties {
   return (mode === "dark" ? DARK : LIGHT) as CSSProperties;
 }
