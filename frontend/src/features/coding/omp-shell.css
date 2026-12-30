@@ -1,0 +1,494 @@
+/* omp shell chrome (`sh-*`) — ported from oh-my-pi collab-web
+ * `components/shell/shell.css` (see PLAN-omp-webui.md §10). Layout and
+ * values kept verbatim; every color resolves a `--sh-*` var written inline
+ * on the page root by `omp-skin.ts`, so the chrome follows the forced omp
+ * skin in both modes with no component code. Only the classes the Coding
+ * page uses are ported: ambient, glass header, inset panel, docked
+ * composer, control buttons, chips and status pills. omp's rail, connect
+ * screen, banners, toasts and ask-options stay unported (kawai panels own
+ * those roles). */
+
+@keyframes sh-rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes sh-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.4;
+	}
+}
+
+/* ---- app frame ---- */
+
+.omp-app {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	flex: 1;
+	background: var(--sh-bg);
+	color: var(--sh-fg);
+	font-family: var(--sh-font-ui);
+}
+
+.omp-app ::selection {
+	background: var(--sh-accent-muted);
+}
+
+.omp-app input,
+.omp-app textarea {
+	caret-color: var(--sh-accent);
+}
+
+.sh-ambient {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background:
+		radial-gradient(60rem 28rem at 12% -10%, var(--sh-ambient-a), transparent 70%),
+		radial-gradient(50rem 26rem at 95% -12%, var(--sh-ambient-b), transparent 70%);
+}
+
+/* ---- glass header ---- */
+
+.sh-header {
+	position: relative;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: var(--sh-topbar-h);
+	padding: 8px 12px 8px 16px;
+	background: color-mix(in srgb, var(--sh-bg) 72%, transparent);
+	backdrop-filter: blur(14px) saturate(160%);
+	-webkit-backdrop-filter: blur(14px) saturate(160%);
+}
+
+.sh-header-left {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.sh-header-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+}
+
+.sh-eyebrow {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--sh-fg-muted);
+	white-space: nowrap;
+}
+
+.sh-cwd {
+	font: 400 11.5px / 1.5 var(--sh-font-mono);
+	color: var(--sh-faint);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.sh-chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 3px;
+}
+
+.sh-chip {
+	display: inline-flex;
+	align-items: center;
+	height: 22px;
+	padding: 0 8px;
+	font: 400 11.5px / 1 var(--sh-font-mono);
+	color: var(--sh-fg-muted);
+	background: var(--sh-raised);
+	border: 1px solid var(--sh-border);
+	border-radius: 999px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		color 120ms ease-out,
+		border-color 120ms ease-out;
+}
+
+button.sh-chip:hover {
+	color: var(--sh-fg);
+	border-color: var(--sh-border-strong);
+}
+
+.sh-chip--on {
+	color: var(--sh-fg);
+	border-color: var(--sh-accent);
+	background: var(--sh-accent-muted);
+}
+
+/* ---- shared controls ---- */
+
+.sh-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 12px;
+	font-size: 13px;
+	font-weight: 500;
+	font-family: var(--sh-font-ui);
+	white-space: nowrap;
+	color: var(--sh-fg);
+	background: var(--sh-overlay);
+	border: 1px solid var(--sh-border-strong);
+	border-radius: var(--sh-radius);
+	cursor: pointer;
+	transition:
+		background 120ms ease-out,
+		color 120ms ease-out,
+		border-color 120ms ease-out,
+		transform 120ms ease-out;
+}
+
+.sh-btn:hover:not(:disabled) {
+	border-color: var(--sh-edge-top);
+	background: color-mix(in srgb, var(--sh-overlay) 88%, var(--sh-fg));
+}
+
+.sh-btn:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.sh-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+/* Primary = inverse ink: the one lead action of a surface. */
+.sh-btn-primary {
+	color: var(--sh-fg-inverse);
+	background: var(--sh-fg);
+	border-color: transparent;
+}
+
+.sh-btn-primary:hover:not(:disabled) {
+	color: var(--sh-fg-inverse);
+	background: color-mix(in srgb, var(--sh-fg) 86%, transparent);
+	border-color: transparent;
+}
+
+.sh-btn-stop {
+	color: var(--sh-err);
+	background: color-mix(in srgb, var(--sh-err) 12%, transparent);
+	border-color: color-mix(in srgb, var(--sh-err) 30%, transparent);
+}
+
+.sh-btn-stop:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--sh-err) 18%, transparent);
+	border-color: color-mix(in srgb, var(--sh-err) 45%, transparent);
+}
+
+.sh-btn-icon {
+	position: relative;
+	width: 30px;
+	padding: 0;
+	color: var(--sh-fg-muted);
+	background: transparent;
+	border-color: transparent;
+}
+
+.sh-btn-icon:hover:not(:disabled) {
+	color: var(--sh-fg);
+	background: var(--sh-hover);
+	border-color: transparent;
+}
+
+.sh-btn-on {
+	color: var(--sh-fg);
+	background: var(--sh-selected);
+}
+
+/* ---- main panel ---- */
+
+.sh-main {
+	position: relative;
+	display: flex;
+	gap: 0;
+	flex: 1;
+	min-height: 0;
+	padding: 0 8px 8px;
+	overflow: hidden;
+}
+
+/* The inset panel: one surface step off the page, hairline edge. */
+.sh-panel {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	background: var(--sh-panel);
+	border: 1px solid var(--sh-border);
+	border-radius: var(--sh-radius-xl);
+	box-shadow: var(--sh-shadow-card);
+	overflow: hidden;
+}
+
+.sh-transcript {
+	width: 100%;
+	max-width: 900px;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.sh-transcript-empty {
+	width: 100%;
+	max-width: 900px;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+/* ---- docked composer ---- */
+
+.sh-composer {
+	width: 100%;
+	max-width: 900px;
+	padding: 0 16px 16px;
+}
+
+.sh-composer-inner {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+	padding: 8px 8px 8px 12px;
+	border-radius: var(--sh-radius-lg);
+	border: 1px solid transparent;
+	background:
+		linear-gradient(var(--sh-raised), var(--sh-raised)) padding-box,
+		linear-gradient(180deg, var(--sh-edge-top), var(--sh-edge-bottom) 60%) border-box;
+	box-shadow: var(--sh-shadow-card);
+	transition: box-shadow 160ms ease-out;
+}
+
+.sh-composer-inner:focus-within {
+	box-shadow:
+		0 0 0 3px var(--sh-ring-soft),
+		var(--sh-shadow-card);
+}
+
+.sh-composer-input {
+	flex: 1;
+	min-width: 0;
+	padding: 5px 0;
+	font-size: 14px;
+	line-height: 20px;
+	font-family: var(--sh-font-ui);
+	color: var(--sh-fg);
+	background: transparent;
+	border: 0;
+	resize: none;
+	outline: none;
+}
+
+.sh-composer-input::placeholder {
+	color: var(--sh-faint);
+}
+
+.sh-composer-input:disabled {
+	opacity: 0.55;
+}
+
+.sh-composer-input:focus-visible {
+	outline: none;
+}
+
+.sh-composer-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	padding-bottom: 2px;
+}
+
+/* Workspace chip at the composer's left edge: WHERE edits land stays
+ * visible while typing (click re-picks on desktop). */
+.sh-cwd-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	max-width: 180px;
+	height: 28px;
+	padding: 0 8px;
+	font: 400 12px / 1 var(--sh-font-mono);
+	color: var(--sh-fg-muted);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--sh-radius);
+	cursor: pointer;
+	transition:
+		color 120ms ease-out,
+		background 120ms ease-out;
+}
+
+.sh-cwd-btn:hover:not(:disabled) {
+	color: var(--sh-fg);
+	background: var(--sh-hover);
+}
+
+.sh-cwd-btn:disabled {
+	cursor: default;
+}
+
+.sh-cwd-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---- status pills ---- */
+
+.sh-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 26px;
+	padding: 0 10px 0 9px;
+	font-size: 12px;
+	font-weight: 500;
+	font-family: var(--sh-font-mono);
+	color: var(--sh-fg-muted);
+	background: var(--sh-raised);
+	border: 1px solid var(--sh-border);
+	border-radius: 999px;
+	white-space: nowrap;
+}
+
+.sh-queued {
+	display: inline-flex;
+	align-items: center;
+	height: 22px;
+	padding: 0 8px;
+	font: 400 11.5px / 1 var(--sh-font-mono);
+	color: var(--sh-accent);
+	background: var(--sh-accent-muted);
+	border-radius: 999px;
+	white-space: nowrap;
+}
+
+/* Docked panels above the composer (history / settings / queue): raised
+ * cards framed like the composer, inside the panel column. */
+.sh-dock {
+	width: 100%;
+	margin-bottom: 8px;
+	padding: 8px;
+	font-size: 12px;
+	color: var(--sh-fg-muted);
+	background: var(--sh-raised);
+	border: 1px solid var(--sh-border);
+	border-radius: var(--sh-radius-lg);
+	animation: sh-rise 360ms var(--sh-ease-out) backwards;
+}
+
+.sh-dock-list {
+	max-height: 256px;
+	overflow-y: auto;
+}
+
+.sh-dock-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 8px;
+	text-align: left;
+	color: var(--sh-fg);
+	background: transparent;
+	border: 0;
+	border-radius: var(--sh-radius-sm);
+	cursor: pointer;
+	transition: background 120ms ease-out;
+}
+
+.sh-dock-row:hover {
+	background: var(--sh-hover);
+}
+
+.sh-dock-row--on {
+	background: var(--sh-selected);
+}
+
+.sh-dock-meta {
+	font: 400 10px / 1.4 var(--sh-font-mono);
+	color: var(--sh-fg-muted);
+}
+
+.sh-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--sh-fg-faint);
+}
+
+.sh-dot--ok {
+	background: var(--sh-ok);
+}
+
+.sh-dot--err {
+	background: var(--sh-err);
+}
+
+.sh-dot--warn {
+	background: var(--sh-warn);
+}
+
+/* Vibe armed pill: the accent speaks, no button (the input is the switch). */
+.sh-vibe {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 22px;
+	padding: 0 8px;
+	font: 500 11.5px / 1 var(--sh-font-mono);
+	color: var(--sh-accent);
+	background: var(--sh-accent-muted);
+	border-radius: 999px;
+	white-space: nowrap;
+}
+
+.sh-vibe-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--sh-accent);
+	animation: sh-pulse 1.2s ease-in-out infinite;
+}

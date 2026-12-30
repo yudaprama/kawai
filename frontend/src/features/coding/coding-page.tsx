@@ -4,7 +4,6 @@ import { useCallback, useEffect, memo, useMemo, useRef, useState, type ReactNode
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/shared/icon";
 import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
@@ -50,6 +49,9 @@ import { useComposerAutocomplete } from "./use-composer-autocomplete";
 import { VibeWorkerHud, VibeWorkerLiveCard, type VibeWorkerInfo } from "./vibe-console";
 import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
+import { useTheme } from "@/hooks/use-theme";
+import { ompSkinVars } from "./omp-skin";
+import "./omp-shell.css";
 
 /** One git checkpoint on kawai's chain (`code_git_checkpoints`). */
 type CodeCheckpoint = { id: string; label: string; createdAtMs: number };
@@ -99,6 +101,10 @@ type RunPhase = "idle" | "running" | "stopping";
 
 export function CodingPage({ active }: { active: boolean }) {
   const { t } = useI18n();
+  // The omp skin follows the app's resolved light/dark mode (the token map
+  // rides inline on the page root, so the rest of the app keeps the user's
+  // palette).
+  const { resolvedTheme } = useTheme();
 
   // ── workspace ────────────────────────────────────────────────────────────
   const [workspace, setWorkspace] = useState<WorkspaceList | null>(null);
@@ -1137,341 +1143,337 @@ export function CodingPage({ active }: { active: boolean }) {
   const recent = workspace?.recent ?? [];
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* workspace card */}
-      <div className="bg-background space-y-2 border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            {t("coding.workspace")}
-          </span>
-          <span
-            className={cn("truncate font-mono text-xs", hasWorkspace ? "text-foreground" : "text-muted-foreground")}
-            title={workspace?.active?.path}
-          >
-            {workspace?.active?.path ?? t("coding.workspaceEmpty")}
-          </span>
-          {desktopPicker ? (
-            <Button
-              className="ml-auto shrink-0"
-              disabled={workspaceBusy}
-              onClick={() => void pickFolder()}
-              size="sm"
-              variant="outline"
-            >
-              <Icon className="size-3.5" name="folder-open" />
-              {t("coding.pickFolder")}
-            </Button>
-          ) : null}
-        </div>
-        {!desktopPicker && (
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground text-xs">{t("coding.needsDesktop")}</span>
-            <Input
-              className="h-7 flex-1 font-mono text-xs"
-              onChange={(e) => setManualPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void applyWorkspace(manualPath);
-              }}
-              placeholder={t("coding.pathPlaceholder")}
-              value={manualPath}
-            />
-            <Button
-              disabled={workspaceBusy || !manualPath.trim()}
-              onClick={() => void applyWorkspace(manualPath)}
-              size="sm"
-              variant="outline"
-            >
-              {t("coding.applyPath")}
-            </Button>
-          </div>
-        )}
-        {recent.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground text-xs">{t("coding.recent")}</span>
-            {recent.slice(0, 6).map((r) => (
-              <button
-                className={cn(
-                  "bg-muted text-muted-foreground hover:text-foreground rounded-full px-2 py-0.5 font-mono text-[0.625rem] transition-colors",
-                  r.path === workspace?.active?.path && "text-foreground bg-accent",
-                )}
-                key={r.path}
-                onClick={() => void applyWorkspace(r.path)}
-                title={r.path}
-                type="button"
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {workspaceError && (
-          <p className="text-destructive font-mono text-xs" role="alert">
-            {t("coding.loadFailed")}: {workspaceError}
-          </p>
-        )}
-      </div>
-
-      {/* transcript — the omp transcript model: ordered rows, tail-follow,
-          windowed mounting with a "show earlier" affordance */}
-      {!hasWorkspace ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <div className="bg-card text-muted-foreground mx-auto mt-16 max-w-md space-y-2 rounded-lg border p-6 text-center text-sm">
-            <Icon className="text-muted-foreground mx-auto size-8" name="folder-open" />
-            <p>{t("coding.noWorkspaceHint")}</p>
-          </div>
-        </div>
-      ) : (
-        <TranscriptList
-          ariaLabel={t("coding.workspace")}
-          className="mx-auto min-h-0 w-full max-w-3xl flex-1"
-          controller={scroll}
-          earlierLabel={(hidden) => t("coding.showEarlier", { count: hidden })}
-          empty={!busy && rows.length === 0}
-          emptyLabel={t("coding.transcriptEmpty")}
-          rows={rows}
-          working={showShimmer}
-          workingLabel={workingLabel}
-        />
-      )}
-      {undoError && (
-        <p className="text-destructive px-4 pb-1 font-mono text-xs" role="alert">
-          {t("coding.undoFailed")}: {undoError}
-        </p>
-      )}
-      <CheckpointsStrip
-        armed={armedRestore}
-        checkpoints={checkpoints}
-        error={restoreError}
-        onArm={(id) => setArmedRestore((cur) => (cur === id ? null : id))}
-        onRestore={(id) => void restoreCheckpoint(id)}
-        restoring={restoring}
-      />
-
-      {/* composer */}
-      {hasWorkspace && (
-        <div className="bg-background border-t px-4 py-3">
-          <div className="mx-auto mb-1.5 flex max-w-3xl items-center justify-between">
-            {/* Context chip: WHERE edits will land must always be visible
-                while the composer is live — misdirected edits are the worst
-                failure of a coding agent. Click re-picks on desktop. */}
-            <button
-              className={cn(
-                "hover:bg-accent flex max-w-[75%] items-center gap-1.5 rounded-md px-2 py-1 text-left",
-                "text-muted-foreground hover:text-foreground text-xs transition-colors",
-              )}
-              onClick={() => desktopPicker && void pickFolder()}
-              title={workspace?.active?.path}
-              type="button"
-            >
-              <Icon className="size-3.5 shrink-0" name="folder" />
-              <span className="truncate font-mono">{workspace?.active?.label}</span>
-              {desktopPicker && <span aria-hidden="true">⌄</span>}
-            </button>
-            <span className="flex items-center gap-1.5">
-              {busy && (
-                <span className="text-muted-foreground flex items-center gap-1.5 font-mono text-xs">
-                  <Icon className="size-3.5 animate-spin" name="loader-circle" />
-                  {t("coding.running")}
-                  <span>{formatClock(elapsedMs)}</span>
-                  {run.maxRounds != null && run.round > 0 && (
-                    <span>{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
-                  )}
-                  {run.usage != null && run.usage.maxContextChars > 0 && (
-                    <span
-                      title={`${formatTokenCount(run.usage.inputTokens)} in · ${formatTokenCount(run.usage.outputTokens)} out`}
-                    >
-                      ctx {Math.min(100, Math.round((run.usage.contextChars / run.usage.maxContextChars) * 100))}%
-                    </span>
-                  )}
-                </span>
-              )}
-              {/* omp's status-line segment, passive: the only Vibe switch is
-                  the input itself (`/vibe` in, `/vibe` again out) — no button. */}
-              {vibe && !busy && (
-                <span className="text-primary flex items-center gap-1.5 font-mono text-xs" title={t("coding.cmdVibe")}>
-                  <span aria-hidden="true" className="bg-primary size-1.5 animate-pulse rounded-full" />
-                  Vibe
-                </span>
-              )}
-              <Button
-                aria-label={t("coding.expandTools")}
-                aria-pressed={cardsExpanded === true}
-                className={cn(
-                  "text-muted-foreground hover:text-foreground",
-                  cardsExpanded != null && "bg-accent text-accent-foreground",
-                )}
-                onClick={cycleCards}
-                size="sm"
-                title={`${t("coding.expandTools")} (Ctrl+O)`}
-                variant="ghost"
-              >
-                <Icon className="size-3.5" name="chevrons-up-down" />
-              </Button>
-              <Button
-                aria-expanded={historyOpen}
-                aria-label={t("coding.history")}
-                className="text-muted-foreground hover:text-foreground"
-                disabled={busy}
-                onClick={openHistory}
-                size="sm"
-                title={t("coding.history")}
-                variant="ghost"
-              >
-                <Icon className="size-3.5" name="history" />
-              </Button>
-              <Button
-                aria-expanded={settingsOpen}
-                aria-label={t("coding.settings")}
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => setSettingsOpen((v) => !v)}
-                size="sm"
-                title={t("coding.settings")}
-                variant="ghost"
-              >
-                <Icon className="size-3.5" name="settings" />
-              </Button>
-            </span>
-          </div>
-          {historyOpen && (
-            <div className="bg-card mx-auto mb-1.5 max-w-3xl rounded-md border px-1.5 py-1.5 text-xs">
-              {history.length === 0 ? (
-                <p className="text-muted-foreground px-2 py-1.5">{t("coding.historyEmpty")}</p>
-              ) : (
-                <ul className="max-h-64 overflow-y-auto">
-                  {history.map((s) => {
-                    const outcome = runOutcome(s);
-                    return (
-                      <li key={s.runId}>
-                        <button
-                          className={cn(
-                            "hover:bg-accent flex w-full items-center gap-2 rounded px-2 py-1.5 text-left",
-                            viewing?.runId === s.runId && "bg-accent",
-                          )}
-                          onClick={() => viewRun(s)}
-                          type="button"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              outcome === "ok" && "bg-success",
-                              outcome === "err" && "bg-destructive",
-                              outcome === "limit" && "bg-muted-foreground",
-                            )}
-                          />
-                          <span className="text-foreground min-w-0 flex-1 truncate">{s.goal}</span>
-                          <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
-                            {s.turns} turns · {s.toolCalls} tools · {s.changedFiles} files
-                          </span>
-                          <span className="text-muted-foreground w-8 shrink-0 text-right font-mono text-[10px]">
-                            {formatRunAge(s.updatedAt, Date.now())}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-          {settingsOpen && (
-            <div className="bg-card mx-auto mb-1.5 flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2 text-xs">
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={settings.recap}
-                  className="accent-primary size-3.5"
-                  onChange={(e) => update({ recap: e.target.checked })}
-                  type="checkbox"
-                />
-                {t("coding.recapEnabled")}
-              </label>
-              <span className={cn("flex items-center gap-1.5", !settings.recap && "opacity-50")}>
-                {t("coding.recapIdleSeconds")}
-                <Input
-                  aria-label={t("coding.recapIdleSeconds")}
-                  className="h-6 w-16 text-xs"
-                  defaultValue={settings.recapIdleSeconds}
-                  disabled={!settings.recap}
-                  key={settings.recapIdleSeconds}
-                  max={RECAP_IDLE_MAX_SECONDS}
-                  min={RECAP_IDLE_MIN_SECONDS}
-                  onBlur={(e) => update({ recapIdleSeconds: Number(e.target.value) })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                  type="number"
-                />
+    <div className="omp-app" style={ompSkinVars(resolvedTheme)}>
+      <div aria-hidden="true" className="sh-ambient" />
+      {/* glass header: workspace identity + recent chips + actions */}
+      <header className="sh-header">
+        <div className="sh-header-left min-w-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="sh-eyebrow">{t("coding.workspace")}</span>
+              <span className="sh-cwd" title={workspace?.active?.path}>
+                {workspace?.active?.path ?? t("coding.workspaceEmpty")}
               </span>
             </div>
-          )}
-          {(vibe || roster.length > 0) && (
-            <VibeWorkerHud onToggle={() => setRosterOpen((v) => !v)} open={rosterOpen} workers={roster} />
-          )}
-          {queue.length > 0 && (
-            <div className="mx-auto mb-1.5 max-w-3xl">
-              <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-                {t("coding.queued")} · {queue.length}
-              </p>
-              <ul className="mt-1 space-y-0.5">
-                {queue.map((q) => (
-                  <li className="flex items-center gap-2" key={q.id}>
-                    <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{q.goal}</span>
-                    <Button
-                      aria-label={t("coding.removeQueued")}
-                      className="text-muted-foreground hover:text-foreground h-6 shrink-0 px-1.5"
-                      onClick={() => removeQueued(q.id)}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <Icon className="size-3" name="x" />
-                    </Button>
-                  </li>
+            {recent.length > 0 && (
+              <div className="sh-chip-row">
+                <span className="sh-cwd">{t("coding.recent")}</span>
+                {recent.slice(0, 6).map((r) => (
+                  <button
+                    className={cn("sh-chip", r.path === workspace?.active?.path && "sh-chip--on")}
+                    key={r.path}
+                    onClick={() => void applyWorkspace(r.path)}
+                    title={r.path}
+                    type="button"
+                  >
+                    {r.label}
+                  </button>
                 ))}
-              </ul>
-            </div>
-          )}
-          <div className="relative mx-auto flex max-w-3xl items-end gap-2">
-            {ac.open && (
-              <ComposerSuggest
-                emptyLabel={t("coding.noFiles")}
-                items={ac.items}
-                onPick={ac.pick}
-                selected={ac.selected}
-              />
-            )}
-            <Textarea
-              className="min-h-9 flex-1 resize-none"
-              onChange={(e) => {
-                setInput(e.currentTarget.value);
-                ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
-              }}
-              onKeyDown={(e) => {
-                if (ac.handleKeyDown(e)) return;
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submit();
-                }
-              }}
-              onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
-              placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
-              ref={textareaRef}
-              rows={1}
-              value={input}
-            />
-            {busy ? (
-              <Button onClick={stop} size="sm" variant="outline">
-                <Icon className="size-3.5" name="square" />
-                {t("coding.stop")}
-              </Button>
-            ) : (
-              <Button disabled={!input.trim()} onClick={() => void submit()} size="sm">
-                <Icon className="size-3.5" name="send" />
-                {t("coding.send")}
-              </Button>
+              </div>
             )}
           </div>
         </div>
+        <div className="sh-header-right">
+          {desktopPicker && (
+            <button className="sh-btn" disabled={workspaceBusy} onClick={() => void pickFolder()} type="button">
+              <Icon className="size-3.5" name="folder-open" />
+              {t("coding.pickFolder")}
+            </button>
+          )}
+          {hasWorkspace && (
+            <>
+              <button
+                aria-label={t("coding.expandTools")}
+                aria-pressed={cardsExpanded === true}
+                className={cn("sh-btn sh-btn-icon", cardsExpanded != null && "sh-btn-on")}
+                onClick={cycleCards}
+                title={`${t("coding.expandTools")} (Ctrl+O)`}
+                type="button"
+              >
+                <Icon className="size-3.5" name="chevrons-up-down" />
+              </button>
+              <button
+                aria-expanded={historyOpen}
+                aria-label={t("coding.history")}
+                className="sh-btn sh-btn-icon"
+                disabled={busy}
+                onClick={openHistory}
+                title={t("coding.history")}
+                type="button"
+              >
+                <Icon className="size-3.5" name="history" />
+              </button>
+              <button
+                aria-expanded={settingsOpen}
+                aria-label={t("coding.settings")}
+                className="sh-btn sh-btn-icon"
+                onClick={() => setSettingsOpen((v) => !v)}
+                title={t("coding.settings")}
+                type="button"
+              >
+                <Icon className="size-3.5" name="settings" />
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+      {!desktopPicker && (
+        <div className="relative z-10 flex items-center gap-2 px-4 pb-2">
+          <span className="sh-cwd">{t("coding.needsDesktop")}</span>
+          <Input
+            className="h-7 flex-1 font-mono text-xs"
+            onChange={(e) => setManualPath(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void applyWorkspace(manualPath);
+            }}
+            placeholder={t("coding.pathPlaceholder")}
+            value={manualPath}
+          />
+          <button
+            className="sh-btn"
+            disabled={workspaceBusy || !manualPath.trim()}
+            onClick={() => void applyWorkspace(manualPath)}
+            type="button"
+          >
+            {t("coding.applyPath")}
+          </button>
+        </div>
       )}
+      {workspaceError && (
+        <p className="text-destructive relative z-10 px-4 pb-2 font-mono text-xs" role="alert">
+          {t("coding.loadFailed")}: {workspaceError}
+        </p>
+      )}
+
+      {/* inset panel: the transcript column + docked composer, framed on
+          the ambient page background (omp's shell model) */}
+      <div className="sh-main">
+        <div className="sh-panel">
+          <div className="sh-transcript">
+            {/* transcript — the omp transcript model: ordered rows, tail-follow,
+                windowed mounting with a "show earlier" affordance */}
+            {!hasWorkspace ? (
+              <div className="sh-transcript-empty">
+                <div className="bg-card text-muted-foreground mx-auto max-w-md space-y-2 rounded-lg border p-6 text-center text-sm">
+                  <Icon className="text-muted-foreground mx-auto size-8" name="folder-open" />
+                  <p>{t("coding.noWorkspaceHint")}</p>
+                </div>
+              </div>
+            ) : (
+              <TranscriptList
+                ariaLabel={t("coding.workspace")}
+                className="min-h-0 w-full flex-1"
+                controller={scroll}
+                earlierLabel={(hidden) => t("coding.showEarlier", { count: hidden })}
+                empty={!busy && rows.length === 0}
+                emptyLabel={t("coding.transcriptEmpty")}
+                rows={rows}
+                working={showShimmer}
+                workingLabel={workingLabel}
+              />
+            )}
+            {undoError && (
+              <p className="text-destructive px-4 pb-1 font-mono text-xs" role="alert">
+                {t("coding.undoFailed")}: {undoError}
+              </p>
+            )}
+            <CheckpointsStrip
+              armed={armedRestore}
+              checkpoints={checkpoints}
+              error={restoreError}
+              onArm={(id) => setArmedRestore((cur) => (cur === id ? null : id))}
+              onRestore={(id) => void restoreCheckpoint(id)}
+              restoring={restoring}
+            />
+          </div>
+          {hasWorkspace && (
+            <div className="sh-composer">
+              {historyOpen && (
+                <div className="sh-dock">
+                  {history.length === 0 ? (
+                    <p className="px-2 py-1.5">{t("coding.historyEmpty")}</p>
+                  ) : (
+                    <ul className="sh-dock-list">
+                      {history.map((s) => {
+                        const outcome = runOutcome(s);
+                        return (
+                          <li key={s.runId}>
+                            <button
+                              className={cn("sh-dock-row", viewing?.runId === s.runId && "sh-dock-row--on")}
+                              onClick={() => viewRun(s)}
+                              type="button"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "sh-dot",
+                                  outcome === "ok" && "sh-dot--ok",
+                                  outcome === "err" && "sh-dot--err",
+                                  outcome === "limit" && "sh-dot--warn",
+                                )}
+                              />
+                              <span className="min-w-0 flex-1 truncate">{s.goal}</span>
+                              <span className="sh-dock-meta shrink-0">
+                                {s.turns} turns · {s.toolCalls} tools · {s.changedFiles} files
+                              </span>
+                              <span className="sh-dock-meta w-14 shrink-0 text-right">
+                                {formatRunAge(s.updatedAt, Date.now())}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+              {settingsOpen && (
+                <div className="sh-dock flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      checked={settings.recap}
+                      className="accent-primary size-3.5"
+                      onChange={(e) => update({ recap: e.target.checked })}
+                      type="checkbox"
+                    />
+                    {t("coding.recapEnabled")}
+                  </label>
+                  <span className={cn("flex items-center gap-1.5", !settings.recap && "opacity-50")}>
+                    {t("coding.recapIdleSeconds")}
+                    <Input
+                      aria-label={t("coding.recapIdleSeconds")}
+                      className="h-6 w-16 text-xs"
+                      defaultValue={settings.recapIdleSeconds}
+                      disabled={!settings.recap}
+                      key={settings.recapIdleSeconds}
+                      max={RECAP_IDLE_MAX_SECONDS}
+                      min={RECAP_IDLE_MIN_SECONDS}
+                      onBlur={(e) => update({ recapIdleSeconds: Number(e.target.value) })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      type="number"
+                    />
+                  </span>
+                </div>
+              )}
+              {(vibe || roster.length > 0) && (
+                <VibeWorkerHud onToggle={() => setRosterOpen((v) => !v)} open={rosterOpen} workers={roster} />
+              )}
+              {queue.length > 0 && (
+                <div className="sh-dock">
+                  <p className="text-[11px] font-medium tracking-wide uppercase">
+                    {t("coding.queued")} · {queue.length}
+                  </p>
+                  <ul className="mt-1 space-y-0.5">
+                    {queue.map((q) => (
+                      <li className="flex items-center gap-2" key={q.id}>
+                        <span className="min-w-0 flex-1 truncate">{q.goal}</span>
+                        <button
+                          aria-label={t("coding.removeQueued")}
+                          className="sh-btn sh-btn-icon size-6"
+                          onClick={() => removeQueued(q.id)}
+                          type="button"
+                        >
+                          <Icon className="size-3" name="x" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="relative">
+                {ac.open && (
+                  <ComposerSuggest
+                    emptyLabel={t("coding.noFiles")}
+                    items={ac.items}
+                    onPick={ac.pick}
+                    selected={ac.selected}
+                  />
+                )}
+                <div className="sh-composer-inner">
+                  {/* Context chip: WHERE edits will land must always be visible
+                      while the composer is live — misdirected edits are the worst
+                      failure of a coding agent. Click re-picks on desktop. */}
+                  <button
+                    className="sh-cwd-btn"
+                    disabled={!desktopPicker}
+                    onClick={() => desktopPicker && void pickFolder()}
+                    title={workspace?.active?.path}
+                    type="button"
+                  >
+                    <Icon className="size-3.5 shrink-0" name="folder" />
+                    <span className="sh-cwd-label">{workspace?.active?.label}</span>
+                    {desktopPicker && <span aria-hidden="true">⌄</span>}
+                  </button>
+                  <textarea
+                    className="sh-composer-input min-h-9"
+                    onChange={(e) => {
+                      setInput(e.currentTarget.value);
+                      ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (ac.handleKeyDown(e)) return;
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void submit();
+                      }
+                    }}
+                    onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
+                    placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
+                    ref={textareaRef}
+                    rows={1}
+                    spellCheck={false}
+                    value={input}
+                  />
+                  <div className="sh-composer-actions">
+                    {busy && (
+                      <span className="sh-status" title={workingLabel}>
+                        <Icon className="size-3 animate-spin" name="loader-circle" />
+                        {formatClock(elapsedMs)}
+                        {run.maxRounds != null && run.round > 0 && (
+                          <span>{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
+                        )}
+                        {run.usage != null && run.usage.maxContextChars > 0 && (
+                          <span
+                            title={`${formatTokenCount(run.usage.inputTokens)} in · ${formatTokenCount(run.usage.outputTokens)} out`}
+                          >
+                            ctx {Math.min(100, Math.round((run.usage.contextChars / run.usage.maxContextChars) * 100))}%
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {/* omp's status-line segment, passive: the only Vibe switch is
+                        the input itself (`/vibe` in, `/vibe` again out) — no button. */}
+                    {vibe && !busy && (
+                      <span className="sh-vibe" title={t("coding.cmdVibe")}>
+                        <span aria-hidden="true" className="sh-vibe-dot" />
+                        Vibe
+                      </span>
+                    )}
+                    {busy ? (
+                      <button className="sh-btn sh-btn-stop" onClick={stop} type="button">
+                        <Icon className="size-3.5" name="square" />
+                        {t("coding.stop")}
+                      </button>
+                    ) : (
+                      <button
+                        className="sh-btn sh-btn-primary"
+                        disabled={!input.trim()}
+                        onClick={() => void submit()}
+                        type="button"
+                      >
+                        <Icon className="size-3.5" name="send" />
+                        {t("coding.send")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
