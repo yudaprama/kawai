@@ -376,3 +376,32 @@ describe("tool intent", () => {
     expect(state.tools[0].intent).toBeUndefined();
   });
 });
+
+describe("vibe worker progress", () => {
+  it("replaces the tail per worker and clears when the worker call settles", () => {
+    const state = fold([
+      started("vibe"),
+      { type: "vibeProgress", worker: "w1", kind: "tool", text: "code_write" },
+      { type: "vibeProgress", worker: "w1", kind: "text", text: "wrote hello.txt" },
+      { type: "vibeProgress", worker: "w2", kind: "preview", text: "code_glob" },
+    ]);
+    expect(state.vibeProgress).toEqual({
+      w1: { kind: "text", text: "wrote hello.txt" },
+      w2: { kind: "preview", text: "code_glob" },
+    });
+    const settled = codeRunReducer(state, {
+      type: "toolResult",
+      id: "c1",
+      tool: "vibe_spawn",
+      ok: true,
+      elapsedMs: 100,
+      output: "{}",
+    });
+    expect(settled.vibeProgress).toEqual({});
+  });
+
+  it("keeps a bounded tail for long streaming text", () => {
+    const state = fold([started("vibe"), { type: "vibeProgress", worker: "w1", kind: "text", text: "x".repeat(3000) }]);
+    expect(state.vibeProgress.w1.text.length).toBe(1200);
+  });
+});

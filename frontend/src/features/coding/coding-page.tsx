@@ -824,6 +824,26 @@ export function CodingPage({ active }: { active: boolean }) {
         kind: "assistant",
       });
     }
+    // Live Vibe worker trace (omp's inset worker card): replaces dead air
+    // while a worker runs its full loop before the director's toolResult lands.
+    for (const [worker, progress] of Object.entries(run.vibeProgress)) {
+      out.push({
+        content: (
+          <div className="bg-card rounded-lg border px-3 py-2 font-mono text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground animate-pulse size-1.5 rounded-full bg-primary" />
+              <span className="text-foreground font-medium">{worker}</span>
+              <span className="text-muted-foreground text-[10px]">{progress.kind}</span>
+            </div>
+            <pre className="text-muted-foreground mt-1 max-h-28 overflow-hidden whitespace-pre-wrap break-words">
+              {progress.text.split("\n").slice(-6).join("\n")}
+            </pre>
+          </div>
+        ),
+        id: `live:vibe:${worker}`,
+        kind: "tool",
+      });
+    }
     for (const entry of run.tools) {
       out.push({
         content: (
@@ -917,6 +937,7 @@ export function CodingPage({ active }: { active: boolean }) {
     run.summary,
     run.thinking,
     run.tools,
+    run.vibeProgress,
     t,
     undoFile,
     undoing,
@@ -928,7 +949,11 @@ export function CodingPage({ active }: { active: boolean }) {
     totalCount: rows.length,
   });
   // omp's activity row: only when nothing else on screen shows life.
-  const showShimmer = busy && !run.streamText && !run.tools.some((entry) => entry.state === "running");
+  const showShimmer =
+    busy &&
+    !run.streamText &&
+    !run.tools.some((entry) => entry.state === "running") &&
+    Object.keys(run.vibeProgress).length === 0;
   const workingLabel = [
     phase === "stopping" ? t("coding.stopped") : t("coding.running"),
     run.round > 0 && run.maxRounds != null ? t("coding.round", { index: run.round, max: run.maxRounds }) : null,

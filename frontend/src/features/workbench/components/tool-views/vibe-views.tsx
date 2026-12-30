@@ -97,11 +97,17 @@ export function renderVibeWorkerTurn(parsed: unknown, kind: string): ReactNode {
   const worker = readWorker(parsed);
   if (!worker) return null;
   const rounds = toNum(parsed.rounds);
+  const verified = Array.isArray(parsed.verifiedFiles)
+    ? parsed.verifiedFiles.filter((f): f is string => typeof f === "string")
+    : [];
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
         <Pill>{parsed.ok === true ? "ok" : "failed"}</Pill>
         {rounds != null && <span className="text-muted-foreground font-mono text-[10px]">{rounds} rounds</span>}
+        {verified.length > 0 && (
+          <span className="text-muted-foreground font-mono text-[10px]">✓ verified {verified.join(", ")}</span>
+        )}
       </div>
       <WorkerRow worker={worker} />
     </div>

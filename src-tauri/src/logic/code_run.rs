@@ -812,7 +812,18 @@ pub(crate) fn render_system(
     definitions: &[ToolDefinition],
     budget: super::code_context::ContextBudget,
 ) -> String {
-    let persona = code_tools::agent::definition().persona.trim();
+    render_system_with_persona(root, code_tools::agent::definition().persona.trim(), definitions, budget)
+}
+
+/// Same stable protocol/context/tool manifest as [`render_system`], with an
+/// explicit persona override (Vibe director mode replaces the direct coder
+/// persona so the model never tries to call write tools it does not have).
+pub(crate) fn render_system_with_persona(
+    root: &Path,
+    persona: &str,
+    definitions: &[ToolDefinition],
+    budget: super::code_context::ContextBudget,
+) -> String {
     let mut out = String::new();
     out.push_str(persona);
     out.push_str("\n\n## Workspace\nThe project root is `");
@@ -1638,6 +1649,7 @@ async fn run_stream_inner(
             context: context_budget,
             token: token.clone(),
             scope_key: super::code_vibe::scope_key(user_id, Path::new(&root)),
+            tx: Some(tx.clone()),
         }))
     } else {
         code_tools::code_toolset(workspace)

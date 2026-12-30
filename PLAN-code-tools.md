@@ -335,6 +335,15 @@ Keadaan per-surface:
 
 ## Open loop agent (`code_run`) — ✅ (2026-12-15, loop-parity batch 1)
 
+Mode Vibe (`code_run` dengan `mode: "vibe"`, `src-tauri/src/logic/code_vibe.rs`)
+menjalankan director baca-saja (`code_read_toolset` + `vibe_spawn`/`_send`/
+`_wait`/`_kill`/`_list`) atas worker persisten bertingkat `fast`/`good` yang
+memakai `code_toolset` penuh di workspace nyata. Worker dieksekusi serial dalam
+satu turn director; envelope `code_vibe_*` membawa `changedFiles` (untuk rail
+Undo + checkpoint git) dan `verifiedFiles`, sementara progres worker live
+mengalir lewat event `vibeProgress`. Toggle Vibe pill / `/vibe` di komposer;
+bukti model nyata: `cargo run --example code_vibe_smoke --features litert,code`.
+
 Halaman Coding menjalankan `builtin.coder` lewat satu loop agent terbuka
 (`src-tauri/src/logic/code_run.rs`, `#[cfg(all(feature = "code", feature = "litert"))]`),
 bukan plan-then-execute supervisor — supervisor menetapkan arg step sebelum

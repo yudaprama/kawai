@@ -3205,6 +3205,8 @@ const VIBE_SPAWN = {
   state: "done",
   answer: "created a.txt",
   files: ["a.txt"],
+  changedFiles: [{ path: "a.txt", created: true }],
+  verifiedFiles: ["a.txt"],
   rounds: 2,
   elapsedMs: 840,
   note: "Mode Vibe: director hanya membaca dan memverifikasi; semua perubahan dilakukan worker.",
@@ -3246,6 +3248,7 @@ describe("dispatch gate: vibe worker controls claim their output", () => {
     expect(html).toContain("fast");
     expect(html).toContain("a.txt");
     expect(html).toContain("created a.txt");
+    expect(html).toContain("verified a.txt");
   });
 
   it("refuses a foreign kind instead of half-rendering it", () => {

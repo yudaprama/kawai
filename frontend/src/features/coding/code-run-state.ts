@@ -17,6 +17,7 @@ export type CodeRunEvent =
   | { type: "textDelta"; text: string }
   | { type: "toolPreview"; index: number; tool: string; args: string }
   | { type: "thinking"; text: string }
+  | { type: "vibeProgress"; worker: string; kind: string; text: string }
   | { type: "toolCall"; id: string; tool: string; args: string; intent?: string | null }
   | {
       type: "usage";
@@ -104,6 +105,9 @@ export interface CodeRunState {
    *  fills the generation dead air. Cleared the moment the real `toolCall`
    *  (full args, post-parse) takes over, or the round ends. */
   preview: { tool: string; args: string } | null;
+  /** Live Vibe worker trace (omp's inset worker card): replace semantics per
+   *  worker id, cleared when that worker's `vibe_spawn`/`vibe_send` result lands. */
+  vibeProgress: Record<string, { kind: string; text: string }>;
 }
 
 export function initialCodeRunState(): CodeRunState {
@@ -122,6 +126,7 @@ export function initialCodeRunState(): CodeRunState {
     summary: null,
     error: null,
     preview: null,
+    vibeProgress: {},
     usage: null,
   };
 }
@@ -164,6 +169,14 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
     case "thinking":
       // Replace, never append — the backend carries the full retained tail.
       return { ...state, thinking: action.text };
+    case "vibeProgress":
+      return {
+        ...state,
+        vibeProgress: {
+          ...state.vibeProgress,
+          [action.worker]: { kind: action.kind, text: action.text.slice(-1200) },
+        },
+      };
     case "textDelta":
       return { ...state, streamText: state.streamText + action.text };
     case "toolCall": {
@@ -205,7 +218,12 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
       } else {
         tools.push(updated);
       }
-      return { ...state, tools, changedFiles: appendChangedFiles(state.changedFiles, action.output) };
+      return {
+        ...state,
+        tools,
+        changedFiles: appendChangedFiles(state.changedFiles, action.output),
+        ...(action.tool === "vibe_spawn" || action.tool === "vibe_send" ? { vibeProgress: {} } : {}),
+      };
     }
     case "answer":
       return { ...state, answer: action.text, streamText: "", preview: null };
@@ -226,9 +244,10 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
           inputTokens: action.inputTokens ?? 0,
           outputTokens: action.outputTokens ?? 0,
         },
+        vibeProgress: {},
       };
     case "error":
-      return { ...state, active: false, done: true, error: action.message };
+      return { ...state, active: false, done: true, error: action.message, vibeProgress: {} };
     case "streamDone":
       return { ...state, active: false, done: true };
   }

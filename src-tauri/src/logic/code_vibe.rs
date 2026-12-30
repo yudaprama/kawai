@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::code_context::ContextBudget;
-use super::code_run::{ChangedFileInfo, CodeModel, CodeRunEvent, LoopLimits, render_system, run_loop};
+use super::code_run::{
+	ChangedFileInfo, CodeModel, CodeRunEvent, LoopLimits, render_system, render_system_with_persona, run_loop,
+};
 use code_tools::CodeWorkspace;
 
 const MAX_WORKERS: usize = 4;
@@ -147,6 +149,10 @@ pub(crate) struct VibeContext {
 	pub context: ContextBudget,
 	pub token: CancellationToken,
 	pub scope_key: String,
+	/// Director event channel: worker progress is mapped to
+	/// `CodeRunEvent::VibeProgress` (never raw worker events, which would
+	/// corrupt the director's transcript).
+	pub tx: Option<tokio::sync::mpsc::UnboundedSender<CodeRunEvent>>,
 }
 
 impl VibeContext {
@@ -162,6 +168,9 @@ struct WorkerRun {
 	answer: String,
 	files: Vec<String>,
 	changed: Vec<ChangedFileInfo>,
+	/// Files the worker read back successfully (`code_read`) during its turn —
+	/// observable verification evidence for the director and the UI.
+	verified_files: Vec<String>,
 	elapsed_ms: u64,
 	rounds: usize,
 }
@@ -182,8 +191,34 @@ async fn run_worker_turn(
 		limits.budget = limits.budget.min(FAST_MAX_BUDGET);
 	}
 	let system = worker_system(&ctx.root, tools.get_tool_definitions(), ctx.context, tier, worker_id, name);
-	let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<CodeRunEvent>();
-	drop(rx);
+	let (worker_tx, mut worker_rx) = tokio::sync::mpsc::unbounded_channel::<CodeRunEvent>();
+	let forward = ctx.tx.as_ref().map(|out| {
+		let out = out.clone();
+		let worker = worker_id.to_string();
+		tokio::spawn(async move {
+			while let Some(ev) = worker_rx.recv().await {
+				let mapped = match ev {
+					CodeRunEvent::TextDelta { text } => Some(("text", text)),
+					CodeRunEvent::ToolCall { tool, intent, .. } => Some(("tool", intent.unwrap_or(tool))),
+					CodeRunEvent::ToolPreview { tool, .. } => Some(("preview", tool)),
+					CodeRunEvent::Thinking { text } => Some(("thinking", cap_chars(&text, 400))),
+					_ => None,
+				};
+				if let Some((kind, text)) = mapped {
+					if out
+						.send(CodeRunEvent::VibeProgress {
+							worker: worker.clone(),
+							kind: kind.to_string(),
+							text: cap_chars(&text, 1200),
+						})
+						.is_err()
+					{
+						break;
+					}
+				}
+			}
+		})
+	});
 	let outcome = run_loop(
 		&*ctx.model,
 		&tools,
@@ -192,9 +227,13 @@ async fn run_worker_turn(
 		brief,
 		limits,
 		&ctx.token,
-		&tx,
+		&worker_tx,
 	)
 	.await;
+	drop(worker_tx);
+	if let Some(handle) = forward {
+		let _ = handle.await;
+	}
 	let answer = outcome
 		.answer
 		.clone()
@@ -206,11 +245,24 @@ async fn run_worker_turn(
 				format!("worker stopped ({} rounds)", outcome.rounds)
 			}
 		});
+	let mut verified_files = Vec::new();
+	for record in &outcome.tools {
+		if record.ok && record.tool == "code_read" {
+			if let Ok(args) = serde_json::from_str::<Value>(&record.args) {
+				if let Some(path) = args.get("path").and_then(|p| p.as_str()) {
+					if !path.is_empty() && !verified_files.iter().any(|v| v == path) {
+						verified_files.push(path.to_string());
+					}
+				}
+			}
+		}
+	}
 	WorkerRun {
 		ok: outcome.error.is_none() && outcome.stop_reason != "cancelled",
 		answer,
 		files: outcome.files,
 		changed: outcome.changed,
+		verified_files,
 		elapsed_ms: started.elapsed().as_millis() as u64,
 		rounds: outcome.rounds,
 	}
@@ -223,18 +275,19 @@ pub(crate) fn director_system(
 	definitions: &[ToolDefinition],
 	budget: ContextBudget,
 ) -> String {
-	let mut out = String::from(
-		"## Vibe director mode\n\
-		 You DIRECT persistent worker sessions instead of editing or running commands yourself. \
-		 You have ONLY read tools plus the `vibe_*` worker controls: split the goal into independent \
-		 workstreams, call `vibe_spawn` with a self-contained brief (files, constraints, acceptance criteria), \
-		 steer existing workers with `vibe_send`, inspect with `vibe_list`, stop with `vibe_kill`. \
-		 After a worker settles, VERIFY its claims by reading the touched files with your read tools. \
-		 Never claim a worker's work is correct without reading it. End with a concise report of \
-		 what each worker did and what you verified.\n\n",
-	);
-	out.push_str(&render_system(root, definitions, budget));
-	out
+	let persona = "## Role: Vibe director\n\
+		 You DIRECT persistent worker sessions. You do NOT edit, write, run commands, or use any tool \
+		 outside the manifest below — calls to `code_edit`, `code_write`, `code_ast_edit` or `code_shell` \
+		 are NOT available to you and will fail. Delegate every implementation step by calling `vibe_spawn` \
+		 with a self-contained brief (exact file paths, constraints, observable acceptance criteria), steer \
+		 named workers with `vibe_send`, inspect them with `vibe_list`, stop them with `vibe_kill`. \
+		 You can split independent workstreams across multiple workers.\n\
+		 ## Verification contract (MANDATORY)\n\
+		 After a worker settles, call `code_read` yourself on EVERY file in its `files` list before \
+		 answering. Never rely on the worker's own report as proof. If the file is missing or wrong, \
+		 steer the worker with `vibe_send` and read it again. End with a concise report naming each \
+		 worker, the files it changed and what your own read confirmed.\n\n";
+	render_system_with_persona(root, persona, definitions, budget)
 }
 
 fn worker_system(
@@ -334,6 +387,7 @@ async fn run_director_inner(
 		context,
 		token: token.clone(),
 		scope_key: scope_key(user_id, &root),
+		tx: Some(tx.clone()),
 	}));
 	let system = director_system(&root, toolset.get_tool_definitions(), context);
 	let _ = tx.send(CodeRunEvent::Started {
@@ -489,6 +543,7 @@ impl AgentTool for VibeSpawnTool {
 			"answer": cap_chars(&run.answer, 1200),
 			"files": run.files,
 			"changedFiles": run.changed,
+			"verifiedFiles": run.verified_files,
 			"rounds": run.rounds,
 			"elapsedMs": run.elapsed_ms,
 			"note": NOTE,
@@ -562,6 +617,7 @@ impl AgentTool for VibeSendTool {
 			"answer": cap_chars(&run.answer, 1200),
 			"files": run.files,
 			"changedFiles": run.changed,
+			"verifiedFiles": run.verified_files,
 			"rounds": run.rounds,
 			"elapsedMs": run.elapsed_ms,
 			"note": NOTE,
@@ -722,7 +778,14 @@ mod tests {
 		format!("```tool\n{}\n```", json!({ "tool": tool, "args": args }))
 	}
 
-	fn setup(replies: Vec<Result<String, String>>) -> (tempfile::TempDir, Arc<VibeContext>, ToolSet) {
+	fn setup(
+		replies: Vec<Result<String, String>>,
+	) -> (
+		tempfile::TempDir,
+		Arc<VibeContext>,
+		ToolSet,
+		tokio::sync::mpsc::UnboundedReceiver<CodeRunEvent>,
+	) {
 		let dir = tempfile::tempdir().unwrap();
 		let root = dir.path().join("project");
 		std::fs::create_dir_all(&root).unwrap();
@@ -730,6 +793,7 @@ mod tests {
 		let mut limits = LoopLimits::for_tier(true);
 		limits.max_rounds = 4;
 		let workspace = CodeWorkspace::new(root.clone()).unwrap();
+		let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 		let ctx = Arc::new(VibeContext {
 			model: Arc::new(ScriptedModel { replies: Mutex::new(replies.into()) }),
 			workspace,
@@ -738,14 +802,15 @@ mod tests {
 			context: ContextBudget::for_tier(true),
 			token: CancellationToken::new(),
 			scope_key: format!("test:{}:{}", std::process::id(), root.display()),
+			tx: Some(tx),
 		});
 		let tools = build_director_toolset(Arc::clone(&ctx));
-		(dir, ctx, tools)
+		(dir, ctx, tools, rx)
 	}
 
 	#[tokio::test]
 	async fn director_is_read_only_and_spawns_a_persistent_worker() {
-		let (_dir, _ctx, tools) = setup(vec![
+		let (_dir, _ctx, tools, _rx) = setup(vec![
 			Ok(fence("vibe_spawn", json!({ "tier": "fast", "name": "builder", "prompt": "create a.txt" }))),
 			Ok(fence("code_write", json!({ "path": "a.txt", "content": "from worker\n" }))),
 			Ok("created a.txt".into()),
@@ -777,7 +842,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn vibe_send_steers_the_same_worker_and_vibe_kill_removes_it() {
-		let (_dir, _ctx, tools) = setup(vec![
+		let (_dir, _ctx, tools, _rx) = setup(vec![
 			Ok(fence("vibe_spawn", json!({ "prompt": "first brief" }))),
 			Ok("first done".into()),
 			Ok(fence("vibe_send", json!({ "session": "w1", "message": "update b.txt" }))),
@@ -803,6 +868,31 @@ mod tests {
 		let list = tools.execute("vibe_list", "{}").await;
 		let list: Value = serde_json::from_str(list.text().unwrap()).unwrap();
 		assert_eq!(list["workers"].as_array().unwrap().len(), 0);
+	}
+
+	#[tokio::test]
+	async fn worker_steps_emit_vibe_progress_without_corrupting_director_events() {
+		let (_dir, _ctx, tools, mut rx) = setup(vec![
+			Ok(fence("vibe_spawn", json!({ "prompt": "write progress.txt" }))),
+			Ok(fence("code_write", json!({ "path": "progress.txt", "content": "ok\n" }))),
+			Ok("worker wrote progress.txt".into()),
+			Ok("director done".into()),
+		]);
+		let spawn = tools
+			.execute("vibe_spawn", json!({ "prompt": "write progress.txt" }).to_string())
+			.await;
+		assert!(spawn.is_success());
+		let mut progress = Vec::new();
+		while let Ok(ev) = rx.try_recv() {
+			if let CodeRunEvent::VibeProgress { worker, kind, text } = ev {
+				progress.push((worker, kind, text));
+			}
+		}
+		assert!(
+			progress.iter().any(|(_, kind, text)| kind == "tool" && text.contains("code_write")),
+			"worker tool call did not stream as VibeProgress: {progress:?}"
+		);
+		assert!(progress.iter().any(|(worker, _, _)| worker == "w1"));
 	}
 
 	#[tokio::test]

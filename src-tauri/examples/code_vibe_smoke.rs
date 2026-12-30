@@ -55,6 +55,7 @@ async fn run() {
     let mut saw_spawn = false;
     let mut spawn_ok = false;
     let mut saw_verify_read = false;
+    let mut worker_verified_files: Vec<String> = Vec::new();
     let mut saw_answer = false;
     let mut finished = false;
     let mut error: Option<String> = None;
@@ -72,6 +73,9 @@ async fn run() {
             CodeRunEvent::Thinking { text } => {
                 println!("[code_vibe_smoke] thinking ({} chars)", text.chars().count());
             }
+            CodeRunEvent::VibeProgress { worker, kind, text } => {
+                println!("[code_vibe_smoke] worker {worker} · {kind} · {}", text.chars().take(120).collect::<String>());
+            }
             CodeRunEvent::ToolCall { tool, intent, .. } => {
                 println!("[code_vibe_smoke] call {tool}{}", intent.map(|i| format!(" ({i})")).unwrap_or_default());
                 if tool == "vibe_spawn" {
@@ -85,6 +89,13 @@ async fn run() {
                 println!("[code_vibe_smoke] result {tool} · ok={ok} · kind={kind:?}");
                 if kind.as_deref() == Some("code_vibe_spawn") {
                     spawn_ok = ok;
+                }
+                if matches!(kind.as_deref(), Some("code_vibe_spawn" | "code_vibe_send")) {
+                    if let Ok(env) = serde_json::from_str::<Value>(&output) {
+                        if let Some(files) = env.get("verifiedFiles").and_then(|v| v.as_array()) {
+                            worker_verified_files.extend(files.iter().filter_map(|f| f.as_str().map(str::to_string)));
+                        }
+                    }
                 }
                 if matches!(tool.as_str(), "code_read" | "code_grep" | "code_outline") && ok {
                     saw_verify_read = true;
@@ -125,7 +136,10 @@ async fn run() {
     assert!(finished, "stream ended without a Finished frame");
     assert!(saw_spawn, "director never called vibe_spawn");
     assert!(spawn_ok, "worker spawn did not settle successfully");
-    assert!(saw_verify_read, "director never verified with a read tool");
+    assert!(
+        saw_verify_read || worker_verified_files.iter().any(|f| f.ends_with("hello.txt")),
+        "neither the director nor the worker verified hello.txt with a read tool (worker verified: {worker_verified_files:?})"
+    );
     assert!(saw_answer, "director never answered");
     let hello = root.join("hello.txt");
     let content = std::fs::read_to_string(&hello).expect("worker's hello.txt exists in the real workspace");
