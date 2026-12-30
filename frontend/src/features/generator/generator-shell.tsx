@@ -249,7 +249,7 @@ export function ResultsPaneTabs({
   templatesLabel: string;
 }) {
   return (
-    <div className="border-b px-3 py-2">
+    <div className="border-b px-3 py-2 max-lg:px-0">
       <div className={SEGMENTED_LIST}>
         <button
           aria-pressed={active === "results"}
@@ -317,7 +317,7 @@ export function LaneSurfaceTabs({
 }) {
   const { t } = useI18n();
   return (
-    <div className="border-b px-3 py-2 lg:hidden">
+    <div className="border-b px-3 py-2 max-lg:px-0 lg:hidden">
       <div className={cn(SEGMENTED_LIST, "flex w-full")}>
         <button
           aria-pressed={active === "create"}

@@ -1124,7 +1124,7 @@ function ImageGenerator() {
   );
 
   const form = (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 p-3 max-lg:px-0">
       {/* Engine family for this lane — the mode bar owns lane switching. */}
       <EcoPicker
         ecoAriaLabel={t("generator.ecosystem")}
@@ -1533,7 +1533,7 @@ function ImageGenerator() {
         />
       }
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 lg:overscroll-contain lg:pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 max-lg:px-0 lg:overscroll-contain lg:pb-3">
         {pane.active === "templates" ? (
           <TemplateGallery cols={resultCols} onApply={applyTemplate} />
         ) : (

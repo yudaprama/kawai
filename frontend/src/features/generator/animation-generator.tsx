@@ -735,7 +735,7 @@ export function AnimationGenerator() {
   }
 
   const form = (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-4 max-lg:px-0">
       <div className={SEGMENTED_LIST}>
         {(["prompt", "code"] as const).map((m) => (
           <button
@@ -922,7 +922,7 @@ export function AnimationGenerator() {
       footer={footer}
       form={form}
       header={
-        <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 max-lg:px-0">
           <span className="text-sm font-medium">{t("generator.animation.output")}</span>
           {status.version && (
             <span className="text-muted-foreground font-mono text-[0.6875rem]">
@@ -935,7 +935,7 @@ export function AnimationGenerator() {
       resultCount={result ? 1 : 0}
       surface={pane.surface.active}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 lg:overscroll-contain lg:pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 max-lg:px-0 lg:overscroll-contain lg:pb-3">
         {runError && (
           <div className="border-destructive/40 bg-destructive/10 mb-3 rounded-[8px] border p-3">
             <p className="text-destructive text-sm font-medium">{t("generator.animation.errorTitle")}</p>

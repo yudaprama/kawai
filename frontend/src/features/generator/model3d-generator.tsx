@@ -683,7 +683,7 @@ export function Model3dGenerator() {
   );
 
   const form = (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 p-3 max-lg:px-0">
       <EcoPicker
         ecoAriaLabel={t("model3dGenerator.ecosystem")}
         ecoGroups={ecoGroups}
@@ -839,7 +839,7 @@ export function Model3dGenerator() {
       surface={pane.surface.active}
       header={<ResultsPaneHeader count={results.length} pane={pane} templatesLabel={t("model3dGenerator.templates")} />}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 lg:overscroll-contain lg:pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 max-lg:px-0 lg:overscroll-contain lg:pb-3">
         {job && (
           <div className="mb-3">
             <JobCard

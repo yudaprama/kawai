@@ -497,7 +497,7 @@ export function MusicGenerator() {
   }
 
   const form = (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 p-3 max-lg:px-0">
       <EcoFormLead
         configured={configured}
         ecoGroups={ecoGroups}
@@ -1044,7 +1044,7 @@ export function MusicGenerator() {
       surface={pane.surface.active}
       header={<ResultsPaneHeader count={results.length} pane={pane} templatesLabel={t("musicGenerator.templates")} />}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 lg:overscroll-contain lg:pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-auto p-3 pb-24 max-lg:px-0 lg:overscroll-contain lg:pb-3">
         {job && (
           <div className="mb-3">
             <JobCard
