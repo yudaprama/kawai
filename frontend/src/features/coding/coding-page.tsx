@@ -60,6 +60,8 @@ import { parseVibeDirective } from "./composer-commands";
 import { useComposerAutocomplete } from "./use-composer-autocomplete";
 import { VibeOnboarding } from "./vibe-onboarding";
 import { VibeWorkerHud, VibeWorkerLiveCard, type VibeWorkerInfo } from "./vibe-console";
+import { CheckpointDrawer } from "./checkpoint-drawer";
+import { CheckpointDiffPreview } from "./checkpoint-diff-preview";
 import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
 import { useTheme } from "@/hooks/use-theme";
@@ -309,8 +311,9 @@ export function CodingPage({ active }: { active: boolean }) {
   // turn that changed files; this strip lists them and restores. Quietly
   // absent when the workspace is not a git repo (or git is not installed).
   const [checkpoints, setCheckpoints] = useState<CodeCheckpoint[]>([]);
+  const [checkpointDrawerOpen, setCheckpointDrawerOpen] = useState(false);
+  const [previewCheckpointId, setPreviewCheckpointId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [armedRestore, setArmedRestore] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const refreshCheckpoints = useCallback(async () => {
@@ -592,7 +595,6 @@ export function CodingPage({ active }: { active: boolean }) {
       if (phaseRef.current !== "idle" || restoring) return;
       setRestoring(id);
       setRestoreError(null);
-      setArmedRestore(null);
       try {
         await call("code_git_restore", { id });
         // The workspace rolled back wholesale — every rail row describes a
@@ -1324,6 +1326,17 @@ export function CodingPage({ active }: { active: boolean }) {
                 <Icon className="size-3.5" name="history" />
               </button>
               <button
+                aria-expanded={checkpointDrawerOpen}
+                aria-label={t("coding.checkpoints")}
+                className={cn("sh-btn sh-btn-icon", checkpointDrawerOpen && "sh-btn-on")}
+                disabled={busy || checkpoints.length === 0}
+                onClick={() => setCheckpointDrawerOpen(true)}
+                title={t("coding.checkpoints")}
+                type="button"
+              >
+                <Icon className="size-3.5" name="git-branch" />
+              </button>
+              <button
                 aria-expanded={settingsOpen}
                 aria-label={t("coding.settings")}
                 className="sh-btn sh-btn-icon"
@@ -1442,14 +1455,6 @@ export function CodingPage({ active }: { active: boolean }) {
                 {t("coding.undoFailed")}: {undoError}
               </p>
             )}
-            <CheckpointsStrip
-              armed={armedRestore}
-              checkpoints={checkpoints}
-              error={restoreError}
-              onArm={(id) => setArmedRestore((cur) => (cur === id ? null : id))}
-              onRestore={(id) => void restoreCheckpoint(id)}
-              restoring={restoring}
-            />
           </div>
           {hasWorkspace && (
             <div className="sh-composer">
@@ -1612,6 +1617,21 @@ export function CodingPage({ active }: { active: boolean }) {
           )}
         </div>
       </div>
+
+      {/* Checkpoint drawer + diff preview */}
+      <CheckpointDrawer
+        open={checkpointDrawerOpen}
+        onOpenChange={setCheckpointDrawerOpen}
+        checkpoints={checkpoints}
+        onPreview={(id) => setPreviewCheckpointId(id)}
+        onRestore={(id) => void restoreCheckpoint(id)}
+        restoring={restoring}
+      />
+      <CheckpointDiffPreview
+        checkpointId={previewCheckpointId}
+        open={previewCheckpointId !== null}
+        onOpenChange={(open) => !open && setPreviewCheckpointId(null)}
+      />
     </div>
   );
 }
@@ -1716,65 +1736,6 @@ const CodeToolCard = memo(function CodeToolCard({
 function fmtCheckpointTime(ms: number): string {
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-}
-
-/** The git checkpoint strip: the durable per-turn rollback points the loop
- *  records on kawai's own ref after every settled run. Empty (and hidden)
- *  outside a git repo — the feature is quietly absent, not an error. */
-function CheckpointsStrip({
-  checkpoints,
-  onRestore,
-  restoring,
-  armed,
-  onArm,
-  error,
-}: {
-  checkpoints: CodeCheckpoint[];
-  onRestore: (id: string) => void;
-  restoring: string | null;
-  armed: string | null;
-  onArm: (id: string) => void;
-  error: string | null;
-}) {
-  const { t } = useI18n();
-  if (checkpoints.length === 0 && !error) return null;
-  return (
-    <div className="bg-card mx-auto w-full max-w-3xl rounded-lg border px-3 py-2">
-      <p className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">{t("coding.checkpoints")}</p>
-      {error && (
-        <p className="text-destructive mt-1 text-xs" role="alert">
-          {t("coding.restoreFailed")}: {error}
-        </p>
-      )}
-      <ul className="mt-1 space-y-0.5">
-        {checkpoints.map((cp) => (
-          <li key={cp.id} className="flex items-center justify-between gap-2">
-            <span className="min-w-0 flex-1 truncate text-xs" title={cp.label}>
-              <span className="text-foreground">{cp.label}</span>
-              <span className="text-muted-foreground ml-2 font-mono text-[10px]">
-                {fmtCheckpointTime(cp.createdAtMs)}
-              </span>
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 shrink-0 px-2 text-[11px]"
-              disabled={restoring !== null}
-              onClick={() => (armed === cp.id ? onRestore(cp.id) : onArm(cp.id))}
-            >
-              {restoring === cp.id ? (
-                <Icon name="loader-circle" className="size-3 animate-spin" />
-              ) : armed === cp.id ? (
-                t("coding.restoreConfirm")
-              ) : (
-                t("coding.restore")
-              )}
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 }
 
 /** The changed-file review rail, shared by the live run and persisted turns.
