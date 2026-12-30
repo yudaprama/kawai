@@ -45,7 +45,9 @@ import { deriveEditPreview } from "./code-edit-preview";
 import { ToolCallPreview } from "./tool-preview";
 import { ComposerSuggest } from "./composer-suggest";
 import type { CodeCommand } from "./composer-commands";
+import { parseVibeDirective } from "./composer-commands";
 import { useComposerAutocomplete } from "./use-composer-autocomplete";
+import { VibeWorkerHud, VibeWorkerLiveCard, type VibeWorkerInfo } from "./vibe-console";
 import { overlayOwnsEscape } from "@/lib/esc";
 import { formatRunAge, runOutcome, type RunSummary } from "./run-history";
 
@@ -273,6 +275,45 @@ export function CodingPage({ active }: { active: boolean }) {
     if (!active) return;
     void refreshCheckpoints();
   }, [active, refreshCheckpoints]);
+
+  // ── Vibe worker HUD (omp's SubagentHud roster) ─────────────────────────
+  // The live roster for the ACTIVE workspace, read through `vibe_status`. It
+  // persists across runs AND app restarts (the backend hydrates it from
+  // `code_vibe_workers`), so the dock shows the worker count even between
+  // director turns. Polled only while a run is in flight.
+  const [roster, setRoster] = useState<VibeWorkerInfo[]>([]);
+  // omp's dock HUD is pinned — the roster strip starts open; users collapse it.
+  const [rosterOpen, setRosterOpen] = useState(true);
+
+  const refreshRoster = useCallback(async () => {
+    if (!workspacePath) {
+      setRoster([]);
+      return;
+    }
+    try {
+      const status = await call<{ workers: VibeWorkerInfo[] }>("vibe_status");
+      setRoster(status.workers ?? []);
+    } catch {
+      // Best-effort: the HUD keeps whatever it last had.
+    }
+  }, [workspacePath]);
+
+  // Re-read on workspace switch, mode toggle and every phase transition (so a
+  // freshly spawned/steered worker appears the moment a run settles).
+  useEffect(() => {
+    if (!active) return;
+    // `phase`/`vibe` are the re-run triggers, not read here.
+    void phase;
+    void vibe;
+    void refreshRoster();
+  }, [active, phase, vibe, refreshRoster]);
+
+  // While a run is in flight, poll so a worker mid-loop shows as `running`.
+  useEffect(() => {
+    if (phase === "idle" || !vibe) return;
+    const timer = setInterval(() => void refreshRoster(), 2500);
+    return () => clearInterval(timer);
+  }, [phase, vibe, refreshRoster]);
 
   const openHistory = useCallback(() => {
     if (phaseRef.current !== "idle") return;
@@ -657,17 +698,56 @@ export function CodingPage({ active }: { active: boolean }) {
     );
   }, [pushNote, t]);
 
+  /** omp's `/vibe`: entering arms the director (the working label and the
+   *  pill carry the Vibe status); leaving KILLS every remaining worker in
+   *  the workspace scope and drops their persisted rows — entering again
+   *  starts fresh workers. A run still in flight fails its later
+   *  vibe_send/vibe_wait harmlessly; Stop ends it. */
   const toggleVibe = useCallback(() => {
     setVibe((cur) => {
       const next = !cur;
-      pushNote(<span className="tr-recap">{t(next ? "coding.noteVibeOn" : "coding.noteVibeOff")}</span>);
+      if (next) {
+        pushNote(<span className="tr-recap">{t("coding.noteVibeOn")}</span>);
+      } else {
+        pushNote(<span className="tr-recap">{t("coding.noteVibeOffPending")}</span>);
+        void (async () => {
+          try {
+            const res = await call<{ killed: number }>("vibe_kill_all");
+            const killed = res?.killed ?? 0;
+            pushNote(
+              <span className="tr-recap">
+                {killed > 0 ? t("coding.noteVibeOff", { count: killed }) : t("coding.noteVibeOffNone")}
+              </span>,
+            );
+          } catch (err) {
+            pushNote(<span className="tr-recap">{errText(err)}</span>);
+          }
+          void refreshRoster();
+        })();
+      }
       return next;
     });
-  }, [pushNote, t]);
+  }, [pushNote, refreshRoster, t]);
+
+  // The `/vibe <directive>` one-shot lives near `startRun` (it launches the
+  // run); the command registry above needs it earlier, so the entry routes
+  // through this latest-ref.
+  const runVibeDirectiveRef = useRef<(directive: string) => void>(() => {});
 
   const commands = useMemo<CodeCommand[]>(
     () => [
-      { name: "vibe", description: t("coding.cmdVibe"), run: toggleVibe },
+      {
+        name: "vibe",
+        description: t("coding.cmdVibe"),
+        run: (arg) => {
+          if (!arg) {
+            toggleVibe();
+            return;
+          }
+          runVibeDirectiveRef.current(arg);
+          return true;
+        },
+      },
       { name: "undo", description: t("coding.cmdUndo"), run: () => void undoLastTurn() },
       { name: "diff", description: t("coding.cmdDiff"), run: () => void showDiff() },
       { name: "recap", description: t("coding.cmdRecap"), run: () => void forceRecap() },
@@ -824,22 +904,12 @@ export function CodingPage({ active }: { active: boolean }) {
         kind: "assistant",
       });
     }
-    // Live Vibe worker trace (omp's inset worker card): replaces dead air
-    // while a worker runs its full loop before the director's toolResult lands.
-    for (const [worker, progress] of Object.entries(run.vibeProgress)) {
+    // Live Vibe worker trace (omp's inset worker card): a mini console per
+    // worker — prose tail, current tool, reasoning — replacing dead air while
+    // the worker runs its full loop before the director's toolResult lands.
+    for (const [worker, trace] of Object.entries(run.vibeProgress)) {
       out.push({
-        content: (
-          <div className="bg-card rounded-lg border px-3 py-2 font-mono text-[11px]">
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground animate-pulse size-1.5 rounded-full bg-primary" />
-              <span className="text-foreground font-medium">{worker}</span>
-              <span className="text-muted-foreground text-[10px]">{progress.kind}</span>
-            </div>
-            <pre className="text-muted-foreground mt-1 max-h-28 overflow-hidden whitespace-pre-wrap break-words">
-              {progress.text.split("\n").slice(-6).join("\n")}
-            </pre>
-          </div>
-        ),
+        content: <VibeWorkerLiveCard key={worker} name={worker} trace={trace} />,
         id: `live:vibe:${worker}`,
         kind: "tool",
       });
@@ -963,9 +1033,11 @@ export function CodingPage({ active }: { active: boolean }) {
     .join(" · ");
 
   /** Launch one run for `goal` — the shared body of a composer submit and a
-   *  queued follow-up auto-start. */
+   *  queued follow-up auto-start. `modeOverride` lets the `/vibe <directive>`
+   *  one-shot arm the mode in the same tick it launches (the `vibe` state
+   *  write has not landed in this closure yet). */
   const startRun = useCallback(
-    (goal: string) => {
+    (goal: string, modeOverride?: "vibe") => {
       if (!hasWorkspace || phaseRef.current !== "idle") return;
       setOutcome(null);
       setRecap(null);
@@ -985,7 +1057,7 @@ export function CodingPage({ active }: { active: boolean }) {
       const streamId = crypto.randomUUID();
       streamCtrl.current = streamOperation<CodeRunEvent>(
         "code_run",
-        { goal, mode: vibe ? "vibe" : undefined, streamId, runId: runIdRef.current ?? undefined },
+        { goal, mode: modeOverride ?? (vibe ? "vibe" : undefined), streamId, runId: runIdRef.current ?? undefined },
         {
           onEvent: (event) => applyRun(event),
           onDone: finishRun,
@@ -1000,9 +1072,39 @@ export function CodingPage({ active }: { active: boolean }) {
     [applyRun, finishRun, hasWorkspace, scroll.jumpToTail, setPhaseSync, turns.length, vibe],
   );
 
+  /** omp's one-shot entry: `/vibe <directive>` arms the mode AND submits the
+   *  directive as the first one — no separate toggle + send. The queued path
+   *  replays through `startRun` reading the (already true) `vibe` state. */
+  const runVibeDirective = useCallback(
+    (directive: string) => {
+      setInput("");
+      setViewing(null);
+      setViewTurns([]);
+      setVibe(true);
+      if (phaseRef.current !== "idle") {
+        enqueue(directive);
+        return;
+      }
+      startRun(directive, "vibe");
+    },
+    [enqueue, startRun],
+  );
+  runVibeDirectiveRef.current = runVibeDirective;
+
   const submit = useCallback(() => {
     const goal = input.trim();
     if (!goal || !hasWorkspace) return;
+    // omp's `/vibe <directive>`: the command enters the mode and fires the
+    // directive in one line; bare `/vibe` stays the toggle (the pill too).
+    const vibeCmd = parseVibeDirective(goal);
+    if (vibeCmd) {
+      if (vibeCmd.kind === "directive") runVibeDirective(vibeCmd.text);
+      else {
+        setInput("");
+        toggleVibe();
+      }
+      return;
+    }
     setInput("");
     // A submit always lands in the live view — an open past-run review
     // closes first.
@@ -1015,7 +1117,7 @@ export function CodingPage({ active }: { active: boolean }) {
       return;
     }
     startRun(goal);
-  }, [enqueue, hasWorkspace, input, startRun]);
+  }, [enqueue, hasWorkspace, input, runVibeDirective, startRun, toggleVibe]);
 
   // Settled (not user-stopped) runs replay the queue: fire the head once per
   // settle. `phase` flips back to running synchronously (phaseRef inside
@@ -1183,18 +1285,14 @@ export function CodingPage({ active }: { active: boolean }) {
                   )}
                 </span>
               )}
-              <Button
-                aria-label={t("coding.vibeMode")}
-                aria-pressed={vibe}
-                className={cn("text-muted-foreground hover:text-foreground", vibe && "bg-primary/15 text-primary")}
-                onClick={toggleVibe}
-                size="sm"
-                title={t("coding.vibeMode")}
-                variant="ghost"
-              >
-                <Icon className="size-3.5" name="users" />
-                <span className="text-[11px]">Vibe</span>
-              </Button>
+              {/* omp's status-line segment, passive: the only Vibe switch is
+                  the input itself (`/vibe` in, `/vibe` again out) — no button. */}
+              {vibe && !busy && (
+                <span className="text-primary flex items-center gap-1.5 font-mono text-xs" title={t("coding.cmdVibe")}>
+                  <span aria-hidden="true" className="bg-primary size-1.5 animate-pulse rounded-full" />
+                  Vibe
+                </span>
+              )}
               <Button
                 aria-label={t("coding.expandTools")}
                 aria-pressed={cardsExpanded === true}
@@ -1306,6 +1404,9 @@ export function CodingPage({ active }: { active: boolean }) {
               </span>
             </div>
           )}
+          {(vibe || roster.length > 0) && (
+            <VibeWorkerHud onToggle={() => setRosterOpen((v) => !v)} open={rosterOpen} workers={roster} />
+          )}
           {queue.length > 0 && (
             <div className="mx-auto mb-1.5 max-w-3xl">
               <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
@@ -1352,7 +1453,7 @@ export function CodingPage({ active }: { active: boolean }) {
                 }
               }}
               onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
-              placeholder={t(vibe ? "coding.vibePlaceholder" : "coding.composerPlaceholder")}
+              placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
               ref={textareaRef}
               rows={1}
               value={input}

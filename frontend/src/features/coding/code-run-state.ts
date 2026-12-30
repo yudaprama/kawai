@@ -106,8 +106,38 @@ export interface CodeRunState {
    *  (full args, post-parse) takes over, or the round ends. */
   preview: { tool: string; args: string } | null;
   /** Live Vibe worker trace (omp's inset worker card): replace semantics per
-   *  worker id, cleared when that worker's `vibe_spawn`/`vibe_send` result lands. */
-  vibeProgress: Record<string, { kind: string; text: string }>;
+   *  worker id — the latest activity line per channel plus the client clock
+   *  of the first/latest event (drives the live age clock). Cleared when
+   *  that worker's `vibe_spawn`/`vibe_send` result lands. */
+  vibeProgress: Record<string, VibeWorkerTrace>;
+}
+
+/** One live Vibe worker's folded trace — the channels `VibeProgress` streams
+ *  (`text`/`tool`/`preview`/`thinking`), replace semantics per channel. */
+export interface VibeWorkerTrace {
+  /** Latest tool/preview label — the worker's current activity. */
+  tool: string;
+  /** Latest reasoning tail (backend-capped). */
+  thinking: string;
+  /** Latest prose tail (capped 1200). */
+  text: string;
+  /** Client clock of the first event (the age clock's origin). */
+  startedAtMs: number;
+  /** Client clock of the latest event. */
+  updatedAtMs: number;
+  /** Events seen — a liveness measure beyond the three tails. */
+  events: number;
+}
+
+/** First non-empty line, whitespace-collapsed, `…`-capped — the one-line
+ *  activity label under a worker card (the streamed `tool` intent is prose). */
+export function oneLineLabel(text: string, max = 120): string {
+  const line =
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 export function initialCodeRunState(): CodeRunState {
@@ -131,7 +161,7 @@ export function initialCodeRunState(): CodeRunState {
   };
 }
 
-export function codeRunReducer(state: CodeRunState, action: CodeRunAction): CodeRunState {
+export function codeRunReducer(state: CodeRunState, action: CodeRunAction, now: number = Date.now()): CodeRunState {
   switch (action.type) {
     case "started":
       return {
@@ -169,14 +199,25 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction): Code
     case "thinking":
       // Replace, never append — the backend carries the full retained tail.
       return { ...state, thinking: action.text };
-    case "vibeProgress":
+    case "vibeProgress": {
+      // omp's worker card channels: `tool`/`preview` set the activity line,
+      // `thinking`/`text` replace their own tails. Replace — never append.
+      const prev = state.vibeProgress[action.worker];
       return {
         ...state,
         vibeProgress: {
           ...state.vibeProgress,
-          [action.worker]: { kind: action.kind, text: action.text.slice(-1200) },
+          [action.worker]: {
+            tool: action.kind === "tool" || action.kind === "preview" ? oneLineLabel(action.text) : (prev?.tool ?? ""),
+            thinking: action.kind === "thinking" ? action.text : (prev?.thinking ?? ""),
+            text: action.kind === "text" ? action.text.slice(-1200) : (prev?.text ?? ""),
+            startedAtMs: prev?.startedAtMs ?? now,
+            updatedAtMs: now,
+            events: (prev?.events ?? 0) + 1,
+          },
         },
       };
+    }
     case "textDelta":
       return { ...state, streamText: state.streamText + action.text };
     case "toolCall": {

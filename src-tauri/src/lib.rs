@@ -355,6 +355,10 @@ pub fn run() {
         commands::code_get_run,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_recap,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::vibe_status,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::vibe_kill_all,
         #[cfg(feature = "code")]
         commands::code_files,
         #[cfg(feature = "computer")]

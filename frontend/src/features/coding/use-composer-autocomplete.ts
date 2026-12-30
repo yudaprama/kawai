@@ -108,9 +108,12 @@ export function useComposerAutocomplete({
       const item = items[index];
       if (item == null) return;
       if (item.kind === "command") {
-        item.command.run();
-        setValue("");
+        const rest = token.mode === "command" ? value.slice(token.end).trim() : "";
+        const consumed = item.command.run(rest) === true;
         close();
+        // A command that consumed the trailing text (omp's `/vibe <directive>`)
+        // already owns the composer content; the rest clears it.
+        if (!consumed) setValue("");
         return;
       }
       if (token.mode !== "file") return;

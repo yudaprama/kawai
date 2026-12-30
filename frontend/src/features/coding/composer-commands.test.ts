@@ -1,6 +1,41 @@
 import { describe, expect, it } from "vitest";
 
-import { applyFileToken, filterCommands, parseComposerToken, type CodeCommand } from "./composer-commands";
+import {
+  applyFileToken,
+  filterCommands,
+  parseComposerToken,
+  parseVibeDirective,
+  type CodeCommand,
+} from "./composer-commands";
+
+/** omp's `/vibe <directive>` parse: the command enters the mode AND submits
+ *  the directive in one line; bare `/vibe` is the toggle; anything else is
+ *  not a vibe command at all. */
+describe("parseVibeDirective", () => {
+  it("a directive after the command becomes the text to submit", () => {
+    expect(parseVibeDirective("/vibe fix the parser tests")).toEqual({
+      kind: "directive",
+      text: "fix the parser tests",
+    });
+    expect(parseVibeDirective("  /vibe   migrate the config  ")).toEqual({
+      kind: "directive",
+      text: "migrate the config",
+    });
+    expect(parseVibeDirective("/vibe\nmulti\nline")).toEqual({ kind: "directive", text: "multi\nline" });
+  });
+
+  it("bare /vibe (whitespace only) is the toggle", () => {
+    expect(parseVibeDirective("/vibe")).toEqual({ kind: "toggle" });
+    expect(parseVibeDirective("  /vibe  ")).toEqual({ kind: "toggle" });
+  });
+
+  it("anything else is not a vibe command", () => {
+    expect(parseVibeDirective("fix the parser")).toBeNull();
+    expect(parseVibeDirective("/undo")).toBeNull();
+    expect(parseVibeDirective("/vibes fix it")).toBeNull();
+    expect(parseVibeDirective("")).toBeNull();
+  });
+});
 
 /** Pins for the composer autocomplete's deterministic half: the token the
  *  caret sits in decides command vs file vs none; `/` only opens at message

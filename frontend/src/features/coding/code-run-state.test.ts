@@ -378,16 +378,31 @@ describe("tool intent", () => {
 });
 
 describe("vibe worker progress", () => {
-  it("replaces the tail per worker and clears when the worker call settles", () => {
-    const state = fold([
-      started("vibe"),
-      { type: "vibeProgress", worker: "w1", kind: "tool", text: "code_write" },
-      { type: "vibeProgress", worker: "w1", kind: "text", text: "wrote hello.txt" },
-      { type: "vibeProgress", worker: "w2", kind: "preview", text: "code_glob" },
-    ]);
-    expect(state.vibeProgress).toEqual({
-      w1: { kind: "text", text: "wrote hello.txt" },
-      w2: { kind: "preview", text: "code_glob" },
+  it("folds the per-channel trace and clears it when the worker call settles", () => {
+    const t0 = 1_000_000;
+    const state = (
+      [
+        started("vibe"),
+        { type: "vibeProgress", worker: "w1", kind: "tool", text: "code_write\nsrc/a.ts" },
+        { type: "vibeProgress", worker: "w1", kind: "text", text: "wrote hello.txt" },
+        { type: "vibeProgress", worker: "w2", kind: "preview", text: "code_glob" },
+      ] as CodeRunAction[]
+    ).reduce<CodeRunState>((s, a) => codeRunReducer(s, a, t0), initialCodeRunState());
+    expect(state.vibeProgress.w1).toEqual({
+      tool: "code_write",
+      thinking: "",
+      text: "wrote hello.txt",
+      startedAtMs: t0,
+      updatedAtMs: t0,
+      events: 2,
+    });
+    expect(state.vibeProgress.w2).toEqual({
+      tool: "code_glob",
+      thinking: "",
+      text: "",
+      startedAtMs: t0,
+      updatedAtMs: t0,
+      events: 1,
     });
     const settled = codeRunReducer(state, {
       type: "toolResult",
@@ -400,8 +415,35 @@ describe("vibe worker progress", () => {
     expect(settled.vibeProgress).toEqual({});
   });
 
+  it("replaces each channel, never appends, and stamps the age clock origin once", () => {
+    const t0 = 1_000_000;
+    const t1 = 1_500_000;
+    const state = (
+      [
+        { type: "vibeProgress", worker: "w1", kind: "text", text: "first" },
+        { type: "vibeProgress", worker: "w1", kind: "text", text: "second" },
+        { type: "vibeProgress", worker: "w1", kind: "thinking", text: "plan the edit" },
+      ] as CodeRunAction[]
+    ).reduce<CodeRunState>((s, a, i) => codeRunReducer(s, a, i === 0 ? t0 : t1), initialCodeRunState());
+    expect(state.vibeProgress.w1.text).toBe("second");
+    expect(state.vibeProgress.w1.thinking).toBe("plan the edit");
+    expect(state.vibeProgress.w1.startedAtMs).toBe(t0);
+    expect(state.vibeProgress.w1.updatedAtMs).toBe(t1);
+    expect(state.vibeProgress.w1.events).toBe(3);
+  });
+
+  it("the tool label collapses to one capped line", () => {
+    const state = fold([
+      started("vibe"),
+      { type: "vibeProgress", worker: "w1", kind: "tool", text: `${"x".repeat(300)}\nsecond line` },
+    ]);
+    expect(state.vibeProgress.w1?.tool?.length).toBeLessThanOrEqual(120);
+    expect(state.vibeProgress.w1?.tool?.endsWith("…")).toBe(true);
+    expect(state.vibeProgress.w1?.tool).not.toContain("second");
+  });
+
   it("keeps a bounded tail for long streaming text", () => {
     const state = fold([started("vibe"), { type: "vibeProgress", worker: "w1", kind: "text", text: "x".repeat(3000) }]);
-    expect(state.vibeProgress.w1.text.length).toBe(1200);
+    expect(state.vibeProgress.w1?.text?.length).toBe(1200);
   });
 });

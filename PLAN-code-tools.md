@@ -341,8 +341,39 @@ menjalankan director baca-saja (`code_read_toolset` + `vibe_spawn`/`_send`/
 memakai `code_toolset` penuh di workspace nyata. Worker dieksekusi serial dalam
 satu turn director; envelope `code_vibe_*` membawa `changedFiles` (untuk rail
 Undo + checkpoint git) dan `verifiedFiles`, sementara progres worker live
-mengalir lewat event `vibeProgress`. Toggle Vibe pill / `/vibe` di komposer;
-bukti model nyata: `cargo run --example code_vibe_smoke --features litert,code`.
+mengalir lewat event `vibeProgress`.
+
+Kontrak verifikasi: setiap berkas yang diubah `vibe_spawn`/`vibe_send` masuk
+`pending_verify` (`code_run.rs`); director yang menjawab prosa sebelum membaca
+ulang berkas itu dikembalikan sebagai langkah `Malformed` ("Vibe verification
+required before answering…"), dan tool baca apa pun membersihkan pending.
+
+Roster worker PERSISTEN: skop `(user_id, workspace root)` di-hidrasi sekali
+sebelum tool director pertama lewat `hydrate_scope` dari tabel
+`code_vibe_workers` (migrasi `0046`; PK `(scope, id)`), dan setiap
+spawn/send/kill menulis ulang barisnya — jadi worker yang di-park (settled,
+belum di-kill) hidup kembali di proses berikutnya alih-alih hilang. Baris yang
+dipersist selalu settled (`done`/`failed`); push `running` awal tidak pernah
+ditulis. Op `vibe_status` (Tauri-only) mengembalikan roster ACTIVE workspace
+untuk HUD dock (`code_vibe_status`, `workers[]`), dan UI polling saat run
+berjalan. Kegagalan DB bersifat best-effort (peringatan, bukan run gagal).
+
+Masuk mode ala omp: `/vibe <directive>` menyalakan mode DAN mengirim
+direktif pertama dalam satu baris (`parseVibeDirective` di frontend;
+`/vibe` polos mengganti status). TIDAK ada tombol toggle — input adalah
+satu-satunya saklar (model omp); status menyala tampil sebagai chip pasif
+di samping chip konteks dan di label kerja. Keluar (`/vibe` lagi) adalah
+exit omp: op `vibe_kill_all` (Tauri-only, sepasang `vibe_status`) membunuh
+SEMUA worker di scope ACTIVE — settled maupun penanda mid-turn — dan
+menghapus barisnya, jadi masuk lagi mulai dari worker baru; turn direktur
+yang masih berjalan gagal di `vibe_send`/`vibe_wait` berikutnya secara
+tidak berbahaya (Stop mengakhiri run). UI: kartu konsol worker live
+mengalirkan `vibeProgress` ke transkrip (ekor prosa, tool berjalan,
+reasoning, jam umur); turn settled dirender sebagai kartu konsol di kedua
+registri view; HUD Worker berupa strip tersemat di atas komposer (selalu
+tampil saat mode menyala atau ada worker). Toggle Vibe pill / `/vibe`
+di komposer; bukti model nyata:
+`cargo run --example code_vibe_smoke --features litert,code`.
 
 Halaman Coding menjalankan `builtin.coder` lewat satu loop agent terbuka
 (`src-tauri/src/logic/code_run.rs`, `#[cfg(all(feature = "code", feature = "litert"))]`),

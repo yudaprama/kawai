@@ -46,6 +46,9 @@ fn scopes() -> &'static RwLock<HashMap<String, Arc<Mutex<VibeScope>>>> {
 struct VibeScope {
 	workers: Vec<VibeWorker>,
 	next: usize,
+	/// Set once the scope has been hydrated from `code_vibe_workers` (or the
+	/// load was skipped), so a director turn never re-loads over live workers.
+	hydrated: bool,
 }
 
 #[derive(Clone)]
@@ -86,6 +89,136 @@ fn scope_for(key: &str) -> Arc<Mutex<VibeScope>> {
 	}
 	let mut guard = scopes().write().unwrap_or_else(|e| e.into_inner());
 	Arc::clone(guard.entry(key.to_string()).or_default())
+}
+
+fn now_ms() -> i64 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map(|d| d.as_millis() as i64)
+		.unwrap_or(0)
+}
+
+/// Load the persisted worker rows for one scope. Best-effort: a DB error (or no
+/// data dir) yields an empty roster, never a failed director turn.
+async fn load_workers(user_id: &str, scope_key: &str) -> Vec<VibeWorker> {
+	let Ok(conn) = kawai_db::db_connection(user_id).await else {
+		return Vec::new();
+	};
+	let mut rows = match conn
+		.query(
+			"SELECT id, name, tier, state, turns, files, last_brief, answer, elapsed_ms, history \
+			 FROM code_vibe_workers WHERE scope = ? ORDER BY created_at_ms ASC",
+			libsql::params![scope_key],
+		)
+		.await
+	{
+		Ok(rows) => rows,
+		Err(error) => {
+			tracing::warn!(component = "code_vibe", error = %error, "worker roster not loaded");
+			return Vec::new();
+		}
+	};
+	let mut out = Vec::new();
+	loop {
+		match rows.next().await {
+			Ok(Some(row)) => {
+				let files_json: String = row.get(5).unwrap_or_else(|_| "[]".to_string());
+				let files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
+				let answer: Option<String> = row.get(7).unwrap_or(None);
+				out.push(VibeWorker {
+					id: row.get(0).unwrap_or_default(),
+					name: row.get(1).unwrap_or_default(),
+					tier: row.get(2).unwrap_or_default(),
+					state: row.get(3).unwrap_or_else(|_| "parked".to_string()),
+					turns: row.get::<i64>(4).unwrap_or(0).max(0) as usize,
+					files,
+					last_brief: row.get(6).unwrap_or_default(),
+					answer,
+					elapsed_ms: row.get::<i64>(8).unwrap_or(0).max(0) as u64,
+					history: row.get(9).unwrap_or_default(),
+				});
+			}
+			Ok(None) => break,
+			Err(error) => {
+				tracing::warn!(component = "code_vibe", error = %error, "worker roster truncated");
+				break;
+			}
+		}
+	}
+	out
+}
+
+/// Upsert one worker row. Best-effort by contract — a persistence failure is a
+/// warning, never a failed director turn.
+async fn persist_worker(user_id: &str, scope_key: &str, worker: &VibeWorker) -> Result<(), String> {
+	let conn = kawai_db::db_connection(user_id)
+		.await
+		.map_err(|e| format!("open local db: {e}"))?;
+	let files = serde_json::to_string(&worker.files).map_err(|e| e.to_string())?;
+	conn.execute(
+		"INSERT INTO code_vibe_workers \
+		 (scope, id, name, tier, state, turns, files, last_brief, answer, elapsed_ms, history, created_at_ms) \
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+		 ON CONFLICT(scope, id) DO UPDATE SET name = excluded.name, tier = excluded.tier, \
+		 state = excluded.state, turns = excluded.turns, files = excluded.files, \
+		 last_brief = excluded.last_brief, answer = excluded.answer, \
+		 elapsed_ms = excluded.elapsed_ms, history = excluded.history",
+		libsql::params![
+			scope_key,
+			worker.id.as_str(),
+			worker.name.as_str(),
+			worker.tier.as_str(),
+			worker.state.as_str(),
+			worker.turns as i64,
+			files,
+			worker.last_brief.as_str(),
+			worker.answer.clone(),
+			worker.elapsed_ms as i64,
+			worker.history.as_str(),
+			now_ms(),
+		],
+	)
+	.await
+	.map_err(|e| format!("save worker: {e}"))?;
+	Ok(())
+}
+
+async fn delete_worker(user_id: &str, scope_key: &str, id: &str) -> Result<(), String> {
+	let conn = kawai_db::db_connection(user_id)
+		.await
+		.map_err(|e| format!("open local db: {e}"))?;
+	conn.execute(
+		"DELETE FROM code_vibe_workers WHERE scope = ? AND id = ?",
+		libsql::params![scope_key, id],
+	)
+	.await
+	.map_err(|e| format!("delete worker: {e}"))?;
+	Ok(())
+}
+
+/// Fold the persisted roster into the in-memory scope ONCE per scope, so a
+/// restarted app's `vibe_list`/`vibe_send`/`vibe_kill` still recognise workers
+/// spawned before the restart. Runs before the first tool call of a director
+/// turn; the `hydrated` flag keeps a live scope from being reloaded over.
+pub(crate) async fn hydrate_scope(user_id: &str, scope_key: &str) {
+	let scope = scope_for(scope_key);
+	if scope.lock().unwrap_or_else(|e| e.into_inner()).hydrated {
+		return;
+	}
+	let persisted = load_workers(user_id, scope_key).await;
+	let mut guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+	if guard.hydrated {
+		return;
+	}
+	guard.hydrated = true;
+	for worker in persisted {
+		if let Some(n) = worker.id.strip_prefix('w').and_then(|n| n.parse::<usize>().ok()) {
+			guard.next = guard.next.max(n);
+		}
+		if !guard.workers.iter().any(|w| w.id == worker.id) {
+			guard.workers.push(worker);
+		}
+	}
 }
 
 fn sanitize_name(raw: Option<&str>, fallback: &str) -> String {
@@ -149,6 +282,12 @@ pub(crate) struct VibeContext {
 	pub context: ContextBudget,
 	pub token: CancellationToken,
 	pub scope_key: String,
+	/// Identity the worker registry persists under (per-user DB). The director
+	/// and its workers share it; the model never supplies it.
+	pub user_id: String,
+	/// Persist worker rows to `code_vibe_workers` so `vibe_list`/`vibe_send`
+	/// survive an app restart. Off in unit tests (hermetic, no DB).
+	pub persist: bool,
 	/// Director event channel: worker progress is mapped to
 	/// `CodeRunEvent::VibeProgress` (never raw worker events, which would
 	/// corrupt the director's transcript).
@@ -158,6 +297,33 @@ pub(crate) struct VibeContext {
 impl VibeContext {
 	fn scope(&self) -> Arc<Mutex<VibeScope>> {
 		scope_for(&self.scope_key)
+	}
+
+	/// Snapshot one worker from the in-memory scope and write it through to the
+	/// DB. Best-effort: a persistence error is logged, never surfaced.
+	async fn save_worker(&self, id: &str) {
+		if !self.persist {
+			return;
+		}
+		let worker = {
+			let scope = self.scope();
+			let guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+			guard.workers.iter().find(|w| w.id == id).cloned()
+		};
+		if let Some(worker) = worker {
+			if let Err(error) = persist_worker(&self.user_id, &self.scope_key, &worker).await {
+				tracing::warn!(component = "code_vibe", error = %error, "worker not persisted");
+			}
+		}
+	}
+
+	async fn drop_worker(&self, id: &str) {
+		if !self.persist {
+			return;
+		}
+		if let Err(error) = delete_worker(&self.user_id, &self.scope_key, id).await {
+			tracing::warn!(component = "code_vibe", error = %error, "worker row not deleted");
+		}
 	}
 }
 
@@ -379,6 +545,8 @@ async fn run_director_inner(
 	}
 	let context = ContextBudget::for_tier(remote);
 	let model = Arc::new(super::code_run::RemoteCodeModel::new(user_id, None));
+	let scope_key = scope_key(user_id, &root);
+	hydrate_scope(user_id, &scope_key).await;
 	let toolset = build_director_toolset(Arc::new(VibeContext {
 		model: model.clone() as Arc<dyn CodeModel>,
 		workspace,
@@ -386,7 +554,9 @@ async fn run_director_inner(
 		limits,
 		context,
 		token: token.clone(),
-		scope_key: scope_key(user_id, &root),
+		scope_key,
+		user_id: user_id.to_string(),
+		persist: true,
 		tx: Some(tx.clone()),
 	}));
 	let system = director_system(&root, toolset.get_tool_definitions(), context);
@@ -413,6 +583,66 @@ async fn run_director_inner(
 			});
 		}
 	}
+}
+
+/// `vibe_status`: the live worker roster for the ACTIVE workspace — the same
+/// no-path rule as `code_revert`/`code_git_status`. Hydrates from
+/// `code_vibe_workers` first, so a restarted app still shows the workers
+/// spawned before the restart.
+pub async fn status(user_id: &str) -> Result<Value, String> {
+	let root = crate::logic::code::active_workspace_root(user_id)
+		.await
+		.ok_or_else(|| "no active workspace — pick a project folder in the Coding tab first".to_owned())?;
+	let key = scope_key(user_id, Path::new(&root));
+	hydrate_scope(user_id, &key).await;
+	let scope = scope_for(&key);
+	let guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+	Ok(json!({
+		"kind": "code_vibe_status",
+		"workers": guard.workers.iter().map(VibeWorker::info).collect::<Vec<_>>(),
+		"note": NOTE,
+	}))
+}
+
+/// omp's exit semantics: leaving vibe mode kills every remaining worker in
+/// the ACTIVE workspace's scope — settled or mid-turn flag — and drops their
+/// persisted rows, so entering the mode again starts fresh workers. A director
+/// turn still in flight fails its later `vibe_send`/`vibe_wait` harmlessly
+/// (the workers are gone); stopping that turn stays the user's Stop. Tauri-only
+/// edge, the same deliberate two-wrappers break as [`status`].
+pub async fn kill_all(user_id: &str) -> Result<Value, String> {
+	let root = crate::logic::code::active_workspace_root(user_id)
+		.await
+		.ok_or_else(|| "no active workspace — pick a project folder in the Coding tab first".to_owned())?;
+	let key = scope_key(user_id, Path::new(&root));
+	let killed = kill_all_in_scope(user_id, &key, true).await;
+	Ok(json!({
+		"kind": "code_vibe_kill_all",
+		"killed": killed,
+		"note": NOTE,
+	}))
+}
+
+/// The kill-all core over one scope key: clear the roster, drop the persisted
+/// rows (`persist` off in tests — the writes are best-effort by contract).
+/// Returns how many workers were killed.
+pub(crate) async fn kill_all_in_scope(user_id: &str, key: &str, persist: bool) -> usize {
+	hydrate_scope(user_id, key).await;
+	let scope = scope_for(key);
+	let ids: Vec<String> = {
+		let mut guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+		let ids = guard.workers.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+		guard.workers.clear();
+		ids
+	};
+	if persist {
+		for id in &ids {
+			if let Err(error) = delete_worker(user_id, key, id).await {
+				tracing::warn!(component = "code_vibe", error = %error, "worker row not deleted on kill_all");
+			}
+		}
+	}
+	ids.len()
 }
 
 #[derive(Debug)]
@@ -533,6 +763,7 @@ impl AgentTool for VibeSpawnTool {
 				append_history(&mut worker.history, &brief, &run.answer);
 			}
 		}
+		self.0.save_worker(&id).await;
 		Ok(json!({
 			"kind": "code_vibe_spawn",
 			"id": id,
@@ -607,6 +838,7 @@ impl AgentTool for VibeSendTool {
 				append_history(&mut worker.history, &message, &run.answer);
 			}
 		}
+		self.0.save_worker(&id).await;
 		Ok(json!({
 			"kind": "code_vibe_send",
 			"id": id,
@@ -701,11 +933,21 @@ impl AgentTool for VibeKillTool {
 	}
 
 	async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
-		let guard = self.0.scope();
-		let mut guard = guard.lock().unwrap_or_else(|e| e.into_inner());
-		let before = guard.workers.len();
-		guard.workers.retain(|w| w.id != args.session && w.name != args.session);
-		let killed = before > guard.workers.len();
+		let (killed, removed_id) = {
+			let scope = self.0.scope();
+			let mut guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+			let removed_id = guard
+				.workers
+				.iter()
+				.find(|w| w.id == args.session || w.name == args.session)
+				.map(|w| w.id.clone());
+			let before = guard.workers.len();
+			guard.workers.retain(|w| w.id != args.session && w.name != args.session);
+			(before > guard.workers.len(), removed_id)
+		};
+		if let Some(id) = &removed_id {
+			self.0.drop_worker(id).await;
+		}
 		Ok(json!({
 			"kind": "code_vibe_kill",
 			"session": args.session,
@@ -802,6 +1044,8 @@ mod tests {
 			context: ContextBudget::for_tier(true),
 			token: CancellationToken::new(),
 			scope_key: format!("test:{}:{}", std::process::id(), root.display()),
+			user_id: String::new(),
+			persist: false,
 			tx: Some(tx),
 		});
 		let tools = build_director_toolset(Arc::clone(&ctx));
@@ -901,5 +1145,39 @@ mod tests {
 		assert_eq!(tier_of(args.tier.as_deref()), "fast");
 		assert_eq!(sanitize_name(Some("a/b-ok!"), "w1"), "ab-ok");
 		assert_eq!(sanitize_name(Some("///"), "w1"), "w1");
+	}
+
+	/// omp's exit contract: `/vibe` again kills EVERY worker in the scope —
+	/// settled (`done`/`failed`) and mid-turn (`running`) alike. Filtering to
+	/// settled-only here would resurrect running workers on the next entry.
+	#[tokio::test]
+	async fn kill_all_clears_every_worker_settled_or_running() {
+		let key = format!(
+			"test-user:{}",
+			std::env::temp_dir().join(format!("vibe-kill-all-{}", std::process::id())).display()
+		);
+		let scope = scope_for(&key);
+		{
+			let mut guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+			guard.hydrated = true; // hermetic: the test never touches the DB
+			for (id, state) in [("w1", "done"), ("w2", "running"), ("w3", "failed")] {
+				guard.workers.push(VibeWorker {
+					id: id.into(),
+					name: format!("worker-{id}"),
+					tier: "fast".into(),
+					state: state.into(),
+					turns: 1,
+					files: vec![],
+					last_brief: "brief".into(),
+					answer: None,
+					elapsed_ms: 5,
+					history: String::new(),
+				});
+			}
+		}
+		let killed = kill_all_in_scope("test-user", &key, false).await;
+		assert_eq!(killed, 3, "exit kills every worker, settled or mid-turn");
+		let guard = scope.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(guard.workers.is_empty(), "the roster is empty after leaving the mode");
 	}
 }

@@ -35,7 +35,7 @@
 //! continue; `code_get_latest_run` reloads it, so a follow-up prompt starts
 //! from what the earlier turns did.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -79,6 +79,11 @@ const KEEP_FULL_STEPS: usize = 4;
 /// summarizer call is spent (a fold of one or two steps costs more than the
 /// characters it saves).
 const COMPACT_MIN_STEPS: usize = 4;
+/// Vibe verification gate: prose answers held while files remain unread
+/// before the loop reads them itself (`FORCED_VERIFY_HOLDS`-th hold
+/// dispatches the `code_read`s on the director's behalf). One free compliance
+/// round first — a compliant director never feels this.
+const FORCED_VERIFY_HOLDS: usize = 2;
 /// Cap on the stored summary text.
 const SUMMARY_MAX_CHARS: usize = 1_600;
 /// Cap on a persisted tool record's args.
@@ -541,6 +546,28 @@ fn changed_files(envelope: &str) -> Vec<ChangedFileInfo> {
     }
 }
 
+/// Paths a successful read-like tool call explicitly inspected — used by the
+/// Vibe verification gate to clear pending files the director must read back.
+fn verified_paths(tool: &str, args: &serde_json::Value) -> Vec<String> {
+	if !matches!(tool, "code_read" | "code_outline" | "code_grep" | "code_ast_grep") {
+		return Vec::new();
+	}
+	let mut out = Vec::new();
+	if let Some(path) = args.get("path").and_then(|p| p.as_str()) {
+		if !path.is_empty() {
+			out.push(path.to_string());
+		}
+	}
+	if let Some(paths) = args.get("paths").and_then(|p| p.as_array()) {
+		for path in paths.iter().filter_map(|p| p.as_str()) {
+			if !path.is_empty() {
+				out.push(path.to_string());
+			}
+		}
+	}
+	out
+}
+
 /// Cap `text` to `max` characters, ending with `…` when cut. Never splits a
 /// multi-byte character.
 fn cap_text(text: &str, max: usize) -> String {
@@ -893,6 +920,13 @@ pub(crate) async fn run_loop<M: CodeModel + ?Sized>(
     let started = Instant::now();
     let mut steps: VecDeque<StepRecord> = VecDeque::new();
     let mut changed: BTreeMap<String, bool> = BTreeMap::new();
+    // Vibe verification gate: files a worker changed that the director has not
+    // yet read itself. Empty in direct mode (only vibe tools populate it).
+    let mut pending_verify: BTreeSet<String> = BTreeSet::new();
+    // Consecutive prose answers the gate held while `pending_verify` is
+    // non-empty. Two holds in a row trip the forced verification below —
+    // a dithering model must not burn every remaining round ignoring it.
+    let mut verify_holds = 0usize;
     let mut tool_records: Vec<CodeRunToolRecord> = Vec::new();
     let mut rounds = 0usize;
     let mut tool_calls = 0usize;
@@ -1055,7 +1089,38 @@ pub(crate) async fn run_loop<M: CodeModel + ?Sized>(
             }
         };
 
-        match kawai_agent::parse_tool_calls(&reply) {
+        let mut reply_calls = kawai_agent::parse_tool_calls(&reply);
+        if reply_calls.is_none() && !pending_verify.is_empty() {
+            // Vibe verification contract: the director may not answer until
+            // it has read back every file a worker changed (omp's "verify
+            // their claims by reading touched files"). Feed the omission
+            // back as content for one more round instead of a false answer;
+            // `max_rounds` still bounds a director that never complies.
+            verify_holds += 1;
+            if verify_holds < FORCED_VERIFY_HOLDS {
+                let list: Vec<&str> = pending_verify.iter().map(String::as_str).collect();
+                steps.push_back(StepRecord::Malformed {
+                    result: format!(
+                        "Vibe verification required before answering: call `code_read` on {} \
+                         and confirm its contents first. Do not answer from the worker's report alone.",
+                        list.join(", ")
+                    ),
+                });
+                continue;
+            }
+            // Forced verification: the director twice answered prose without
+            // reading back — exactly what a small model does until the round
+            // cap. The loop dispatches the `code_read`s itself through the
+            // same tool seam (real evidence, not a waived contract) and the
+            // results clear `pending_verify` through `verified_paths` like
+            // any director-issued read; the model sees the contents next
+            // round and can settle.
+            reply_calls = Some(Ok(pending_verify
+                .iter()
+                .map(|path| ("code_read".to_string(), serde_json::json!({ "path": path })))
+                .collect::<Vec<_>>()));
+        }
+        match reply_calls {
             None => {
                 let text = kawai_agent::strip_markers(&reply).trim().to_string();
                 let _ = tx.send(CodeRunEvent::Answer { text: text.clone() });
@@ -1084,6 +1149,7 @@ pub(crate) async fn run_loop<M: CodeModel + ?Sized>(
                 });
             }
             Some(Ok(calls)) => {
+                verify_holds = 0;
                 // Lift each call's optional `intent` label out of its args
                 // before the tool sees them; the label rides the events and
                 // the persisted tool record instead.
@@ -1138,9 +1204,19 @@ pub(crate) async fn run_loop<M: CodeModel + ?Sized>(
                 {
                     let ok = result.is_success();
                     let body = kawai_agent::tool_result_body(&result);
-                    for info in changed_files(&body) {
-                        let entry = changed.entry(info.path).or_insert(false);
+                    let infos = changed_files(&body);
+                    for info in &infos {
+                        let entry = changed.entry(info.path.clone()).or_insert(false);
                         *entry = *entry || info.created;
+                    }
+                    if ok && matches!(tool.as_str(), "vibe_spawn" | "vibe_send") {
+                        for info in &infos {
+                            pending_verify.insert(info.path.clone());
+                        }
+                    } else if ok {
+                        for path in verified_paths(tool, args) {
+                            pending_verify.remove(&path);
+                        }
                     }
                     tracing::info!(
                         component = "code_run",
@@ -1641,6 +1717,8 @@ async fn run_stream_inner(
     // Vibe mode (`/vibe` adaptation): read-only director + persistent workers
     // on the real workspace. The director never edits or runs commands itself.
     let mut toolset = if vibe {
+        let vibe_scope = super::code_vibe::scope_key(user_id, Path::new(&root));
+        super::code_vibe::hydrate_scope(user_id, &vibe_scope).await;
         super::code_vibe::build_director_toolset(Arc::new(super::code_vibe::VibeContext {
             model: model.clone() as Arc<dyn CodeModel>,
             workspace: workspace.clone(),
@@ -1648,7 +1726,9 @@ async fn run_stream_inner(
             limits,
             context: context_budget,
             token: token.clone(),
-            scope_key: super::code_vibe::scope_key(user_id, Path::new(&root)),
+            scope_key: vibe_scope,
+            user_id: user_id.to_string(),
+            persist: true,
             tx: Some(tx.clone()),
         }))
     } else {
@@ -2814,5 +2894,103 @@ mod tests {
         assert!(f.push(&"x".repeat(EVENT_OUTPUT_CHARS / 2)).is_some());
         assert!(f.push(&"x".repeat(EVENT_OUTPUT_CHARS)).is_none(), "over the cap");
         assert_eq!(f.push("more"), None);
+    }
+
+    #[derive(Debug)]
+    struct EchoToolError;
+    impl std::fmt::Display for EchoToolError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("echo failed")
+        }
+    }
+    impl std::error::Error for EchoToolError {}
+
+    macro_rules! stub_tool {
+        ($name:ident, $const_name:literal, $output:literal) => {
+            struct $name;
+            impl kawai_tools::AgentTool for $name {
+                const NAME: &'static str = $const_name;
+                type Args = serde_json::Value;
+                type Output = String;
+                type Error = EchoToolError;
+                fn description(&self) -> String {
+                    Self::NAME.to_string()
+                }
+                fn parameters(&self) -> serde_json::Value {
+                    serde_json::json!({ "type": "object" })
+                }
+                async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+                    Ok($output.to_string())
+                }
+            }
+        };
+    }
+
+    stub_tool!(
+        StubVibeSpawn,
+        "vibe_spawn",
+        r#"{"kind":"code_vibe_spawn","ok":true,"changedFiles":[{"path":"a.txt","created":true}]}"#
+    );
+    stub_tool!(StubCodeRead, "code_read", r#"{"kind":"code_read","path":"a.txt"}"#);
+
+    #[test]
+    fn verified_paths_reads_path_and_paths() {
+        assert_eq!(
+            verified_paths("code_read", &serde_json::json!({ "path": "a.txt" })),
+            vec!["a.txt".to_string()]
+        );
+        assert_eq!(
+            verified_paths("code_grep", &serde_json::json!({ "paths": ["a.txt", "b.txt"] })),
+            vec!["a.txt".to_string(), "b.txt".to_string()]
+        );
+        assert!(verified_paths("code_write", &serde_json::json!({ "path": "a.txt" })).is_empty());
+    }
+
+    #[tokio::test]
+    async fn vibe_director_must_read_changed_files_before_answering() {
+        let mut tools = ToolSet::new();
+        tools.add_tool(StubVibeSpawn);
+        tools.add_tool(StubCodeRead);
+        let model = ScriptedModel::new(vec![
+            Ok(fence("vibe_spawn", serde_json::json!({ "prompt": "create a.txt" }))),
+            Ok("done, trust me".into()), // blocked: a.txt not read yet
+            Ok(fence("code_read", serde_json::json!({ "path": "a.txt" }))),
+            Ok("verified a.txt".into()),
+        ]);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(rx);
+        let outcome = run_loop(&model, &tools, "system", "", "create and verify a.txt", limits(), &CancellationToken::new(), &tx).await;
+        assert_eq!(outcome.stop_reason, "answered", "{outcome:?}");
+        assert_eq!(outcome.rounds, 4, "one blocked answer + one read + final answer");
+        assert_eq!(outcome.answer.as_deref(), Some("verified a.txt"));
+    }
+
+    /// The gate's teeth: a director that answers prose TWICE without reading
+    /// gets its verification performed BY the loop (the `code_read`s dispatch
+    /// through the same seam, clearing the pending set), so a dithering model
+    /// settles with a verified answer instead of burning rounds to the cap.
+    async fn gate_forces_the_read_when_the_director_dithers() {
+        let mut tools = ToolSet::new();
+        tools.add_tool(StubVibeSpawn);
+        tools.add_tool(StubCodeRead);
+        let model = ScriptedModel::new(vec![
+            Ok(fence("vibe_spawn", serde_json::json!({ "prompt": "create a.txt" }))),
+            Ok("done, trust me".into()),   // hold 1: guidance
+            Ok("really, it's fine".into()), // hold 2: the loop reads a.txt itself
+            Ok("verified a.txt".into()),   // model sees the contents and settles
+        ]);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(rx);
+        let outcome = run_loop(&model, &tools, "system", "", "create and verify a.txt", limits(), &CancellationToken::new(), &tx).await;
+        assert_eq!(outcome.stop_reason, "answered", "{outcome:?}");
+        assert!(
+            outcome.tools.iter().any(|t| t.tool == "code_read" && t.ok),
+            "the forced verification read must land as a real tool record: {outcome:?}"
+        );
+        assert_eq!(outcome.answer.as_deref(), Some("verified a.txt"));
+        assert!(
+            outcome.rounds <= limits().max_rounds,
+            "the forced path must not exceed the round budget"
+        );
     }
 }

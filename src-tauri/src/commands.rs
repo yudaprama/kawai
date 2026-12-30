@@ -3176,6 +3176,27 @@ pub async fn code_git_restore(
     logic::code_git::restore(&user_id, &id).await
 }
 
+/// Authenticated RPC: the live Vibe worker roster for the ACTIVE workspace
+/// (the Coding dock's HUD). Hydrates the persisted roster first, so workers
+/// spawned before an app restart are still listed. Tauri only — the same
+/// deliberate two-wrappers break as `code_revert`/`code_git_*`.
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn vibe_status(session: State<'_, Session>) -> Result<serde_json::Value, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_vibe::status(&user_id).await
+}
+
+/// Authenticated RPC: omp's vibe exit — kill every worker in the ACTIVE
+/// workspace's scope and drop their persisted rows (`/vibe` again). Tauri
+/// only, the same deliberate two-wrappers break as `vibe_status`.
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn vibe_kill_all(session: State<'_, Session>) -> Result<serde_json::Value, String> {
+    let user_id = session_user_id(&session)?;
+    logic::code_vibe::kill_all(&user_id).await
+}
+
 /// Authenticated streaming: the coder's open loop — model → tool call(s) →
 /// results → repeat, until the model answers or a limit stops it. Tauri only:
 /// the shipped web shape carries neither `code` nor `litert`, the same

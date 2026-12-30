@@ -2,12 +2,15 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/shared/icon";
 import { Pill, SectionLabel } from "./atoms";
 import { isRecord, toNum } from "./format";
+import { formatTurnDuration } from "@/features/coding/code-run-state";
 
 /**
  * Vibe director views — flat `kind`-tagged envelopes from
  * `src-tauri/src/logic/code_vibe.rs` (`vibe_spawn`/`_send`/`_wait`/`_kill`/`_list`).
- * The omp "TV wall" worker card: name + tier + state + changed files + answer
- * excerpt, compact enough to sit inside a coding transcript tool card.
+ * omp's "TV wall" translated to the web card chrome: one inset console per
+ * worker — identity head (state glyph · name · tier · state · turns · age),
+ * the `›` brief, changed files, the answer excerpt — and a settled outcome
+ * line under spawn/send.
  */
 
 interface WorkerInfo {
@@ -39,41 +42,48 @@ function readWorker(raw: unknown): WorkerInfo | null {
   };
 }
 
-function WorkerRow({ worker }: { worker: WorkerInfo }) {
+/** The worker console card — the settled twin of the live
+ *  `VibeWorkerLiveCard` (features/coding/vibe-console.tsx). */
+function WorkerConsole({ worker }: { worker: WorkerInfo }) {
   const ok = worker.state === "done";
   const failed = worker.state === "failed";
   return (
-    <div className="bg-card rounded-lg border px-3 py-2 text-xs">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="bg-muted/30 overflow-hidden rounded-md border text-xs">
+      <div className="flex flex-wrap items-center gap-1.5 border-b px-2.5 py-1.5">
         <span
           aria-hidden="true"
-          className={`size-1.5 rounded-full ${ok ? "bg-success" : failed ? "bg-destructive" : "bg-muted-foreground"}`}
+          className={`size-1.5 shrink-0 rounded-full ${ok ? "bg-success" : failed ? "bg-destructive" : "bg-muted-foreground"}`}
         />
         <span className="text-foreground font-mono font-medium">{worker.name || worker.id}</span>
         <Pill>{worker.tier || "good"}</Pill>
         <Pill>{worker.state || "idle"}</Pill>
-        <span className="text-muted-foreground font-mono text-[10px]">
-          {worker.turns} turns{worker.elapsedMs > 0 ? ` · ${worker.elapsedMs} ms` : ""}
+        <span className="text-muted-foreground ml-auto font-mono text-[10px]">
+          {worker.turns} turns{worker.elapsedMs > 0 ? ` · ${formatTurnDuration(worker.elapsedMs)}` : ""}
         </span>
       </div>
-      {worker.lastBrief && (
-        <p className="text-muted-foreground mt-1 truncate" title={worker.lastBrief}>
-          {worker.lastBrief}
-        </p>
-      )}
-      {worker.files.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-1">
-          {worker.files.slice(0, 6).map((path) => (
-            <span className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-[10px]" key={path}>
-              {path}
+      <div className="space-y-1 px-2.5 py-1.5">
+        {worker.lastBrief && (
+          <p className="text-muted-foreground line-clamp-2 font-mono text-[11px]" title={worker.lastBrief}>
+            <span aria-hidden="true" className="text-primary">
+              ›{" "}
             </span>
-          ))}
-          {worker.files.length > 6 && (
-            <span className="text-muted-foreground text-[10px]">+{worker.files.length - 6} more</span>
-          )}
-        </div>
-      )}
-      {worker.answer && <p className="text-foreground mt-1 line-clamp-3 whitespace-pre-wrap">{worker.answer}</p>}
+            {worker.lastBrief}
+          </p>
+        )}
+        {worker.files.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {worker.files.slice(0, 4).map((path) => (
+              <span className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-[10px]" key={path}>
+                {path}
+              </span>
+            ))}
+            {worker.files.length > 4 && (
+              <span className="text-muted-foreground text-[10px]">+{worker.files.length - 4} more</span>
+            )}
+          </div>
+        )}
+        {worker.answer && <p className="text-foreground line-clamp-3 whitespace-pre-wrap">{worker.answer}</p>}
+      </div>
     </div>
   );
 }
@@ -85,7 +95,7 @@ function WorkerRoster({ workers }: { workers: WorkerInfo[] }) {
   return (
     <div className="space-y-1.5">
       {workers.map((w) => (
-        <WorkerRow key={w.id || w.name} worker={w} />
+        <WorkerConsole key={w.id || w.name} worker={w} />
       ))}
     </div>
   );
@@ -100,16 +110,22 @@ export function renderVibeWorkerTurn(parsed: unknown, kind: string): ReactNode {
   const verified = Array.isArray(parsed.verifiedFiles)
     ? parsed.verifiedFiles.filter((f): f is string => typeof f === "string")
     : [];
+  const ok = parsed.ok === true;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
-        <Pill>{parsed.ok === true ? "ok" : "failed"}</Pill>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className={`font-mono text-[11px] ${ok ? "text-success" : "text-destructive"}`}>
+          {ok ? "✓ ok" : "✗ failed"}
+        </span>
         {rounds != null && <span className="text-muted-foreground font-mono text-[10px]">{rounds} rounds</span>}
         {verified.length > 0 && (
-          <span className="text-muted-foreground font-mono text-[10px]">✓ verified {verified.join(", ")}</span>
+          <span className="text-success flex items-center gap-1 font-mono text-[10px]">
+            <Icon aria-hidden="true" className="size-3 shrink-0" name="check" />
+            verified {verified.join(", ")}
+          </span>
         )}
       </div>
-      <WorkerRow worker={worker} />
+      <WorkerConsole worker={worker} />
     </div>
   );
 }
@@ -119,9 +135,12 @@ export function renderVibeRoster(parsed: unknown, kind: string): ReactNode {
   if (!isRecord(parsed) || parsed.kind !== kind) return null;
   if (!Array.isArray(parsed.workers)) return null;
   const workers = parsed.workers.map(readWorker).filter((w): w is WorkerInfo => w != null);
+  const running = workers.filter((w) => w.state === "running").length;
   return (
     <div className="space-y-1.5">
-      <SectionLabel>{workers.length} workers</SectionLabel>
+      <SectionLabel>
+        {workers.length} workers{running > 0 ? ` · ${running} on air` : ""}
+      </SectionLabel>
       <WorkerRoster workers={workers} />
     </div>
   );
