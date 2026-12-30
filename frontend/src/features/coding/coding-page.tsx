@@ -1226,6 +1226,15 @@ export function CodingPage({ active }: { active: boolean }) {
 
   const recent = workspace?.recent ?? [];
 
+  // omp HeaderBar derived state: the connection pill speaks the run phase
+  // (running → live, stopping → waiting), the gauge speaks the context.
+  const statusPhase = busy ? (phase === "stopping" ? "waiting" : "live") : "live";
+  const statusLabel = busy ? (phase === "stopping" ? t("coding.stopped") : t("coding.running")) : t("coding.live");
+  const ctxPct =
+    run.usage != null && run.usage.maxContextChars > 0
+      ? (run.usage.contextChars / run.usage.maxContextChars) * 100
+      : null;
+
   return (
     <div className="omp-app" style={ompSkinVars(resolvedTheme)}>
       <div aria-hidden="true" className="sh-ambient" />
@@ -1404,6 +1413,12 @@ export function CodingPage({ active }: { active: boolean }) {
                 <div className="bg-card text-muted-foreground mx-auto max-w-md space-y-2 rounded-lg border p-6 text-center text-sm">
                   <Icon className="text-muted-foreground mx-auto size-8" name="folder-open" />
                   <p>{t("coding.noWorkspaceHint")}</p>
+                  <p className="flex justify-center">
+                    <button className="sh-btn" onClick={() => setWsMenuOpen(true)} type="button">
+                      <Icon className="size-3.5" name="folder-open" />
+                      {t("coding.pickFolder")}
+                    </button>
+                  </p>
                 </div>
               </div>
             ) : (
@@ -1566,9 +1581,8 @@ export function CodingPage({ active }: { active: boolean }) {
                       </span>
                     )}
                     {busy ? (
-                      <button className="sh-btn sh-btn-stop" onClick={stop} type="button">
-                        <Icon className="size-3.5" name="square" />
-                        {t("coding.stop")}
+                      <button className="sh-btn sh-btn-stop" onClick={stop} title="stop the current turn" type="button">
+                        <Square size={11} /> <span className="sh-btn-label">{t("coding.stop")}</span>
                       </button>
                     ) : (
                       <button
