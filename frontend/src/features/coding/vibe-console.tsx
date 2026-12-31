@@ -80,14 +80,14 @@ export interface VibeWorkerInfo {
 }
 
 /** The state glyph for a roster row — icon instead of dot for clarity. */
-function stateIcon(state: string): string {
+export function stateIcon(state: string): string {
   if (state === "running") return "loader-circle";
   if (state === "done") return "check-circle";
   if (state === "failed") return "x-circle";
   return "circle";
 }
 
-function stateIconClass(state: string): string {
+export function stateIconClass(state: string): string {
   if (state === "running") return "text-primary animate-spin";
   if (state === "done") return "text-success";
   if (state === "failed") return "text-destructive";
@@ -95,7 +95,7 @@ function stateIconClass(state: string): string {
 }
 
 /** Simplify tier labels: fast → Quick, good → Deep */
-function simplifyTier(tier: string): string {
+export function simplifyTier(tier: string): string {
   if (tier === "fast") return "Quick";
   if (tier === "good") return "Deep";
   return tier;

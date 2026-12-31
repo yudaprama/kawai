@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  memo,
   useMemo,
   useRef,
   useState,
@@ -13,22 +12,16 @@ import {
 // native dialog CALL is gated behind runningInTauri.
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Icon } from "@/components/shared/icon";
-import { ReportAiButton } from "@/components/shared/report-ai-dialog";
 import { useI18n } from "@/hooks/use-i18n";
-import type { TranslationKey, TranslationParams } from "@/lib/i18n";
 import { RECAP_IDLE_MAX_SECONDS, RECAP_IDLE_MIN_SECONDS } from "./coding-settings";
 import { useCodingSettings } from "./use-coding-settings";
+import { writeCodingUi } from "./coding-ui-flag";
 import { call, errText } from "@/lib/api";
 import { streamOperation, type StreamControl } from "@/lib/stream";
 import { platform, runningInTauri } from "@/platform";
 import type { ChangedFile } from "@/features/chat/hooks/supervisor-types";
-import { renderStepReport } from "@/features/workbench/components/tool-views";
-import { ToolCard } from "@/components/tool-card/tool-card";
-import { Badge } from "@/components/tool-card/primitives";
 import { TranscriptList, type TranscriptRow } from "@/components/transcript/transcript";
 import { cn } from "@/lib/utils";
 import { ThinkingBlock } from "@/components/transcript/thinking-block";
@@ -39,7 +32,6 @@ import {
   codeTurnOutcome,
   formatClock,
   formatTokenCount,
-  formatTurnDuration,
   initialCodeRunState,
   type CodeRunAction,
   type CodeRunChangedFile,
@@ -50,10 +42,9 @@ import {
   type CodeRunTurn,
   type CodeToolEntry,
 } from "./code-run-state";
-import { codeToolStub } from "./code-tool-stub";
-import { cycleCardExpansion, partialPreviewTail, type CardExpansion } from "./card-controls";
-import { deriveEditPreview } from "./code-edit-preview";
+import { cycleCardExpansion, type CardExpansion } from "./card-controls";
 import { ToolCallPreview } from "./tool-preview";
+import { AnswerWithReport, ChangedFilesRail, CodeToolCard, statsRow, stopRow } from "./transcript-rows";
 import { ComposerSuggest } from "./composer-suggest";
 import type { CodeCommand } from "./composer-commands";
 import { parseVibeDirective } from "./composer-commands";
@@ -314,7 +305,7 @@ export function CodingPage({ active }: { active: boolean }) {
   const [checkpointDrawerOpen, setCheckpointDrawerOpen] = useState(false);
   const [previewCheckpointId, setPreviewCheckpointId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [, setRestoreError] = useState<string | null>(null);
 
   const refreshCheckpoints = useCallback(async () => {
     if (!workspacePath) {
@@ -587,31 +578,6 @@ export function CodingPage({ active }: { active: boolean }) {
     [undoing],
   );
 
-  // Whole-workspace rollback to a checkpoint. The backend snapshots the
-  // state being discarded first (a safety point on the same chain), so this
-  // is itself undoable — one deliberate confirm step (arm, then fire).
-  const restoreCheckpoint = useCallback(
-    async (id: string) => {
-      if (phaseRef.current !== "idle" || restoring) return;
-      setRestoring(id);
-      setRestoreError(null);
-      try {
-        await call("code_git_restore", { id });
-        // The workspace rolled back wholesale — every rail row describes a
-        // change that no longer exists.
-        runRef.current = { ...runRef.current, changedFiles: [] };
-        setRun(runRef.current);
-        setTurns((prev) => prev.map((entry) => ({ ...entry, changedFiles: [] })));
-        await refreshCheckpoints();
-      } catch (err) {
-        setRestoreError(errText(err));
-      } finally {
-        setRestoring(null);
-      }
-    },
-    [restoring, refreshCheckpoints],
-  );
-
   // ── slash commands + local notes (omp's /commands and dock reports) ─────
   // The composer's `/` opens these at message start; each runs against ops
   // the page already has and lands its result as a marker row at the
@@ -621,6 +587,39 @@ export function CodingPage({ active }: { active: boolean }) {
   const pushNote = useCallback((node: ReactNode) => {
     setNotes((prev) => [...prev.slice(-3), { id: crypto.randomUUID(), node }]);
   }, []);
+
+  // Whole-workspace rollback to a checkpoint. The backend snapshots the
+  // state being discarded first (a safety point on the same chain), so this
+  // is itself undoable — one deliberate confirm step (arm, then fire).
+  const restoreCheckpoint = useCallback(
+    async (id: string) => {
+      if (phaseRef.current !== "idle" || restoring) return;
+      setRestoring(id);
+      setRestoreError(null);
+      setCheckpointDrawerOpen(false);
+      try {
+        await call("code_git_restore", { id });
+        // The workspace rolled back wholesale — every rail row describes a
+        // change that no longer exists.
+        runRef.current = { ...runRef.current, changedFiles: [] };
+        setRun(runRef.current);
+        setTurns((prev) => prev.map((entry) => ({ ...entry, changedFiles: [] })));
+        await refreshCheckpoints();
+        // Success feedback
+        pushNote(<span className="tr-recap">{t("coding.checkpointRestored", { id: id.slice(0, 10) })}</span>);
+      } catch (err) {
+        setRestoreError(errText(err));
+        pushNote(
+          <span className="tr-recap text-destructive">
+            {t("coding.restoreFailed")}: {errText(err)}
+          </span>,
+        );
+      } finally {
+        setRestoring(null);
+      }
+    },
+    [restoring, refreshCheckpoints, pushNote, t],
+  );
 
   useEffect(() => {
     // Referenced so the exhaustive-deps lint accepts the trigger-only dep:
@@ -1331,7 +1330,11 @@ export function CodingPage({ active }: { active: boolean }) {
                 className={cn("sh-btn sh-btn-icon", checkpointDrawerOpen && "sh-btn-on")}
                 disabled={busy || checkpoints.length === 0}
                 onClick={() => setCheckpointDrawerOpen(true)}
-                title={t("coding.checkpoints")}
+                title={
+                  checkpoints.length === 0
+                    ? t("coding.noCheckpoints")
+                    : t("coding.checkpoints") + ` (${checkpoints.length})`
+                }
                 type="button"
               >
                 <Icon className="size-3.5" name="git-branch" />
@@ -1525,6 +1528,15 @@ export function CodingPage({ active }: { active: boolean }) {
                       type="number"
                     />
                   </span>
+                  <button
+                    className="sh-btn"
+                    disabled={busy}
+                    onClick={() => writeCodingUi("v2")}
+                    title={t("coding.tryNewUi")}
+                    type="button"
+                  >
+                    {t("coding.tryNewUi")}
+                  </button>
                 </div>
               )}
               {/* Vibe onboarding banner — first time per workspace */}
@@ -1633,266 +1645,5 @@ export function CodingPage({ active }: { active: boolean }) {
         onOpenChange={(open) => !open && setPreviewCheckpointId(null)}
       />
     </div>
-  );
-}
-
-/** Per-turn stats footer row (`14.9s · 71K tok this turn`), omp's footer
- *  line; hidden when neither duration nor usage is known. */
-function statsRow(
-  id: string,
-  elapsedMs: number,
-  inputTokens: number,
-  outputTokens: number,
-  t: (key: TranslationKey, params?: TranslationParams) => string,
-): TranscriptRow | null {
-  const totalTokens = inputTokens + outputTokens;
-  if (elapsedMs <= 0 && totalTokens <= 0) return null;
-  const time = elapsedMs > 0 ? formatTurnDuration(elapsedMs) : null;
-  const label =
-    time && totalTokens > 0
-      ? t("coding.turnStats", { time, tokens: formatTokenCount(totalTokens) })
-      : time
-        ? t("coding.turnStatsTimeOnly", { time })
-        : t("coding.turnStats", { time: "0ms", tokens: formatTokenCount(totalTokens) });
-  return {
-    content: <div className="tr-stats">{label}</div>,
-    id,
-    kind: "marker",
-  };
-}
-
-/** Stop/marker row: a status chip, optionally with the failure message. */
-function stopRow(id: string, tone: "err" | "warn", label: string, message?: string): TranscriptRow {
-  return {
-    content: (
-      <span className="tr-stop">
-        <span className={`tr-chip tr-chip--${tone}`}>{label}</span>
-        {message && <span className="tr-stop-msg">{message}</span>}
-      </span>
-    ),
-    id,
-    kind: "marker",
-  };
-}
-
-/** Assistant prose with the report affordance every generated answer carries. */
-function AnswerWithReport({ text }: { text: string }) {
-  return (
-    <>
-      {text}
-      <ReportAiButton excerpt={text} />
-    </>
-  );
-}
-
-/** One tool round on the omp-borrowed card chrome: derived summary +
- *  elapsed chip in the header, raw fence args and the registry report
- *  (`renderStepReport`) in the body. Settled cards collapse to head +
- *  result stub — the omp presenter model (head = call summary, stub =
- *  envelope headline fact) — and only failures open by default. Memoized
- *  on the entry identity: a streaming token re-render skips every settled
- *  card in the window. */
-const CodeToolCard = memo(function CodeToolCard({
-  cardsExpanded,
-  entry,
-  onCardsExpanded,
-  previewLabel,
-}: {
-  cardsExpanded: CardExpansion;
-  entry: CodeToolEntry;
-  onCardsExpanded: (next: CardExpansion) => void;
-  previewLabel: string;
-}) {
-  const pendingPreview = entry.state === "running" ? deriveEditPreview(entry.tool, entry.args) : null;
-  return (
-    <ToolCard
-      argsText={entry.args}
-      defaultOpen={entry.state === "failed"}
-      error={entry.state === "failed"}
-      hasResult={entry.state !== "running"}
-      intent={entry.intent}
-      meta={entry.elapsedMs != null ? <Badge>{`${entry.elapsedMs} ms`}</Badge> : undefined}
-      name={entry.tool}
-      onOpenChange={() => onCardsExpanded(null)}
-      open={cardsExpanded ?? undefined}
-      partial={partialPreviewTail(pendingPreview) ?? undefined}
-      running={entry.state === "running"}
-      stub={codeToolStub(entry.tool, entry.output)}
-    >
-      {/* omp's presenter model while the tool runs: the call IS the
-       * preview — write-ish tools show their args-derived diff until the
-       * result replaces it with the real report. */}
-      {pendingPreview != null ? (
-        <ToolCallPreview args={entry.args} previewLabel={previewLabel} tool={entry.tool} />
-      ) : entry.output ? (
-        renderStepReport(entry.tool, entry.output)
-      ) : null}
-      {entry.output ? <ReportAiButton excerpt={entry.output} /> : null}
-    </ToolCard>
-  );
-});
-
-/** Short local time for a checkpoint row. */
-function fmtCheckpointTime(ms: number): string {
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-}
-
-/** The changed-file review rail, shared by the live run and persisted turns.
- *  Enhanced: collapsible (5 default), preview button, armed Undo. */
-function ChangedFilesRail({
-  files,
-  onUndo,
-  undoing,
-}: {
-  files: Array<ChangedFile | CodeRunChangedFile>;
-  /** Absent in the session browser's read-only review of a past run. */
-  onUndo?: (file: ChangedFile | CodeRunChangedFile) => void;
-  undoing: string | null;
-}) {
-  const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const [previewFile, setPreviewFile] = useState<string | null>(null);
-  const [previewContent, setPreviewContent] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-
-  const DEFAULT_COLLAPSED = 5;
-  const hasMore = files.length > DEFAULT_COLLAPSED;
-  const visibleFiles = expanded || !hasMore ? files : files.slice(0, DEFAULT_COLLAPSED);
-  const hiddenCount = files.length - DEFAULT_COLLAPSED;
-
-  const loadPreview = async (path: string) => {
-    setPreviewFile(path);
-    setPreviewContent(null);
-    setPreviewLoading(true);
-    setPreviewError(null);
-    try {
-      const result = await call<{ content: string; mimeType: string }>("office_read_file", { path });
-      if (result.mimeType.startsWith("text/")) {
-        setPreviewContent(result.content);
-      } else {
-        setPreviewError(t("coding.previewBinary"));
-      }
-    } catch (err) {
-      setPreviewError(errText(err));
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  const closePreview = () => {
-    setPreviewFile(null);
-    setPreviewContent(null);
-    setPreviewError(null);
-  };
-
-  return (
-    <>
-      <div className="border border-border rounded-lg bg-card p-3 space-y-2">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <h4 className="text-sm font-semibold text-foreground">
-            {t("coding.changedFiles")} ({files.length})
-          </h4>
-          {hasMore && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setExpanded(!expanded)}
-              className="text-xs text-muted-foreground hover:text-foreground h-6 px-2"
-            >
-              <Icon name={expanded ? "chevron-up" : "chevron-down"} className="size-3.5 mr-1" />
-              {expanded ? t("coding.showLess") : t("coding.showMore", { count: hiddenCount })}
-            </Button>
-          )}
-        </div>
-
-        {/* File list */}
-        <div className="space-y-1">
-          {visibleFiles.map((file) => {
-            const fileName = file.path.split("/").pop() || file.path;
-            const dirPath = file.path.substring(0, file.path.length - fileName.length);
-            return (
-              <div key={file.path} className="flex items-center gap-2 px-2 py-1.5 hover:bg-muted/50 rounded group">
-                <Icon
-                  name={file.created ? "file-plus" : "file-text"}
-                  className={cn("size-4 shrink-0", file.created ? "text-success" : "text-warning")}
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-foreground font-medium text-sm truncate">{fileName}</span>
-                    <span className="text-muted-foreground text-xs">
-                      ({file.created ? t("coding.created") : t("coding.modified")})
-                    </span>
-                  </div>
-                  {dirPath && <div className="text-muted-foreground text-xs font-mono truncate">{dirPath}</div>}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity h-7 px-2 text-xs"
-                  onClick={() => void loadPreview(file.path)}
-                >
-                  <Icon name="file" className="size-3.5 mr-1" />
-                  {t("coding.preview")}
-                </Button>
-                {onUndo && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0 h-7 px-2 text-xs"
-                    disabled={undoing !== null}
-                    onClick={() => onUndo(file)}
-                    title={file.created ? t("coding.deleteFile") : t("coding.restoreFile")}
-                  >
-                    {undoing === file.path ? (
-                      <Icon name="loader-circle" className="size-3 animate-spin" />
-                    ) : (
-                      <Icon name="undo" className="size-3" />
-                    )}
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Preview Dialog */}
-      <Dialog open={previewFile !== null} onOpenChange={(open) => !open && closePreview()}>
-        <DialogContent className="max-w-4xl max-h-[80vh]">
-          <DialogHeader>
-            <DialogTitle className="font-mono text-sm truncate">{previewFile}</DialogTitle>
-          </DialogHeader>
-          {previewLoading && (
-            <div className="flex items-center justify-center py-12">
-              <Icon name="loader-circle" className="size-6 animate-spin text-muted-foreground" />
-            </div>
-          )}
-          {previewError && <div className="text-destructive text-sm py-4">{previewError}</div>}
-          {previewContent && (
-            <ScrollArea className="h-full max-h-[60vh]">
-              <div className="bg-muted rounded-lg border p-3 space-y-0.5 font-mono text-xs">
-                {previewContent.split("\n").map((line) => {
-                  const cls = line.startsWith("+")
-                    ? "text-success bg-success/5"
-                    : line.startsWith("-")
-                      ? "text-destructive bg-destructive/5"
-                      : line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++")
-                        ? "text-muted-foreground"
-                        : "text-foreground";
-                  return (
-                    <div key={line} className={cn(cls, "whitespace-pre")}>
-                      {line.length > 0 ? line : " "}
-                    </div>
-                  );
-                })}
-              </div>
-            </ScrollArea>
-          )}
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }

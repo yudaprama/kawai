@@ -53,6 +53,14 @@ export function CheckpointDrawer({
   const locale = getLocale();
   const [armedId, setArmedId] = useState<string | null>(null);
 
+  // Clear armed state when drawer closes
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setArmedId(null);
+    }
+    onOpenChange(nextOpen);
+  };
+
   const handleRestore = (id: string) => {
     if (armedId !== id) {
       setArmedId(id);
@@ -65,19 +73,18 @@ export function CheckpointDrawer({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>{t("coding.checkpoints")}</DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            {t("coding.checkpointsDesc")}
-          </DialogDescription>
+          <DialogDescription className="text-xs text-muted-foreground">{t("coding.checkpointsDesc")}</DialogDescription>
         </DialogHeader>
 
         {checkpoints.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <Icon name="git-branch" className="size-12 text-muted-foreground/30 mb-3" />
-            <p className="text-sm text-muted-foreground">{t("coding.noCheckpoints")}</p>
+          <div className="flex flex-col items-center justify-center py-16 text-center px-6">
+            <Icon name="git-branch" className="size-16 text-muted-foreground/20 mb-4" />
+            <p className="text-sm text-muted-foreground mb-2">{t("coding.noCheckpoints")}</p>
+            <p className="text-xs text-muted-foreground/70 max-w-xs">{t("coding.checkpointsDesc")}</p>
           </div>
         ) : (
           <ScrollArea className="h-[calc(100vh-180px)] mt-6">

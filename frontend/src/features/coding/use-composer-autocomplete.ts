@@ -21,6 +21,20 @@ const MAX_FILE_ITEMS = 8;
 
 const NONE: ComposerToken = { mode: "none" };
 
+/** The autocomplete surface the Coding pages render and route keys into —
+ *  popup state (`open`/`items`/`selected`), the textarea event handlers that
+ *  keep it in sync, and the key router + picker. */
+export interface ComposerAutocompleteControls {
+  open: boolean;
+  items: ComposerSuggestion[];
+  selected: number;
+  onChange: (next: string, caret: number) => void;
+  onCaret: (caret: number) => void;
+  handleKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  pick: (index: number) => void;
+  close: () => void;
+}
+
 export function useComposerAutocomplete({
   commands,
   enabled,
@@ -33,16 +47,7 @@ export function useComposerAutocomplete({
   setValue: (next: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
-}): {
-  open: boolean;
-  items: ComposerSuggestion[];
-  selected: number;
-  onChange: (next: string, caret: number) => void;
-  onCaret: (caret: number) => void;
-  handleKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
-  pick: (index: number) => void;
-  close: () => void;
-} {
+}): ComposerAutocompleteControls {
   const [token, setToken] = useState<ComposerToken>(NONE);
   const [fileItems, setFileItems] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);

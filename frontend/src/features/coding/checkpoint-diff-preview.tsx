@@ -108,14 +108,16 @@ export function CheckpointDiffPreview({ checkpointId, open, onOpenChange }: Chec
         </DialogHeader>
 
         {loading && (
-          <div className="flex items-center justify-center py-12">
-            <Icon name="loader-circle" className="size-6 animate-spin text-muted-foreground" />
+          <div className="flex flex-col items-center justify-center py-12 gap-3">
+            <Icon name="loader-circle" className="size-8 animate-spin text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
           </div>
         )}
 
         {error && (
-          <div className="text-destructive text-sm py-4 px-3 bg-destructive/5 rounded border border-destructive/20">
-            {error}
+          <div className="text-destructive text-sm py-4 px-3 bg-destructive/5 rounded-md border border-destructive/20">
+            <p className="font-medium mb-1">{t("common.error")}</p>
+            <p className="text-xs">{error}</p>
           </div>
         )}
 
@@ -130,13 +132,18 @@ export function CheckpointDiffPreview({ checkpointId, open, onOpenChange }: Chec
           <div className="flex-1 min-h-0 space-y-3">
             {/* File list */}
             {diff.files.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {diff.files.map((file) => (
-                  <Badge key={file.path} variant={statusVariant(file.status)} className="text-xs font-mono">
-                    <span className="opacity-70 mr-1">{statusLabel(file.status)}</span>
-                    {file.path}
-                  </Badge>
-                ))}
+              <div>
+                <p className="text-xs text-muted-foreground mb-2">
+                  {diff.files.length} {diff.files.length === 1 ? "file" : "files"} changed
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {diff.files.map((file) => (
+                    <Badge key={file.path} variant={statusVariant(file.status)} className="text-xs font-mono">
+                      <span className="opacity-70 mr-1">{statusLabel(file.status)}</span>
+                      {file.path}
+                    </Badge>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -149,9 +156,7 @@ export function CheckpointDiffPreview({ checkpointId, open, onOpenChange }: Chec
               </div>
             </ScrollArea>
 
-            {diff.truncated && (
-              <p className="text-muted-foreground text-xs text-center">{t("coding.diffTruncated")}</p>
-            )}
+            {diff.truncated && <p className="text-muted-foreground text-xs text-center">{t("coding.diffTruncated")}</p>}
           </div>
         )}
       </DialogContent>

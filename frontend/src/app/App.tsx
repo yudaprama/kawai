@@ -26,7 +26,7 @@ import { CredentialsPage } from "@/features/credentials/credentials-page";
 import { OPEN_TOPUP_EVENT } from "@/features/topup/open-topup";
 import { TopupPage } from "@/features/topup/topup-page";
 import { GeneratorPage } from "@/features/generator/generator-page";
-import { CodingPage } from "@/features/coding/coding-page";
+import { CodingMode } from "@/features/coding/coding-entry";
 import { ModeBar } from "@/app/mode-bar";
 import { type AppMode, isMediaMode } from "@/app/modes";
 import { SessionHistoryDialog } from "@/features/chat/components/session-history-dialog";
@@ -396,7 +396,7 @@ export default function App() {
             orphan the run (cancelled stream, transcript gone). The page
             re-syncs workspace state on every re-entry via `active`. */}
         <div className={centerPane === "coding" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
-          <CodingPage active={centerPane === "coding"} />
+          <CodingMode active={centerPane === "coding"} />
         </div>
         {centerPane === "asset" ? (
           <AssetChromeContext.Provider value={assetChrome}>{assetWorkspace}</AssetChromeContext.Provider>

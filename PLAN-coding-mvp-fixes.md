@@ -174,13 +174,15 @@ Ini **tidak di-fix** dalam 1 minggu:
 - [x] Translation keys (en + id): vibeOnboardingTitle, vibeOnboardingDesc, vibeOnboardingExample
 - [x] TypeScript clean
 
-**Hari 4-5**: Git Checkpoints UI
-- [ ] `CheckpointDrawer.tsx` — sidebar/sheet with timeline
-- [ ] `CheckpointRow.tsx` — checkpoint entry (time, label, preview button)
-- [ ] `CheckpointDiffPreview.tsx` — modal with `code_git_diff`
-- [ ] Restore armed confirm flow
-- [ ] Shorten labels + relative time
-- [ ] Test: checkpoint list, preview, restore, cancel
+**Hari 4-5**: Git Checkpoints UI ✅ **DONE**
+- [x] `CheckpointDrawer.tsx` — dialog with timeline (newest first, relative time)
+- [x] `CheckpointDiffPreview.tsx` — modal with git diff + syntax highlighting
+- [x] Armed restore flow (3s lapse window, internal to drawer)
+- [x] Header "Checkpoints" button (git-branch icon, disabled when empty)
+- [x] date-fns for relative time formatting (locale support)
+- [x] Translation keys (en + id): checkpointsDesc, noCheckpoints, previewDiff, diffVsCheckpoint
+- [x] Removed old CheckpointsStrip component
+- [x] TypeScript clean
 
 **Hari 6**: Integration + Polish
 - [ ] Wire ke `coding-page.tsx` (replace inline rail/strip with new components)
