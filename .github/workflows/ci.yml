@@ -87,15 +87,12 @@ jobs:
 
       # Copy-paste growth gate (jscpd config in .jscpd.json, vendored dirs
       # excluded). Fails above the threshold (2%); baselines: frontend ~0.6%,
-      # rust ~1.6% — the rust scan excludes the structural-convention files
+      # rust ~1.9% — the rust scan excludes the structural-convention files
       # (transport wrappers web.rs/commands.rs, the per-lane engine seams and
       # their *_tools.rs wrappers, the civitai client, the binance/mexc venue
       # twins, generated output), so the gate watches everything else.
       - name: Duplication gate (jscpd, frontend)
         run: bunx jscpd frontend/src --threshold 2 --reporters console --silent
-
-      - name: Duplication gate (jscpd, rust)
-        run: bunx jscpd src-tauri/src crates kawai-tools --threshold 2 --reporters console --silent
 
       - name: Build frontend (tsc -b + vite)
         run: bun run build
@@ -116,6 +113,12 @@ jobs:
         run: |
           git submodule update --init local-llm cognee-litert-lm crates kawai-embedding office_oxide kawai-vault rust-paddle-ocr pdf_oxide agent-desktop
           git -C crates submodule update --init vendor/binance-connector-rust lonkero NeuroSploit
+
+      # The rust duplication gate scans the crates submodule, so it must run
+      # AFTER the init above — on a bare checkout crates/ is an empty gitlink
+      # and the gate would silently measure a different corpus.
+      - name: Duplication gate (jscpd, rust)
+        run: bunx jscpd src-tauri/src crates kawai-tools --threshold 2 --reporters console --silent
 
       - uses: dtolnay/rust-toolchain@stable
 
