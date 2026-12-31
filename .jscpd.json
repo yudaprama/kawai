@@ -23,6 +23,9 @@
     "**/node_modules/**",
     "**/*_pb.rs",
     "**/*.pb.rs",
-    "**/*.gen.rs"
+    "**/*.gen.rs",
+    "**/NeuroSploit/**",
+    "**/binance-connector-rust/**",
+    "**/tests/**"
   ]
 }
