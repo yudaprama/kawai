@@ -1,16 +1,14 @@
-/** The Coding mode's classic skin — the omp shell (ambient header, docked
- *  composer, transcript column) over the shared run engine (`useCodingRun`).
- *  Everything that is NOT skin lives in the engine hook: the agent-run state
- *  machine, persisted transcript, session browser, checkpoints, vibe roster,
- *  undo, recap, slash commands and the composer plumbing. This file owns the
- *  omp chrome: the workspace popover, the vibe mode toggle, the pickers and
- *  the skin's submit/vibe routing.
+/** The Coding mode's chat surface — built from kawai's own design system
+ *  (`components/ui/*`, `components/ai-elements/*`, `LazyStreamdown`) over the
+ *  shared run engine (`useCodingRun`). The omp-collab chat layout is kept
+ *  (glass header, inset panel, gutter-labeled transcript, docked composer),
+ *  but every primitive, token and icon is kawai's — no parallel shell CSS.
  *
  *  The transcript PERSISTS per workspace (`code_runs` table): completed
  *  turns reload on open and every settled turn appends to them. Write tools
  *  run autonomously — the changed-file rail is the review surface, every row
- *  carries Undo. Enter while a run is in flight queues the draft (omp's
- *  pending dock slot); a user stop parks the queue.
+ *  carries Undo. Enter while a run is in flight queues the draft; a user stop
+ *  parks the queue.
  */
 
 import {
@@ -22,7 +20,28 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
+import {
+  PromptInput,
+  PromptInputBody,
+  PromptInputFooter,
+  PromptInputTextarea,
+  PromptInputTools,
+} from "@/components/ai-elements/prompt-input";
+import { QueueItem, QueueItemActions, QueueItemContent } from "@/components/ai-elements/queue";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { Icon } from "@/components/shared/icon";
 import { useI18n } from "@/hooks/use-i18n";
 import { call, errText } from "@/lib/api";
@@ -40,12 +59,11 @@ import { VibeWorkerHud } from "./vibe-console";
 import { CheckpointDrawer } from "./checkpoint-drawer";
 import { CheckpointDiffPreview } from "./checkpoint-diff-preview";
 import { formatRunAge, runOutcome } from "./run-history";
-import { SendHorizontal, Square } from "./omp-icons";
-import { shortenPath } from "./coding-header";
-import "./omp-shell.css";
+import { shortenPath } from "./workspace-path";
 
 export function CodingPage({ active }: { active: boolean }) {
   const { t } = useI18n();
+
   // ── workspace ────────────────────────────────────────────────────────────
   const ws = useCodingWorkspace(active);
   const {
@@ -60,20 +78,10 @@ export function CodingPage({ active }: { active: boolean }) {
     hasWorkspace,
   } = ws;
 
-  /** omp's workspace affordance moved into a header popover (sh-ws-menu). */
+  /** Workspace switcher menu state (the popover owns its own outside-click). */
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
 
-  // omp popover behavior: a pointer outside the switcher/menu closes it.
-  useEffect(() => {
-    if (!wsMenuOpen) return;
-    const close = (e: PointerEvent) => {
-      if (e.target instanceof Element && !e.target.closest(".sh-ws-menu, .sh-ws-btn")) setWsMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [wsMenuOpen]);
-
-  // ── classic skin state ───────────────────────────────────────────────────
+  // ── chat surface state ───────────────────────────────────────────────────
   /** omp's `/vibe` mode: a read-only director over persistent workers. */
   const [vibe, setVibe] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -91,10 +99,7 @@ export function CodingPage({ active }: { active: boolean }) {
     active,
     workspacePath: ws.workspacePath,
     hasWorkspace,
-    // omp polls the roster only while the director mode is armed.
     rosterPoll: vibe,
-    // Resolved below — the toggle is defined after the hook, so the command
-    // registry routes through this latest-ref.
     onBareVibe: useCallback(() => bareVibeRef.current(), []),
     onRestoreStart: () => setCheckpointDrawerOpen(false),
   });
@@ -143,11 +148,9 @@ export function CodingPage({ active }: { active: boolean }) {
     update,
   } = engine;
 
-  /** omp's `/vibe`: entering arms the director (the working label and the
-   *  pill carry the Vibe status); leaving KILLS every remaining worker in
-   *  the workspace scope and drops their persisted rows — entering again
-   *  starts fresh workers. A run still in flight fails its later
-   *  vibe_send/vibe_wait harmlessly; Stop ends it. */
+  /** omp's `/vibe`: entering arms the director; leaving KILLS every remaining
+   *  worker in the workspace scope and drops their persisted rows — entering
+   *  again starts fresh workers. */
   const toggleVibe = useCallback(() => {
     setVibe((cur) => {
       const next = !cur;
@@ -165,7 +168,7 @@ export function CodingPage({ active }: { active: boolean }) {
               </span>,
             );
           } catch (err) {
-            pushNote(<span className="tr-recap">{errText(err)}</span>);
+            pushNote(<span className="tr-recap text-destructive">{errText(err)}</span>);
           }
           void refreshRoster();
         })();
@@ -206,8 +209,7 @@ export function CodingPage({ active }: { active: boolean }) {
   startRunRef.current = startRun;
 
   /** omp's one-shot entry: `/vibe <directive>` arms the mode AND submits the
-   *  directive as the first one — no separate toggle + send. The queued path
-   *  replays through the engine reading the (already true) `vibe` state. */
+   *  directive as the first one — no separate toggle + send. */
   const runVibeDirective = useCallback(
     (directive: string) => {
       setInput("");
@@ -226,8 +228,8 @@ export function CodingPage({ active }: { active: boolean }) {
   const submit = useCallback(() => {
     const goal = input.trim();
     if (!goal || !hasWorkspace) return;
-    // omp's `/vibe <directive>`: the command enters the mode and fires the
-    // directive in one line; bare `/vibe` stays the toggle (the pill too).
+    // omp's `/vibe <directive>` fires the directive as a vibe run;
+    // bare `/vibe` stays the mode toggle.
     const vibeCmd = parseVibeDirective(goal);
     if (vibeCmd) {
       if (vibeCmd.kind === "directive") runVibeDirective(vibeCmd.text);
@@ -261,8 +263,8 @@ export function CodingPage({ active }: { active: boolean }) {
 
   const recent = workspace?.recent ?? [];
 
-  // omp HeaderBar derived state: the status pill pings green when idle and
-  // pulses warn while a turn is in flight; the gauge speaks the context.
+  // Status pill: green ping when idle, amber pulse while a turn is in flight;
+  // the gauge speaks context usage.
   const statusPhase = busy ? "waiting" : "live";
   const statusLabel = busy ? (phase === "stopping" ? t("coding.stopped") : t("coding.running")) : t("coding.live");
   const ctxPct =
@@ -271,204 +273,228 @@ export function CodingPage({ active }: { active: boolean }) {
       : null;
 
   return (
-    <div className="omp-app">
-      <div aria-hidden="true" className="sh-ambient" />
-      {/* glass header — omp HeaderBar structure: brand mark, title (the
-          workspace), shortened cwd, status pill, meta chips, context gauge,
-          then the page actions. Workspace switching (recents + picker +
-          manual path) lives in the sh-ws-menu popover under the sh-ws-btn
-          switcher; the WHERE-edits-land invariant the old composer chip
-          carried is the header's permanent title + cwd. */}
-      <header className="sh-header">
-        <div className="sh-header-left">
-          <span className="sh-brand">
-            <Icon className="text-primary size-4" name="code" />
-            <span className="sh-brand-slash">/</span>
+    <div className="bg-background flex h-full min-h-0 flex-1 flex-col">
+      {/* Glass header — workspace identity + run meter + chrome controls. */}
+      <header className="bg-background/80 relative z-20 flex min-h-13 shrink-0 items-center justify-between gap-3 border-b px-4 backdrop-blur-md">
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon aria-hidden="true" className="text-primary size-4 shrink-0" name="code" />
+          <span className="text-foreground/60 font-light" aria-hidden="true">
+            /
           </span>
-          <span className="sh-title" title={workspace?.active?.path}>
+          <span className="text-foreground max-w-[26ch] truncate text-sm font-medium" title={workspace?.active?.path}>
             {workspace?.active?.label ?? t("coding.workspaceEmpty")}
           </span>
           {workspace?.active && (
-            <span className="sh-cwd" title={workspace.active.path}>
+            <span
+              className="text-muted-foreground max-w-[40ch] truncate font-mono text-[11px]"
+              title={workspace.active.path}
+            >
               {shortenPath(workspace.active.path)}
             </span>
           )}
-          <button
-            aria-expanded={wsMenuOpen}
-            aria-label={t("coding.workspace")}
-            className={cn("sh-btn sh-btn-icon sh-ws-btn", wsMenuOpen && "sh-btn-on")}
-            onClick={() => setWsMenuOpen((v) => !v)}
-            title={t("coding.workspace")}
-            type="button"
-          >
-            <Icon className="size-3.5" name="folder" />
-          </button>
+          <DropdownMenu open={wsMenuOpen} onOpenChange={setWsMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label={t("coding.workspace")}
+                className="size-7 shrink-0"
+                size="icon"
+                title={t("coding.workspace")}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="folder" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-80">
+              {recent.length > 0 && <DropdownMenuLabel>{t("coding.recent")}</DropdownMenuLabel>}
+              {recent.slice(0, 6).map((r) => (
+                <DropdownMenuItem key={r.path} onClick={() => void applyWorkspace(r.path)} title={r.path}>
+                  <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                  <span className="text-muted-foreground font-mono text-xs">{shortenPath(r.path)}</span>
+                </DropdownMenuItem>
+              ))}
+              {recent.length > 0 && <DropdownMenuSeparator />}
+              {desktopPicker && (
+                <DropdownMenuItem disabled={workspaceBusy} onSelect={() => void pickFolder()}>
+                  <Icon className="size-3.5" name="folder-open" />
+                  {t("coding.pickFolder")}
+                </DropdownMenuItem>
+              )}
+              {!desktopPicker && (
+                <div className="flex items-center gap-2 p-1.5">
+                  <Input
+                    aria-label={t("coding.needsDesktop")}
+                    className="h-7 flex-1 font-mono text-xs"
+                    onChange={(e) => setManualPath(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Radix closes the menu on Enter/Space — the manual path
+                      // is a text field, the keys belong to it while typing.
+                      e.stopPropagation();
+                      if (e.key === "Enter") void applyWorkspace(manualPath);
+                    }}
+                    placeholder={t("coding.pathPlaceholder")}
+                    value={manualPath}
+                  />
+                  <Button
+                    className="h-7"
+                    disabled={workspaceBusy || !manualPath.trim()}
+                    onClick={() => void applyWorkspace(manualPath)}
+                    size="sm"
+                  >
+                    {t("coding.applyPath")}
+                  </Button>
+                </div>
+              )}
+              {workspaceError && (
+                <p className="text-destructive px-2 py-1.5 text-xs" role="alert">
+                  {t("coding.loadFailed")}: {workspaceError}
+                </p>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <div className="sh-header-right">
-          <span
-            className={`sh-status sh-status-${statusPhase}`}
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Badge
+            className="gap-1.5 rounded-full font-normal"
             title={busy ? `${workingLabel} · ${formatClock(elapsedMs)}` : undefined}
+            variant="outline"
           >
-            <span aria-hidden="true" className={`sh-dot sh-dot-${statusPhase}`} />
+            <span
+              aria-hidden="true"
+              className={cn("size-2 rounded-full", statusPhase === "live" ? "bg-success" : "bg-warning animate-pulse")}
+            />
             {statusLabel}
-          </span>
-          {tierLabel && <span className="sh-chip sh-chip-meta">{tierLabel}</span>}
+            {busy && <span className="font-mono text-[10px] tabular-nums">{formatClock(elapsedMs)}</span>}
+          </Badge>
+          {tierLabel && (
+            <Badge className="text-muted-foreground rounded-full font-mono text-[11px]" variant="secondary">
+              {tierLabel}
+            </Badge>
+          )}
           {vibe && (
-            <span className="sh-chip sh-chip-meta" title={t("coding.cmdVibe")}>
+            <Badge className="text-muted-foreground rounded-full font-mono text-[11px]" variant="secondary">
               {t("coding.tierVibe")}
-            </span>
+            </Badge>
           )}
           {busy && run.maxRounds != null && run.round > 0 && (
-            <span className="sh-chip sh-chip-meta">{t("coding.round", { index: run.round, max: run.maxRounds })}</span>
+            <Badge className="text-muted-foreground rounded-full font-mono text-[11px]" variant="secondary">
+              {t("coding.round", { index: run.round, max: run.maxRounds })}
+            </Badge>
           )}
           {ctxPct != null && (
-            <span
-              className={ctxPct > 80 ? "sh-gauge sh-gauge-warn" : "sh-gauge"}
+            <div
+              className="flex items-center gap-1.5 rounded-full border bg-card px-2.5 py-1"
               title={`context · ${fmtPercent(ctxPct)} · ${formatTokenCount(run.usage?.inputTokens ?? 0)} in · ${formatTokenCount(run.usage?.outputTokens ?? 0)} out`}
             >
-              <span className="sh-gauge-track">
-                <span className="sh-gauge-fill" style={{ width: `${Math.min(100, Math.max(0, ctxPct))}%` }} />
-              </span>
-              <span className="sh-gauge-pct">{fmtPercent(ctxPct)}</span>
-            </span>
+              <div className="bg-muted h-1 w-14 overflow-hidden rounded-full">
+                <div
+                  className={cn("h-full", ctxPct > 80 ? "bg-destructive" : "bg-primary")}
+                  style={{ width: `${Math.min(100, Math.max(0, ctxPct))}%` }}
+                />
+              </div>
+              <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{fmtPercent(ctxPct)}</span>
+            </div>
           )}
           {hasWorkspace && (
             <>
-              <button
+              <Button
                 aria-label={t("coding.expandTools")}
                 aria-pressed={cardsExpanded === true}
-                className={cn("sh-btn sh-btn-icon", cardsExpanded != null && "sh-btn-on")}
                 onClick={cycleCards}
+                size="icon"
                 title={`${t("coding.expandTools")} (Ctrl+O)`}
-                type="button"
+                variant={cardsExpanded != null ? "secondary" : "ghost"}
               >
                 <Icon className="size-3.5" name="chevrons-up-down" />
-              </button>
-              <button
+              </Button>
+              <Button
                 aria-expanded={historyOpen}
                 aria-label={t("coding.history")}
-                className="sh-btn sh-btn-icon"
                 disabled={busy}
                 onClick={openHistory}
+                size="icon"
                 title={t("coding.history")}
-                type="button"
+                variant={historyOpen ? "secondary" : "ghost"}
               >
                 <Icon className="size-3.5" name="history" />
-              </button>
-              <button
+              </Button>
+              <Button
                 aria-expanded={checkpointDrawerOpen}
                 aria-label={t("coding.checkpoints")}
-                className={cn("sh-btn sh-btn-icon", checkpointDrawerOpen && "sh-btn-on")}
                 disabled={busy || checkpoints.length === 0}
                 onClick={() => setCheckpointDrawerOpen(true)}
+                size="icon"
                 title={
                   checkpoints.length === 0
                     ? t("coding.noCheckpoints")
                     : `${t("coding.checkpoints")} (${checkpoints.length})`
                 }
-                type="button"
+                variant={checkpointDrawerOpen ? "secondary" : "ghost"}
               >
                 <Icon className="size-3.5" name="git-branch" />
-              </button>
-              <button
-                aria-expanded={settingsOpen}
-                aria-label={t("coding.settings")}
-                className="sh-btn sh-btn-icon"
-                onClick={() => setSettingsOpen((v) => !v)}
-                title={t("coding.settings")}
-                type="button"
-              >
-                <Icon className="size-3.5" name="settings" />
-              </button>
+              </Button>
+              <Popover onOpenChange={setSettingsOpen} open={settingsOpen}>
+                <PopoverTrigger asChild>
+                  <Button aria-label={t("coding.settings")} size="icon" title={t("coding.settings")} variant="ghost">
+                    <Icon className="size-3.5" name="settings" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="text-sm font-medium" htmlFor="coding-recap-toggle">
+                      {t("coding.recapEnabled")}
+                    </label>
+                    <Switch
+                      aria-label={t("coding.recapEnabled")}
+                      checked={settings.recap}
+                      id="coding-recap-toggle"
+                      onCheckedChange={(checked) => update({ recap: checked })}
+                    />
+                  </div>
+                  <div className={cn("flex items-center justify-between gap-3", !settings.recap && "opacity-50")}>
+                    <label className="text-muted-foreground text-sm" htmlFor="coding-recap-seconds">
+                      {t("coding.recapIdleSeconds")}
+                    </label>
+                    <Input
+                      aria-label={t("coding.recapIdleSeconds")}
+                      className="h-7 w-20 text-xs"
+                      defaultValue={settings.recapIdleSeconds}
+                      disabled={!settings.recap}
+                      id="coding-recap-seconds"
+                      key={settings.recapIdleSeconds}
+                      max={RECAP_IDLE_MAX_SECONDS}
+                      min={RECAP_IDLE_MIN_SECONDS}
+                      onBlur={(e) => update({ recapIdleSeconds: Number(e.target.value) })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      type="number"
+                    />
+                  </div>
+                  <Separator />
+                  <p className="text-muted-foreground font-mono text-[11px]">/vibe · /stop · /undo · /recap</p>
+                </PopoverContent>
+              </Popover>
             </>
           )}
         </div>
-        {wsMenuOpen && (
-          <div className="sh-ws-menu" role="menu">
-            {recent.length > 0 && <p className="sh-ws-menu-label">{t("coding.recent")}</p>}
-            {recent.slice(0, 6).map((r) => (
-              <button
-                className={cn("sh-ws-menu-row", r.path === workspace?.active?.path && "sh-ws-menu-row--on")}
-                key={r.path}
-                onClick={() => {
-                  setWsMenuOpen(false);
-                  void applyWorkspace(r.path);
-                }}
-                role="menuitem"
-                title={r.path}
-                type="button"
-              >
-                <span className="min-w-0 truncate">{r.label}</span>
-                <span className="sh-ws-menu-path">{shortenPath(r.path)}</span>
-              </button>
-            ))}
-            {desktopPicker && (
-              <button
-                className="sh-ws-menu-row"
-                disabled={workspaceBusy}
-                onClick={() => void pickFolder()}
-                role="menuitem"
-                type="button"
-              >
-                <Icon className="size-3.5" name="folder-open" />
-                {t("coding.pickFolder")}
-              </button>
-            )}
-            {!desktopPicker && (
-              <div className="flex items-center gap-2 p-1.5">
-                <Input
-                  aria-label={t("coding.needsDesktop")}
-                  className="h-7 flex-1 font-mono text-xs"
-                  onChange={(e) => setManualPath(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      setWsMenuOpen(false);
-                      void applyWorkspace(manualPath);
-                    }
-                  }}
-                  placeholder={t("coding.pathPlaceholder")}
-                  value={manualPath}
-                />
-                <button
-                  className="sh-btn"
-                  disabled={workspaceBusy || !manualPath.trim()}
-                  onClick={() => {
-                    setWsMenuOpen(false);
-                    void applyWorkspace(manualPath);
-                  }}
-                  type="button"
-                >
-                  {t("coding.applyPath")}
-                </button>
-              </div>
-            )}
-            {workspaceError && (
-              <p className="sh-ws-menu-error" role="alert">
-                {t("coding.loadFailed")}: {workspaceError}
-              </p>
-            )}
-          </div>
-        )}
       </header>
 
-      {/* inset panel: the transcript column + docked composer, framed on
-          the ambient page background (omp's shell model) */}
-      <div className="sh-main">
-        <div className="sh-panel">
-          <div className="sh-transcript">
-            {/* transcript — the omp transcript model: ordered rows, tail-follow,
-                windowed mounting with a "show earlier" affordance */}
+      {/* Inset panel: the transcript column + docked composer, framed on the
+       * page background (omp's chat layout, kawai's design system). */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 pt-0">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-sm">
+          <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
             {!hasWorkspace ? (
-              <div className="sh-transcript-empty">
-                <div className="bg-card text-muted-foreground mx-auto max-w-md space-y-2 rounded-lg border p-6 text-center text-sm">
-                  <Icon className="text-muted-foreground mx-auto size-8" name="folder-open" />
-                  <p>{t("coding.noWorkspaceHint")}</p>
-                  <p className="flex justify-center">
-                    <button className="sh-btn" onClick={() => setWsMenuOpen(true)} type="button">
-                      <Icon className="size-3.5" name="folder-open" />
-                      {t("coding.pickFolder")}
-                    </button>
-                  </p>
+              <div className="flex flex-1 items-center justify-center p-6">
+                <div className="w-full max-w-md space-y-3 rounded-xl border bg-background p-6 text-center">
+                  <Icon aria-hidden="true" className="text-primary mx-auto size-8" name="folder-open" />
+                  <p className="text-foreground text-sm font-medium">{t("coding.pickWorkspace")}</p>
+                  <p className="text-muted-foreground text-sm">{t("coding.noWorkspaceHint")}</p>
+                  <Button onClick={() => setWsMenuOpen(true)} size="sm">
+                    <Icon className="size-3.5" name="folder-open" />
+                    {t("coding.pickFolder")}
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -490,37 +516,42 @@ export function CodingPage({ active }: { active: boolean }) {
               </p>
             )}
           </div>
+
           {hasWorkspace && (
-            <div className="sh-composer">
+            <div className="mx-auto w-full max-w-4xl px-4 pt-2 pb-4">
               {historyOpen && (
-                <div className="sh-dock">
+                <div className="bg-background rounded-lg border p-2 text-xs shadow-sm">
                   {history.length === 0 ? (
-                    <p className="px-2 py-1.5">{t("coding.historyEmpty")}</p>
+                    <p className="text-muted-foreground px-2 py-1.5">{t("coding.historyEmpty")}</p>
                   ) : (
-                    <ul className="sh-dock-list">
+                    <ul className="max-h-64 space-y-0.5 overflow-y-auto">
                       {history.map((s) => {
                         const outcome = runOutcome(s);
                         return (
                           <li key={s.runId}>
                             <button
-                              className={cn("sh-dock-row", viewing?.runId === s.runId && "sh-dock-row--on")}
+                              aria-current={viewing?.runId === s.runId ? "true" : undefined}
+                              className={cn(
+                                "hover:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
+                                viewing?.runId === s.runId && "bg-muted",
+                              )}
                               onClick={() => openRun(s)}
                               type="button"
                             >
                               <span
                                 aria-hidden="true"
                                 className={cn(
-                                  "sh-dot",
-                                  outcome === "ok" && "sh-dot--ok",
-                                  outcome === "err" && "sh-dot--err",
-                                  outcome === "limit" && "sh-dot--warn",
+                                  "size-2 shrink-0 rounded-full",
+                                  outcome === "ok" && "bg-success",
+                                  outcome === "err" && "bg-destructive",
+                                  outcome === "limit" && "bg-warning",
                                 )}
                               />
                               <span className="min-w-0 flex-1 truncate">{s.goal}</span>
-                              <span className="sh-dock-meta shrink-0">
-                                {s.turns} turns · {s.toolCalls} tools · {s.changedFiles} files
+                              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+                                {t("coding.runMeta", { turns: s.turns, tools: s.toolCalls, files: s.changedFiles })}
                               </span>
-                              <span className="sh-dock-meta w-14 shrink-0 text-right">
+                              <span className="text-muted-foreground w-14 shrink-0 text-right font-mono text-[10px]">
                                 {formatRunAge(s.updatedAt, Date.now())}
                               </span>
                             </button>
@@ -532,7 +563,7 @@ export function CodingPage({ active }: { active: boolean }) {
                 </div>
               )}
               {settingsOpen && (
-                <div className="sh-dock flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="bg-background flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border p-2 text-xs shadow-sm">
                   <label className="flex items-center gap-1.5">
                     <input
                       checked={settings.recap}
@@ -561,9 +592,7 @@ export function CodingPage({ active }: { active: boolean }) {
                   </span>
                 </div>
               )}
-              {/* Vibe onboarding banner — first time per workspace */}
               <VibeOnboarding workspacePath={ws.workspacePath} />
-              {/* Vibe worker HUD — auto-collapse when idle (no running workers) */}
               {(vibe || roster.length > 0) && (
                 <VibeWorkerHud
                   onToggle={() => setRosterOpen((v) => !v)}
@@ -572,23 +601,26 @@ export function CodingPage({ active }: { active: boolean }) {
                 />
               )}
               {queue.length > 0 && (
-                <div className="sh-dock">
-                  <p className="text-[11px] font-medium tracking-wide uppercase">
+                <div className="bg-background mb-2 rounded-lg border p-2 text-xs shadow-sm">
+                  <p className="text-muted-foreground px-1 pb-1 font-mono text-[10px] uppercase tracking-wider">
                     {t("coding.queued")} · {queue.length}
                   </p>
-                  <ul className="mt-1 space-y-0.5">
+                  <ul>
                     {queue.map((q) => (
-                      <li className="flex items-center gap-2" key={q.id}>
-                        <span className="min-w-0 flex-1 truncate">{q.goal}</span>
-                        <button
-                          aria-label={t("coding.removeQueued")}
-                          className="sh-btn sh-btn-icon size-6"
-                          onClick={() => removeQueued(q.id)}
-                          type="button"
-                        >
-                          <Icon className="size-3" name="x" />
-                        </button>
-                      </li>
+                      <QueueItem key={q.id}>
+                        <QueueItemContent className="text-foreground text-xs">{q.goal}</QueueItemContent>
+                        <QueueItemActions>
+                          <Button
+                            aria-label={t("coding.removeQueued")}
+                            className="size-6"
+                            onClick={() => removeQueued(q.id)}
+                            size="icon"
+                            variant="ghost"
+                          >
+                            <Icon className="size-3" name="x" />
+                          </Button>
+                        </QueueItemActions>
+                      </QueueItem>
                     ))}
                   </ul>
                 </div>
@@ -602,49 +634,51 @@ export function CodingPage({ active }: { active: boolean }) {
                     selected={ac.selected}
                   />
                 )}
-                <div className="sh-composer-inner">
-                  {/* omp Composer markup: bare textarea + actions row (queued
-                      pill, Stop, Send). The busy metrics moved to the header
-                      (status pill title + context gauge); the WHERE-edits-land
-                      identity is the header's permanent title + cwd. */}
-                  <textarea
-                    className="sh-composer-input"
-                    onChange={(e) => {
-                      setInput(e.currentTarget.value);
-                      ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
-                    }}
-                    onCompositionEnd={onCompositionEnd}
-                    onCompositionStart={onCompositionStart}
-                    onKeyDown={onComposerSubmit}
-                    onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
-                    placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
-                    ref={textareaRef}
-                    rows={1}
-                    spellCheck={false}
-                    value={input}
-                  />
-                  <div className="sh-composer-actions">
-                    {busy && queue.length > 0 && (
-                      <span className="sh-queued">
-                        <span className="sh-queued-label">{t("coding.queued")} </span>×{queue.length}
+                <PromptInput onSubmit={() => void submit()}>
+                  <PromptInputBody>
+                    <PromptInputTextarea
+                      onChange={(e) => {
+                        setInput(e.currentTarget.value);
+                        ac.onChange(e.currentTarget.value, e.currentTarget.selectionStart ?? 0);
+                      }}
+                      onCompositionEnd={onCompositionEnd}
+                      onCompositionStart={onCompositionStart}
+                      onKeyDown={onComposerSubmit}
+                      onSelect={(e) => ac.onCaret(e.currentTarget.selectionStart ?? 0)}
+                      placeholder={t(vibe ? "coding.vibeDirectivePlaceholder" : "coding.composerPlaceholder")}
+                      ref={textareaRef}
+                      rows={1}
+                      spellCheck={false}
+                      value={input}
+                    />
+                  </PromptInputBody>
+                  <PromptInputFooter className="pt-1">
+                    <PromptInputTools>
+                      <span className={cn("text-muted-foreground font-mono text-[11px]", busy && "text-primary")}>
+                        {busy && queue.length > 0 ? `${t("coding.queued")} ×${queue.length}` : t("coding.composerHint")}
                       </span>
-                    )}
-                    {busy && (
-                      <button className="sh-btn sh-btn-stop" onClick={stop} title="stop the current turn" type="button">
-                        <Square size={11} /> <span className="sh-btn-label">{t("coding.stop")}</span>
-                      </button>
-                    )}
-                    <button
-                      className="sh-btn sh-btn-primary"
-                      disabled={!input.trim()}
-                      onClick={() => void submit()}
-                      title="send (Enter)"
-                      type="button"
-                    >
-                      <SendHorizontal size={12} /> <span className="sh-btn-label">{t("coding.send")}</span>
-                    </button>
-                  </div>
-                </div>
+                    </PromptInputTools>
+                    <PromptInputTools>
+                      {busy && (
+                        <Button
+                          className="text-destructive hover:text-destructive"
+                          onClick={stop}
+                          size="sm"
+                          title="stop the current turn"
+                          type="button"
+                          variant="outline"
+                        >
+                          <Icon className="size-3" name="square" />
+                          {t("coding.stop")}
+                        </Button>
+                      )}
+                      <Button disabled={!input.trim()} size="sm" title="send (Enter)" type="submit">
+                        <Icon className="size-3" name="send" />
+                        {t("coding.send")}
+                      </Button>
+                    </PromptInputTools>
+                  </PromptInputFooter>
+                </PromptInput>
               </div>
             </div>
           )}
@@ -653,17 +687,17 @@ export function CodingPage({ active }: { active: boolean }) {
 
       {/* Checkpoint drawer + diff preview */}
       <CheckpointDrawer
-        open={checkpointDrawerOpen}
-        onOpenChange={setCheckpointDrawerOpen}
         checkpoints={checkpoints}
+        onOpenChange={setCheckpointDrawerOpen}
         onPreview={(id) => setPreviewCheckpointId(id)}
         onRestore={(id) => void restoreCheckpoint(id)}
+        open={checkpointDrawerOpen}
         restoring={restoring}
       />
       <CheckpointDiffPreview
         checkpointId={previewCheckpointId}
-        open={previewCheckpointId !== null}
         onOpenChange={(open) => !open && setPreviewCheckpointId(null)}
+        open={previewCheckpointId !== null}
       />
     </div>
   );

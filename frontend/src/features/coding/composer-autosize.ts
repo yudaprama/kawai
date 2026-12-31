@@ -1,5 +1,5 @@
 /** omp Composer textarea metrics: line-height 20px + 8px vertical padding
- *  × 2 (kept in sync with omp-shell.css and the Chat tab's input). The
+ *  × 2 (kept in sync with `PromptInputTextarea`). The
  *  height depends on the controlled value through the DOM ref, which the
  *  dependency analyzer cannot see — call this from a layout effect keyed on
  *  the textarea's value. */

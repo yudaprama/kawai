@@ -3,8 +3,8 @@
  * (see PLAN-omp-webui.md). Token mapping: collab-web's design tokens resolve
  * to kawai's shadcn tokens here (--fg→--foreground, --bg-raised→--card,
  * --accent→--primary, …), so rows follow every palette and dark mode.
- * The tr-md markdown block is NOT ported — kawai's markdown belongs to the
- * vendored streamdown renderer.
+ * The `.tr-md` block carries omp's markdown rhythm for kawai's vendored
+ * streamdown renderer.
  */
 
 .tr-root {

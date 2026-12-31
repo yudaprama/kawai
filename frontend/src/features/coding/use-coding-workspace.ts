@@ -1,8 +1,7 @@
-/** The Coding pages' shared workspace state: the active folder, its recents,
- *  the manual-path entry and the native folder picker. Both Coding skins
- *  (classic omp shell and the redesigned page) mount this hook — the WHERE
- *  edits land is device state the user can also change elsewhere, so it
- *  re-syncs on every re-entry (`active`).
+/** The Coding page's workspace state: the active folder, its recents, the
+ *  manual-path entry and the native folder picker. The WHERE-edits-land folder
+ *  is device state the user can also change elsewhere, so it re-syncs on every
+ *  re-entry (`active`).
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,7 +11,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { call, errText } from "@/lib/api";
 import { platform, runningInTauri } from "@/platform";
 import { useI18n } from "@/hooks/use-i18n";
-import type { WorkspaceInfo } from "./coding-header";
+import type { WorkspaceInfo } from "./workspace-path";
 
 export interface WorkspaceList {
   active: WorkspaceInfo | null;

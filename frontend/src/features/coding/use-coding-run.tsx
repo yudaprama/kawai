@@ -1,15 +1,13 @@
-/** The Coding pages' shared engine — everything that is NOT skin. Both the
- *  classic omp-shell page and the redesigned page mount this one hook and
- *  render its state through their own JSX. It owns: the agent-run state
- *  machine (turns, live run, phase, outcome, queued follow-ups, elapsed
- *  clock), the persisted transcript reload/adopt cycle, the session browser
- *  (past runs), git checkpoints, the vibe worker roster, undo, idle recap,
- *  slash commands + notes, the transcript-row assembly and the composer
- *  plumbing (autocomplete, IME guard, Enter handling).
+/** The Coding page's engine — everything that is NOT skin. `CodingPage` mounts
+ *  this one hook and renders its state through the omp-collab chat surface. It
+ *  owns: the agent-run state machine (turns, live run, phase, outcome, queued
+ *  follow-ups, elapsed clock), the persisted transcript reload/adopt cycle,
+ *  the session browser (past runs), git checkpoints, the vibe worker roster,
+ *  undo, idle recap, slash commands + notes, the transcript-row assembly and
+ *  the composer plumbing (autocomplete, IME guard, Enter handling).
  *
  *  Skin-specific behavior arrives through `CodingRunOptions`: how a bare
- *  `/vibe` behaves (mode toggle vs tab switch), how the vibe roster polls,
- *  and the vibe-turn tracking hooks the redesigned page's Vibe tab needs.
+ *  `/vibe` behaves, how the vibe roster polls, and rollback hooks.
  */
 
 import {
@@ -51,7 +49,13 @@ import { useCodingSettings } from "./use-coding-settings";
 import { buildPersistedTools, buildTranscriptRows, type TranscriptNote } from "./transcript-rows";
 import type { VibeWorkerInfo } from "./vibe-console";
 import type { CodeCheckpoint } from "./checkpoint-drawer";
-import type { QueuedGoal } from "./chat-tab";
+/** One queued follow-up: the draft, its own id (React key + remove target)
+ *  and the mode it will run with (`vibe` when submitted as a directive). */
+export interface QueuedGoal {
+  id: string;
+  goal: string;
+  mode?: "vibe";
+}
 import type { RunSummary } from "./run-history";
 import type { ChangedFile } from "@/features/chat/hooks/supervisor-types";
 
@@ -60,16 +64,15 @@ export interface CodingRunOptions {
   active: boolean;
   workspacePath: string | null;
   hasWorkspace: boolean;
-  /** Poll the vibe roster while a run is in flight. The classic page arms
-   *  this with its `vibe` toggle; the redesigned page passes `true`. */
+  /** Poll the vibe roster while a run is in flight (armed while vibe mode
+   *  is active). */
   rosterPoll: boolean;
-  /** Bare `/vibe` (no directive): classic toggles the mode, the redesign
-   *  switches to the Vibe tab. MUST be referentially stable (dep of the
-   *  command registry). */
+  /** Bare `/vibe` (no directive) toggles the director mode. MUST be
+   *  referentially stable (dep of the command registry). */
   onBareVibe: () => void;
-  /** Whole-workspace rollback armed (classic closes its drawer first). */
+  /** Whole-workspace rollback armed (closes the checkpoint drawer first). */
   onRestoreStart?: () => void;
-  /** A vibe run adopted its persisted turn — the Vibe tab's result row. */
+  /** A vibe run adopted its persisted turn. */
   onAdoptedVibeTurn?: (turnId: string) => void;
   /** The persisted transcript was reloaded wholesale (workspace switch /
    *  re-entry) — page-local derived state resets with it. */
@@ -107,8 +110,7 @@ export function useCodingRun(options: CodingRunOptions) {
   const [cardsExpanded, setCardsExpanded] = useState<CardExpansion>(null);
   const cycleCards = useCallback(() => setCardsExpanded((cur) => cycleCardExpansion(cur)), []);
   // The mode the in-flight (or last) run started with — a vibe run records
-  // its adopted turn as the Vibe tab's result (redesign only; unused there
-  // being unset, the classic page ignores it).
+  // its adopted turn for callers that track it.
   const lastRunModeRef = useRef<"vibe" | undefined>(undefined);
   // Session browser state: the workspace's past runs, one loaded into the
   // transcript read-only while selected. A submit returns to the live view.
@@ -219,7 +221,7 @@ export function useCodingRun(options: CodingRunOptions) {
     }
   }, [workspacePath]);
 
-  // Re-read on workspace switch, mode toggle (the classic poll flag) and
+  // Re-read on workspace switch, mode toggle (the roster poll flag) and
   // every phase transition (so a freshly spawned/steered worker appears the
   // moment a run settles). `phase`/`rosterPoll` are the re-run triggers,
   // not read here.
@@ -697,7 +699,7 @@ export function useCodingRun(options: CodingRunOptions) {
   // ── transcript rows ──────────────────────────────────────────────────────
   // Every surface folds into ordered rows — persisted turns first (oldest
   // history), then the live run. TranscriptList owns tail-follow + windowing;
-  // the row layout is `transcript-rows`' builder (shared by both skins).
+  // the row layout is `transcript-rows`' builder.
   const busy = phase !== "idle";
   const tierLabel =
     run.tier === "vibe"
@@ -774,8 +776,7 @@ export function useCodingRun(options: CodingRunOptions) {
 
   /** Launch one run for `goal` — the shared body of a composer submit, a
    *  queued follow-up auto-start and a vibe directive. `mode` rides the
-   *  caller: the classic page resolves it from its vibe toggle, the redesign
-   *  passes it per submit. */
+   *  caller (the page resolves it from its vibe toggle or a `/vibe` directive). */
   const launchRun = useCallback(
     (goal: string, mode?: "vibe") => {
       if (!hasWorkspace || phaseRef.current !== "idle") return;
