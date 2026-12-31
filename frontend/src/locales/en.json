@@ -942,6 +942,8 @@
     "noWorkspaceHint": "Pick a project folder first — the coding agent only ever works inside it.",
     "composerPlaceholder": "Describe what to build or change…",
     "composerHint": "Type @ for files · / for commands",
+    "gutterHost": "host",
+    "gutterAgent": "agent",
     "tabChat": "Chat",
     "tabVibe": "Vibe",
     "tabHistory": "History",

@@ -1,13 +1,13 @@
-/** Shared transcript row content for the Coding pages — the pieces both the
- *  classic (omp-skin) page and the redesigned page render identically:
- *  the tool card, the changed-file review rail, the answer row and the two
- *  marker builders (stats footer, stop chip). Row assembly (which rows, which
- *  order, which undo owner) stays with each page; these are the row BODIES.
+/** Shared transcript row content for the Coding pages — the tool card, the
+ *  changed-file review rail, the markdown answer rows and the marker builders
+ *  (stats footer, stop chip). Row assembly (which rows, which order, which
+ *  undo owner) stays with each page; these are the row BODIES.
  */
 
 import { memo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { LazyStreamdown } from "@/components/shared/lazy-streamdown";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Icon } from "@/components/shared/icon";
@@ -39,13 +39,25 @@ import { ThinkingBlock } from "@/components/transcript/thinking-block";
 import { VibeWorkerLiveCard } from "./vibe-console";
 import type { TranscriptRow } from "@/components/transcript/transcript";
 
-/** Assistant prose with the report affordance every generated answer carries. */
-export function AnswerWithReport({ text }: { text: string }) {
+/** omp's `Markdown` row: prose is rendered, never dumped as raw markdown text.
+ *  Streamdown loads lazily (esm.sh importmap), so the entry chunk stays clean. */
+export function TranscriptMarkdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
-    <>
-      {text}
-      <ReportAiButton excerpt={text} />
-    </>
+    <div className="tr-md">
+      <LazyStreamdown fallback={<div className="whitespace-pre-wrap">{text}</div>} isAnimating={streaming}>
+        {text}
+      </LazyStreamdown>
+    </div>
+  );
+}
+
+/** Assistant prose with the report affordance every generated answer carries. */
+export function AnswerWithReport({ text, streaming }: { text: string; streaming?: boolean }) {
+  return (
+    <div className="tr-answer">
+      <TranscriptMarkdown streaming={streaming} text={text} />
+      <ReportAiButton className="tr-report" excerpt={text} />
+    </div>
   );
 }
 
@@ -368,6 +380,9 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
     notes,
   } = input;
   const out: TranscriptRow[] = [];
+  // omp's gutter labels: "host" for prompts, "agent" for assistant prose.
+  const hostGutter = t("coding.gutterHost");
+  const agentGutter = t("coding.gutterAgent");
   // The session browser's banner sits above the viewed turns; the rows
   // render the SELECTED source (viewed past run, else the live session).
   if (viewing != null) {
@@ -392,7 +407,12 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
     });
   }
   for (const turn of shownTurns) {
-    out.push({ content: turn.goal, id: `${turn.id}:goal`, kind: "user" });
+    out.push({
+      content: <TranscriptMarkdown text={turn.goal} />,
+      gutter: hostGutter,
+      id: `${turn.id}:goal`,
+      kind: "user",
+    });
     for (let i = 0; i < turn.tools.length; i++) {
       const entry = persistedTools.get(`${turn.id}:t${i}`);
       if (entry)
@@ -424,10 +444,16 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
       });
     }
     if (turn.answer)
-      out.push({ content: <AnswerWithReport text={turn.answer} />, id: `${turn.id}:answer`, kind: "assistant" });
+      out.push({
+        content: <AnswerWithReport text={turn.answer} />,
+        gutter: agentGutter,
+        id: `${turn.id}:answer`,
+        kind: "assistant",
+      });
     if (turn.thinking) {
       out.push({
         content: <ThinkingBlock text={turn.thinking} />,
+        gutter: agentGutter,
         id: `${turn.id}:thinking`,
         kind: "assistant",
       });
@@ -450,12 +476,19 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
     if (stats) out.push(stats);
   }
 
-  if (currentGoal) out.push({ content: currentGoal, id: "live:goal", kind: "user" });
+  if (currentGoal)
+    out.push({
+      content: <TranscriptMarkdown text={currentGoal} />,
+      gutter: hostGutter,
+      id: "live:goal",
+      kind: "user",
+    });
   // Reasoning preview ABOVE what it produced (omp interleave); survives the
   // round's tool calls, cleared when the next round opens.
   if (run.thinking) {
     out.push({
       content: <ThinkingBlock text={run.thinking} />,
+      gutter: agentGutter,
       id: "live:thinking",
       kind: "assistant",
     });
@@ -485,7 +518,12 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
     });
   }
   if (run.streamText)
-    out.push({ content: <AnswerWithReport text={run.streamText} />, id: "live:prose", kind: "assistant" });
+    out.push({
+      content: <AnswerWithReport streaming text={run.streamText} />,
+      gutter: agentGutter,
+      id: "live:prose",
+      kind: "assistant",
+    });
   // The streaming call preview (omp parity): a completed fence parsed while
   // the model was still typing — the pending edit, before dispatch. Cleared
   // by the real toolCall, so the running card takes over 1:1.
@@ -505,7 +543,13 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
       kind: "custom",
     });
   }
-  if (run.answer) out.push({ content: <AnswerWithReport text={run.answer} />, id: "live:answer", kind: "assistant" });
+  if (run.answer)
+    out.push({
+      content: <AnswerWithReport text={run.answer} />,
+      gutter: agentGutter,
+      id: "live:answer",
+      kind: "assistant",
+    });
   if (run.compactions > 0) {
     out.push({
       content: <div className="tr-divider">{t("coding.compacted", { count: run.compactions })}</div>,

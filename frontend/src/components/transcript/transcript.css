@@ -147,6 +147,196 @@
 	word-break: break-word;
 }
 
+/* ---- markdown (omp `transcript.css` `.tr-md`, re-based on kawai tokens) ----
+ * Kawai renders markdown through the vendored streamdown seam; these rules
+ * give its output omp's transcript rhythm (margins, code panels, tables). */
+
+.tr-answer {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.tr-report {
+	color: var(--tr-faint);
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.tr-answer:hover .tr-report,
+.tr-report:focus-visible {
+	opacity: 1;
+}
+
+@media (any-pointer: coarse) {
+	.tr-report {
+		opacity: 1;
+	}
+}
+
+.tr-md {
+	line-height: 1.55;
+	overflow-wrap: break-word;
+	word-break: keep-all;
+}
+
+.tr-md > :first-child {
+	margin-top: 0;
+}
+
+.tr-md > :last-child {
+	margin-bottom: 0;
+}
+
+.tr-md p {
+	margin: 6px 0;
+}
+
+.tr-md p,
+.tr-md li {
+	white-space: pre-wrap;
+}
+
+.tr-md h1,
+.tr-md h2,
+.tr-md h3,
+.tr-md h4,
+.tr-md h5,
+.tr-md h6 {
+	margin: 14px 0 6px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.tr-md h1 {
+	font-size: 17px;
+}
+
+.tr-md h2 {
+	font-size: 15px;
+}
+
+.tr-md h3 {
+	font-size: 14px;
+}
+
+.tr-md h4,
+.tr-md h5,
+.tr-md h6 {
+	font-size: 13px;
+}
+
+.tr-md ul,
+.tr-md ol {
+	margin: 6px 0;
+	padding-left: 22px;
+}
+
+.tr-md li {
+	margin: 2px 0;
+}
+
+.tr-md li > ul,
+.tr-md li > ol {
+	white-space: normal;
+}
+
+.tr-md li > p {
+	margin: 2px 0;
+}
+
+.tr-md code {
+	padding: 1px 5px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--card);
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+}
+
+.tr-md pre {
+	margin: 10px 0;
+	padding: 12px 14px;
+	overflow-x: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--muted);
+}
+
+.tr-md pre code {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.tr-md blockquote {
+	margin: 8px 0;
+	padding: 2px 12px;
+	border-left: 2px solid var(--primary);
+	color: var(--muted-foreground);
+}
+
+.tr-md table {
+	margin: 8px 0;
+	border-collapse: collapse;
+	font-size: 12.5px;
+}
+
+.tr-md th,
+.tr-md td {
+	padding: 3px 8px;
+	border: 1px solid var(--border);
+	overflow-wrap: anywhere;
+	text-align: left;
+	word-break: keep-all;
+}
+
+.tr-md th {
+	background: var(--card);
+	font-weight: 550;
+}
+
+.tr-md a {
+	color: var(--primary);
+	text-decoration: none;
+}
+
+.tr-md a:hover {
+	text-decoration: underline;
+}
+
+.tr-md hr {
+	margin: 12px 0;
+	border: none;
+	height: 1px;
+	background: var(--border);
+}
+
+.tr-md img {
+	max-width: 100%;
+	max-height: 320px;
+	border-radius: calc(var(--radius) - 4px);
+}
+
+.tr-md math {
+	white-space: normal;
+}
+
+.tr-md .tr-math {
+	display: block;
+	margin: 4px 0;
+	padding-block: 0.5em;
+	overflow-x: auto;
+}
+
 /* ---- thinking ---- */
 
 .tr-think-head {

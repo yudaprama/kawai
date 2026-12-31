@@ -27,7 +27,6 @@ import { Icon } from "@/components/shared/icon";
 import { useI18n } from "@/hooks/use-i18n";
 import { call, errText } from "@/lib/api";
 import { RECAP_IDLE_MAX_SECONDS, RECAP_IDLE_MIN_SECONDS } from "./coding-settings";
-import { writeCodingUi } from "./coding-ui-flag";
 import { useCodingWorkspace } from "./use-coding-workspace";
 import { useCodingRun } from "./use-coding-run";
 import { fmtPercent, formatClock, formatTokenCount } from "./code-run-state";
@@ -41,19 +40,12 @@ import { VibeWorkerHud } from "./vibe-console";
 import { CheckpointDrawer } from "./checkpoint-drawer";
 import { CheckpointDiffPreview } from "./checkpoint-diff-preview";
 import { formatRunAge, runOutcome } from "./run-history";
-import { useTheme } from "@/hooks/use-theme";
-import { ompSkinVars } from "./omp-skin";
-import { OmpMark, SendHorizontal, Square } from "./omp-icons";
+import { SendHorizontal, Square } from "./omp-icons";
 import { shortenPath } from "./coding-header";
 import "./omp-shell.css";
 
 export function CodingPage({ active }: { active: boolean }) {
   const { t } = useI18n();
-  // The omp skin follows the app's resolved light/dark mode (the token map
-  // rides inline on the page root, so the rest of the app keeps the user's
-  // palette).
-  const { resolvedTheme } = useTheme();
-
   // ── workspace ────────────────────────────────────────────────────────────
   const ws = useCodingWorkspace(active);
   const {
@@ -269,9 +261,9 @@ export function CodingPage({ active }: { active: boolean }) {
 
   const recent = workspace?.recent ?? [];
 
-  // omp HeaderBar derived state: the connection pill speaks the run phase
-  // (running → live, stopping → waiting), the gauge speaks the context.
-  const statusPhase = busy ? (phase === "stopping" ? "waiting" : "live") : "live";
+  // omp HeaderBar derived state: the status pill pings green when idle and
+  // pulses warn while a turn is in flight; the gauge speaks the context.
+  const statusPhase = busy ? "waiting" : "live";
   const statusLabel = busy ? (phase === "stopping" ? t("coding.stopped") : t("coding.running")) : t("coding.live");
   const ctxPct =
     run.usage != null && run.usage.maxContextChars > 0
@@ -279,7 +271,7 @@ export function CodingPage({ active }: { active: boolean }) {
       : null;
 
   return (
-    <div className="omp-app" style={ompSkinVars(resolvedTheme)}>
+    <div className="omp-app">
       <div aria-hidden="true" className="sh-ambient" />
       {/* glass header — omp HeaderBar structure: brand mark, title (the
           workspace), shortened cwd, status pill, meta chips, context gauge,
@@ -290,7 +282,7 @@ export function CodingPage({ active }: { active: boolean }) {
       <header className="sh-header">
         <div className="sh-header-left">
           <span className="sh-brand">
-            <OmpMark />
+            <Icon className="text-primary size-4" name="code" />
             <span className="sh-brand-slash">/</span>
           </span>
           <span className="sh-title" title={workspace?.active?.path}>
@@ -567,15 +559,6 @@ export function CodingPage({ active }: { active: boolean }) {
                       type="number"
                     />
                   </span>
-                  <button
-                    className="sh-btn"
-                    disabled={busy}
-                    onClick={() => writeCodingUi("v2")}
-                    title={t("coding.tryNewUi")}
-                    type="button"
-                  >
-                    {t("coding.tryNewUi")}
-                  </button>
                 </div>
               )}
               {/* Vibe onboarding banner — first time per workspace */}
@@ -646,21 +629,20 @@ export function CodingPage({ active }: { active: boolean }) {
                         <span className="sh-queued-label">{t("coding.queued")} </span>×{queue.length}
                       </span>
                     )}
-                    {busy ? (
+                    {busy && (
                       <button className="sh-btn sh-btn-stop" onClick={stop} title="stop the current turn" type="button">
                         <Square size={11} /> <span className="sh-btn-label">{t("coding.stop")}</span>
                       </button>
-                    ) : (
-                      <button
-                        className="sh-btn sh-btn-primary"
-                        disabled={!input.trim()}
-                        onClick={() => void submit()}
-                        title="send (Enter)"
-                        type="button"
-                      >
-                        <SendHorizontal size={12} /> <span className="sh-btn-label">{t("coding.send")}</span>
-                      </button>
                     )}
+                    <button
+                      className="sh-btn sh-btn-primary"
+                      disabled={!input.trim()}
+                      onClick={() => void submit()}
+                      title="send (Enter)"
+                      type="button"
+                    >
+                      <SendHorizontal size={12} /> <span className="sh-btn-label">{t("coding.send")}</span>
+                    </button>
                   </div>
                 </div>
               </div>

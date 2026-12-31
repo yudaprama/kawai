@@ -942,6 +942,8 @@
     "noWorkspaceHint": "Pilih folder proyek dulu — agen coding hanya bekerja di dalamnya.",
     "composerPlaceholder": "Jelaskan apa yang ingin dibuat atau diubah…",
     "composerHint": "Ketik @ untuk file · / untuk perintah",
+    "gutterHost": "host",
+    "gutterAgent": "agent",
     "tabChat": "Chat",
     "tabVibe": "Vibe",
     "tabHistory": "Riwayat",

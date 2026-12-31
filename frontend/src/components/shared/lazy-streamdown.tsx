@@ -13,7 +13,10 @@ import type { StreamdownProps } from "@/lib/streamdown";
 // dynamic import, with a retryable fallback on failure.
 const Streamdown = lazy(() => import("@/lib/streamdown").then((m) => ({ default: m.Streamdown })));
 
-export type LazyStreamdownProps = StreamdownProps;
+export type LazyStreamdownProps = StreamdownProps & {
+  /** Shown while the externalized markdown pipeline loads from the CDN. */
+  fallback?: ReactNode;
+};
 
 class StreamdownBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -39,11 +42,11 @@ function RetryCard({ onRetry }: { onRetry: () => void }) {
 /** Lazy markdown renderer. Renders nothing while the pipeline loads (the
  *  retry card on failure); the `key` remount re-runs the dynamic import — a
  *  failed module fetch is not cached, so retry re-requests the CDN. */
-export function LazyStreamdown(props: LazyStreamdownProps) {
+export function LazyStreamdown({ fallback, ...props }: LazyStreamdownProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <StreamdownBoundary fallback={<RetryCard onRetry={() => setAttempt((n) => n + 1)} />} key={attempt}>
-      <Suspense fallback={null}>
+      <Suspense fallback={fallback ?? null}>
         <Streamdown {...props} />
       </Suspense>
     </StreamdownBoundary>

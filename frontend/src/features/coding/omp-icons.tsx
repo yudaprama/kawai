@@ -1,24 +1,6 @@
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 
-/** The omp π mark, verbatim from collab-web `OmpMark.tsx` — the brand glyph
- *  filled with the `--sh-mark-a/b/c` gradient (omp-skin.ts). */
-export function OmpMark({ size = 22 }: { size?: number }): ReactNode {
-  const gradient = `omp-mark-${useId().replace(/:/g, "")}`;
-  return (
-    <svg aria-hidden="true" className="sh-mark" height={size} viewBox="0 0 64 64" width={size}>
-      <defs>
-        <linearGradient id={gradient} x1="0" x2="1" y1="0" y2="1">
-          <stop offset="0" style={{ stopColor: "var(--sh-mark-a)" }} />
-          <stop offset=".5" style={{ stopColor: "var(--sh-mark-b)" }} />
-          <stop offset="1" style={{ stopColor: "var(--sh-mark-c)" }} />
-        </linearGradient>
-      </defs>
-      <path d="M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z" fill={`url(#${gradient})`} />
-    </svg>
-  );
-}
-
-/** lucide-react stand-ins for the four glyphs omp's shell uses — exact
+/** lucide-react stand-ins for the glyphs omp's shell uses — exact
  *  lucide path data, kawai carries no lucide runtime (see the repo's Icon
  *  seam). Rendered at omp's sizes: Send 12, Square 11, PanelRight/LogOut 14. */
 function lucide(size: number, children: ReactNode): ReactNode {

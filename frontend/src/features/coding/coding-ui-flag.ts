@@ -1,10 +1,8 @@
-/** The Coding mode's UI selection: the redesigned page (default) or the
- *  classic omp-skin page. A localStorage flag both ways — the redesign ships
- *  as the default and the classic page stays one click away as the rollback
- *  path. The store mirrors `lib/i18n.ts`'s pattern: module-level listeners +
- *  `useSyncExternalStore`, so both App-level remount and in-page toggles see
- *  the same value. Flipping mid-run is refused by the callers — both pages
- *  know `busy` and disable their toggle rows.
+/** The Coding mode's UI selection: the omp-chat page (default) or the tabbed
+ *  Vibe/History workbench. A localStorage flag both ways; `coding-entry.tsx`
+ *  currently mounts the omp-chat page directly while the chat surface is being
+ *  completed. The store mirrors `lib/i18n.ts`'s pattern: module-level listeners
+ *  + `useSyncExternalStore`.
  */
 
 import { useSyncExternalStore } from "react";

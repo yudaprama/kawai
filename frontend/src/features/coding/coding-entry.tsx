@@ -1,15 +1,12 @@
-/** The Coding mode's mount point — picks the redesigned page (default) or
- *  the classic omp-skin page from the persisted UI flag. Both pages implement
- *  the same `active` contract (re-sync on re-entry, cancel the stream on
- *  teardown); the flag flip remounts, so both pages disable their toggle
- *  while a run is in flight.
+/** The Coding mode's mount point — the omp-collab chat surface (`CodingPage`).
+ *  Chat is the shipping surface: the glass header, inset panel, gutter-labeled
+ *  transcript, omp tool cards and docked composer ported from oh-my-pi's
+ *  `packages/collab-web`. The tabbed Vibe/History workbench stays on disk for
+ *  later; mounting it is a separate step, not the default chat experience.
  */
 
 import { CodingPage } from "./coding-page";
-import { CodingPageV2 } from "./coding-page-v2";
-import { useCodingUi } from "./coding-ui-flag";
 
 export function CodingMode({ active }: { active: boolean }) {
-  const ui = useCodingUi();
-  return ui === "classic" ? <CodingPage active={active} /> : <CodingPageV2 active={active} />;
+  return <CodingPage active={active} />;
 }

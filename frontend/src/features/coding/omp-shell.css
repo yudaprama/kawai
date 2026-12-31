@@ -1,13 +1,13 @@
 /* omp shell chrome (`sh-*`) — ported from oh-my-pi collab-web
  * `components/shell/shell.css` (see PLAN-omp-webui.md §10). Layout and
- * values kept verbatim; every color resolves a `--sh-*` var written inline
- * on the page root by `omp-skin.ts`, so the chrome follows the forced omp
- * skin in both modes with no component code. Only the classes the Coding
- * page uses are ported: ambient, glass header (brand mark, title, cwd,
- * status pill, context gauge, meta chips), inset panel, docked composer,
- * control buttons and the queued pill. omp's rail, theme toggle, avatars,
- * badges, connect screen, banners, toasts and ask-options stay unported —
- * kawai's header/workspace menu own those roles.
+ * values kept verbatim; every color resolves a `--sh-*` var bridged to
+ * kawai's semantic design tokens on `.omp-app`, so the chat surface follows
+ * the active kawai palette (`lib/themes.ts`) and light/dark mode with no
+ * component code. Only the classes the Coding page uses are ported: ambient,
+ * glass header (brand mark, title, cwd, status pill, context gauge, meta
+ * chips), inset panel, docked composer, control buttons and the queued pill.
+ * omp's rail, theme toggle, avatars, badges, connect screen, banners, toasts
+ * and ask-options stay unported — kawai's header/workspace menu own those roles.
  *
  * kawai-only additions (flagged below): the history/settings/queue docks,
  * the workspace-switcher menu, and settled dot modifiers for the dock rows
@@ -51,6 +51,54 @@
 /* ---- app frame ---- */
 
 .omp-app {
+	/* Host-adaptive token bridge: omp's `--sh-*` names resolve to kawai's
+	 * shadcn semantic tokens, so the omp chat layout wears kawai's active
+	 * palette, dark/light mode and radii (same bridge pattern as `tr-*`/`tv-*`). */
+	--sh-bg: var(--background);
+	--sh-panel: color-mix(in oklab, var(--card) 97%, var(--background));
+	--sh-raised: var(--card);
+	--sh-inset: var(--muted);
+	--sh-overlay: var(--popover);
+	--sh-glass: color-mix(in oklab, var(--background) 78%, transparent);
+	--sh-hover: var(--accent);
+	--sh-selected: color-mix(in oklab, var(--primary) 10%, var(--accent));
+	--sh-fg: var(--foreground);
+	--sh-fg-muted: var(--muted-foreground);
+	--sh-faint: color-mix(in oklab, var(--muted-foreground) 68%, transparent);
+	--sh-fg-inverse: var(--primary-foreground);
+	--sh-accent-a: var(--primary);
+	--sh-accent-b: color-mix(in oklab, var(--primary) 72%, var(--foreground));
+	--sh-accent: var(--primary);
+	--sh-accent-fg: var(--primary-foreground);
+	--sh-accent-muted: color-mix(in oklab, var(--primary) 12%, transparent);
+	--sh-accent-gradient: linear-gradient(100deg, var(--sh-accent-a), var(--sh-accent-b));
+	--sh-mark-a: var(--primary);
+	--sh-mark-b: color-mix(in oklab, var(--primary) 70%, var(--foreground));
+	--sh-mark-c: color-mix(in oklab, var(--primary) 45%, var(--foreground));
+	--sh-ambient-a: color-mix(in oklab, var(--primary) 7%, transparent);
+	--sh-ambient-b: color-mix(in oklab, var(--primary) 4%, transparent);
+	--sh-ok: var(--success);
+	--sh-live: var(--success);
+	--sh-warn: var(--warning);
+	--sh-err: var(--destructive);
+	--sh-border: var(--border);
+	--sh-border-strong: color-mix(in oklab, var(--muted-foreground) 25%, var(--border));
+	--sh-edge-top: color-mix(in oklab, var(--foreground) 14%, transparent);
+	--sh-edge-bottom: color-mix(in oklab, var(--foreground) 5%, transparent);
+	--sh-ring: var(--ring);
+	--sh-ring-soft: color-mix(in oklab, var(--ring) 20%, transparent);
+	--sh-radius-sm: calc(var(--radius) - 4px);
+	--sh-radius: var(--radius);
+	--sh-radius-lg: calc(var(--radius) + 4px);
+	--sh-radius-xl: calc(var(--radius) + 8px);
+	--sh-topbar-h: 52px;
+	--sh-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--sh-shadow-card: var(--shadow-sm);
+	--sh-shadow-overlay: var(--shadow-lg);
+	--sh-backdrop: color-mix(in oklab, var(--foreground) 35%, transparent);
+	--sh-font-ui: var(--font-sans);
+	--sh-font-mono: var(--font-mono);
+
 	/* omp's .sh-app is a grid (header / main); kawai embeds the page in a
 	 * flex pane, so the old flex:1 + min-* sizing stays to fill it. */
 	position: relative;
