@@ -85,11 +85,17 @@ jobs:
       - name: Test frontend (vitest — pure helpers)
         run: bun run test
 
-      # Copy-paste growth gate: frontend clones (jscpd config in .jscpd.json,
-      # vendored dirs excluded). Fails above the threshold (2%); current
-      # baseline ~0.9%.
-      - name: Duplication gate (jscpd)
+      # Copy-paste growth gate (jscpd config in .jscpd.json, vendored dirs
+      # excluded). Fails above the threshold (2%); baselines: frontend ~0.6%,
+      # rust ~1.6% — the rust scan excludes the structural-convention files
+      # (transport wrappers web.rs/commands.rs, the per-lane engine seams and
+      # their *_tools.rs wrappers, the civitai client, the binance/mexc venue
+      # twins, generated output), so the gate watches everything else.
+      - name: Duplication gate (jscpd, frontend)
         run: bunx jscpd frontend/src --threshold 2 --reporters console --silent
+
+      - name: Duplication gate (jscpd, rust)
+        run: bunx jscpd src-tauri/src crates kawai-tools --threshold 2 --reporters console --silent
 
       - name: Build frontend (tsc -b + vite)
         run: bun run build

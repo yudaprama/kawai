@@ -26,6 +26,21 @@
     "**/*.gen.rs",
     "**/NeuroSploit/**",
     "**/binance-connector-rust/**",
-    "**/tests/**"
+    "**/tests/**",
+    "**/generated-tools/**",
+    "**/web.rs",
+    "**/commands.rs",
+    "**/logic/*_tools.rs",
+    "**/logic/civitai.rs",
+    "**/integrations/civitai/**",
+    "**/logic/bonedry.rs",
+    "**/logic/hullyeah.rs",
+    "**/logic/sculta.rs",
+    "**/logic/caulker.rs",
+    "**/logic/clipen.rs",
+    "**/logic/rootcause.rs",
+    "**/logic/jolteon.rs",
+    "**/toolsets/binance/**",
+    "**/toolsets/mexc/**"
   ]
 }
