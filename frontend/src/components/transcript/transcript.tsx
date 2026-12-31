@@ -8,6 +8,7 @@
  * prose rows.
  */
 import type { ReactNode } from "react";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { cn } from "@/lib/utils";
 import type { TranscriptScrollController } from "./use-transcript-scroll";
 import "./transcript.css";
@@ -32,7 +33,7 @@ export interface TranscriptListProps {
   workingLabel?: string;
   /** Show the empty state instead of rows. */
   empty?: boolean;
-  emptyLabel?: string;
+  emptyLabel?: ReactNode;
   /** Fully-formed label for the earlier button, e.g. `t("…", { count })`. */
   earlierLabel?: (hiddenCount: number) => string;
   className?: string;
@@ -73,7 +74,7 @@ export function TranscriptList({
             <div className="tr-row tr-row--assistant">
               <div className="tr-gutter" />
               <div className="tr-body">
-                <div className="tr-shimmer">{workingLabel}</div>
+                <Shimmer duration={1.4}>{workingLabel ?? ""}</Shimmer>
               </div>
             </div>
           )}

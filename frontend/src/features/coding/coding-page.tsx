@@ -28,6 +28,7 @@ import {
   PromptInputTools,
 } from "@/components/ai-elements/prompt-input";
 import { QueueItem, QueueItemActions, QueueItemContent } from "@/components/ai-elements/queue";
+import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -272,6 +273,29 @@ export function CodingPage({ active }: { active: boolean }) {
       ? (run.usage.contextChars / run.usage.maxContextChars) * 100
       : null;
 
+  /** Empty transcript landing — starter prompts drop an EDITABLE draft into
+   *  the composer (never auto-submitted), like the Workbench's recipe chips. */
+  const pickStarter = (draft: string) => {
+    setInput(draft);
+    textareaRef.current?.focus();
+  };
+  const emptyState = (
+    <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-4 px-4 py-12 text-center">
+      <div className="bg-muted flex size-11 items-center justify-center rounded-xl border">
+        <Icon aria-hidden="true" className="text-primary size-5" name="code" />
+      </div>
+      <div className="space-y-1.5">
+        <h2 className="text-foreground text-base font-semibold">{t("coding.emptyTitle")}</h2>
+        <p className="text-muted-foreground text-sm">{t("coding.transcriptEmpty")}</p>
+      </div>
+      <Suggestions className="justify-center">
+        <Suggestion onClick={pickStarter} suggestion={t("coding.starterExplain")} />
+        <Suggestion onClick={pickStarter} suggestion={t("coding.starterBugfix")} />
+        <Suggestion onClick={pickStarter} suggestion={t("coding.starterFeature")} />
+      </Suggestions>
+    </div>
+  );
+
   return (
     <div className="bg-background flex h-full min-h-0 flex-1 flex-col">
       {/* Glass header — workspace identity + run meter + chrome controls. */}
@@ -504,7 +528,7 @@ export function CodingPage({ active }: { active: boolean }) {
                 controller={scroll}
                 earlierLabel={(hidden) => t("coding.showEarlier", { count: hidden })}
                 empty={!busy && rows.length === 0}
-                emptyLabel={t("coding.transcriptEmpty")}
+                emptyLabel={emptyState}
                 rows={rows}
                 working={showShimmer}
                 workingLabel={workingLabel}

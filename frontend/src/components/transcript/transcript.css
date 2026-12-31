@@ -337,46 +337,6 @@
 	overflow-x: auto;
 }
 
-/* ---- thinking ---- */
-
-.tr-think-head {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	padding: 0;
-	border: none;
-	background: none;
-	cursor: pointer;
-	color: var(--tr-faint);
-	font-family: var(--font-sans);
-	font-size: 12px;
-	font-style: italic;
-}
-
-.tr-think-head:hover {
-	color: var(--muted-foreground);
-}
-
-.tr-think-body {
-	align-self: stretch;
-	margin: 2px 0;
-	padding: 2px 0 2px 10px;
-	border-left: 2px solid var(--border);
-	color: var(--muted-foreground);
-	font-style: italic;
-	font-size: 12px;
-	white-space: pre-wrap;
-	word-break: break-word;
-}
-
-.tr-chev {
-	transition: transform 150ms ease-out;
-}
-
-.tr-chev--open {
-	transform: rotate(90deg);
-}
-
 /* ---- dividers & markers ---- */
 
 .tr-divider {
@@ -420,12 +380,6 @@
 	color: var(--foreground);
 }
 
-.tr-shimmer {
-	color: var(--muted-foreground);
-	font-size: 12.5px;
-	animation: tr-pulse 1.4s ease-in-out infinite;
-}
-
 /* ---- animation ---- */
 
 @keyframes tr-rise {
@@ -435,28 +389,9 @@
 	}
 }
 
-@keyframes tr-pulse {
-	0%,
-	100% {
-		opacity: 0.45;
-	}
-	50% {
-		opacity: 1;
-	}
-}
-
 @media (prefers-reduced-motion: reduce) {
 	.tr-row {
 		animation: none;
-	}
-
-	.tr-shimmer {
-		animation: none;
-		opacity: 0.7;
-	}
-
-	.tr-chev {
-		transition: none;
 	}
 }
 

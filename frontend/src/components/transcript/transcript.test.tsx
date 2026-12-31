@@ -124,11 +124,11 @@ describe("TranscriptList", () => {
     expect(html).not.toContain("tr-row");
   });
 
-  it("appends the pulsing activity row while working", () => {
+  it("appends the shimmer activity row while working", () => {
     const html = render(
       <TranscriptList controller={fakeController()} rows={userRows(2)} working workingLabel="Running" />,
     );
-    expect(html).toContain("tr-shimmer");
+    expect(html).toContain("bg-clip-text");
     expect(html).toContain("Running");
   });
 

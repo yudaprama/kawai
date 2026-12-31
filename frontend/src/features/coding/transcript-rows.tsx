@@ -6,8 +6,10 @@
 
 import { memo, useState, type ReactNode } from "react";
 
+import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Button } from "@/components/ui/button";
 import { LazyStreamdown } from "@/components/shared/lazy-streamdown";
+import { useStreamdownConfig } from "@/hooks/use-streamdown";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Icon } from "@/components/shared/icon";
@@ -35,19 +37,36 @@ import { codeToolStub } from "./code-tool-stub";
 import { partialPreviewTail, type CardExpansion } from "./card-controls";
 import { deriveEditPreview } from "./code-edit-preview";
 import { ToolCallPreview } from "./tool-preview";
-import { ThinkingBlock } from "@/components/transcript/thinking-block";
 import { VibeWorkerLiveCard } from "./vibe-console";
 import type { TranscriptRow } from "@/components/transcript/transcript";
 
-/** omp's `Markdown` row: prose is rendered, never dumped as raw markdown text.
- *  Streamdown loads lazily (esm.sh importmap), so the entry chunk stays clean. */
+/** Prose row — kawai's streamdown pipeline (code, math, mermaid, CJK) with
+ *  omp's transcript rhythm. Plain text shows while the CDN modules load. */
 export function TranscriptMarkdown({ text, streaming }: { text: string; streaming?: boolean }) {
+  const { plugins, translations, mermaid } = useStreamdownConfig();
   return (
     <div className="tr-md">
-      <LazyStreamdown fallback={<div className="whitespace-pre-wrap">{text}</div>} isAnimating={streaming}>
+      <LazyStreamdown
+        fallback={<div className="whitespace-pre-wrap">{text}</div>}
+        isAnimating={streaming}
+        mermaid={mermaid}
+        plugins={plugins}
+        translations={translations}
+      >
         {text}
       </LazyStreamdown>
     </div>
+  );
+}
+
+/** Collapsed reasoning row — ai-elements `Reasoning`, consistent with the
+ *  Workbench's thinking views. */
+function TranscriptReasoning({ text, label }: { text: string; label: string }) {
+  return (
+    <Reasoning defaultOpen={false}>
+      <ReasoningTrigger getThinkingMessage={() => label} />
+      <ReasoningContent>{text}</ReasoningContent>
+    </Reasoning>
   );
 }
 
@@ -452,7 +471,7 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
       });
     if (turn.thinking) {
       out.push({
-        content: <ThinkingBlock text={turn.thinking} />,
+        content: <TranscriptReasoning label={t("coding.thinking")} text={turn.thinking} />,
         gutter: agentGutter,
         id: `${turn.id}:thinking`,
         kind: "assistant",
@@ -487,7 +506,7 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
   // round's tool calls, cleared when the next round opens.
   if (run.thinking) {
     out.push({
-      content: <ThinkingBlock text={run.thinking} />,
+      content: <TranscriptReasoning label={t("coding.thinking")} text={run.thinking} />,
       gutter: agentGutter,
       id: "live:thinking",
       kind: "assistant",
