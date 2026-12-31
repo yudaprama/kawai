@@ -78,6 +78,7 @@ import {
   renderCodeRead,
   renderCodeShell,
   renderCodeSubagent,
+  renderCodeTodo,
   renderCodeWrite,
 } from "@/features/workbench/components/tool-views/code-views";
 import {
@@ -259,6 +260,7 @@ const registry: Record<string, ToolRenderer> = {
   code_write: renderCodeWrite,
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
+  code_todo: renderCodeTodo,
   vibe_spawn: renderVibeSpawn,
   vibe_send: renderVibeSend,
   vibe_list: renderVibeList,

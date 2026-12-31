@@ -11,6 +11,7 @@ import {
   renderCodeRead,
   renderCodeShell,
   renderCodeSubagent,
+  renderCodeTodo,
   renderCodeWrite,
 } from "./code-views";
 import { renderVibeKill, renderVibeSpawn } from "./vibe-views";
@@ -2557,6 +2558,24 @@ const CODE_SUBAGENT = {
   note: "Subagent berjalan di salinan terisolasi; workspace asli tidak tersentuh. Diff di atas adalah usulan — terapkan lewat code_edit/code_write bila mau.",
 };
 
+/** The `code_todo` envelope, verbatim from
+ *  `crates/toolsets/code-tools/src/todo.rs`'s `json!` construction. */
+const CODE_TODO = {
+  kind: "code_todo",
+  todos: [
+    { content: "Read the parser entry", status: "completed", priority: "high" },
+    { content: "Add the todo tool", status: "in_progress", priority: "high" },
+    { content: "Wire the card", status: "pending", priority: "medium" },
+    { content: "Old approach", status: "cancelled", priority: "low" },
+  ],
+  total: 4,
+  completed: 1,
+  inProgress: 1,
+  pending: 1,
+  cancelled: 1,
+  note: "1/4 completed · 1 in progress",
+};
+
 /** The `code_shell` envelopes, verbatim from
  *  `crates/toolsets/code-tools/src/shell.rs`'s `json!` construction. */
 const CODE_SHELL_OK = {
@@ -2609,6 +2628,7 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_shell", CODE_SHELL_FAILED],
     ["code_shell", CODE_SHELL_TIMEOUT],
     ["code_subagent", CODE_SUBAGENT],
+    ["code_todo", CODE_TODO],
   ])("%s renders a card, never the fallback", (tool, payload) => {
     const node = renderStepReport(tool, JSON.stringify(payload));
     expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
@@ -2711,7 +2731,17 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(html).toContain("pub fn helper() {}");
   });
 
+  it("the todo card shows progress, statuses and the high-priority pill", () => {
+    const html = renderToStaticMarkup(renderStepReport("code_todo", JSON.stringify(CODE_TODO)) as React.ReactElement);
+    expect(html).toContain("Read the parser entry");
+    expect(html).toContain("Add the todo tool");
+    expect(html).toContain("1/4 · 25%");
+    expect(html).toContain("line-through");
+    expect(html).toContain("high");
+  });
+
   it("renders through the chat registry too", () => {
+    expect(renderToolOutput("code_todo", CODE_TODO)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_SUMMARY)).not.toBeNull();
@@ -2737,6 +2767,7 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeWrite({ kind: "code_edit", files: [] })).toBeNull();
     expect(renderCodeShell({ kind: "code_write", stats: {} })).toBeNull();
     expect(renderCodeSubagent({ kind: "code_write", path: "x" })).toBeNull();
+    expect(renderCodeTodo({ kind: "code_read", lines: [] })).toBeNull();
   });
 });
 

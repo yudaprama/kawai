@@ -132,6 +132,27 @@ export function codeToolStub(tool: string, output: string | undefined): string |
       const exit = num(envelope.exitCode);
       return exit != null ? `exit ${exit}` : null;
     }
+    case "web_search": {
+      const count = num(envelope.count) ?? (Array.isArray(envelope.hits) ? envelope.hits.length : null);
+      const engine = str(envelope.engine);
+      if (count == null && engine == null) return null;
+      return [count != null ? `${count} results` : null, engine].filter(Boolean).join(" · ");
+    }
+    case "web_read": {
+      const chars = num(envelope.chars);
+      const engine = str(envelope.engine);
+      const parts = [chars != null ? `${chars} chars` : null, engine].filter(Boolean);
+      return parts.length > 0 ? parts.join(" · ") : null;
+    }
+    case "code_todo": {
+      const todos = Array.isArray(envelope.todos) ? envelope.todos : [];
+      if (todos.length === 0) return null;
+      const done = todos.filter((t) => isRecord(t) && t.status === "completed").length;
+      const active = todos.filter((t) => isRecord(t) && t.status === "in_progress").length;
+      const parts = [`${done}/${todos.length} done`];
+      if (active > 0) parts.push(`${active} active`);
+      return parts.join(" · ");
+    }
     case "code_subagent": {
       const rounds = num(envelope.rounds);
       const tools =

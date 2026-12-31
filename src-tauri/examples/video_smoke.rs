@@ -38,11 +38,11 @@ use kawai_tools::ToolSet;
 
 const SHOTS: &str = r#"{
   "shots": [
-    { "name": "pembuka", "narration": "Selamat pagi, warga desa!", "script": "box(0.5, 0.5, 0.5) | mat(\"plain\", base=(0.4, 0.6, 0.4))\nrender(engine=\"fast\", res=(640, 360), spp=4, strict=false)" },
-    { "name": "tutup", "narration": "Terima kasih sudah menonton.", "script": "sphere(0.4) | mat(\"paint\", base=(0.6, 0.2, 0.2))\nrender(engine=\"fast\", res=(640, 360), spp=4, strict=false)" }
+    { "name": "pembuka", "narration": "Selamat pagi, warga desa!", "script": "box(0.5, 0.5, 0.5) | mat(\"plain\", base=(0.4, 0.6, 0.4))\nrender(engine=\"fast\", res=(360, 640), spp=4, strict=false)" },
+    { "name": "tutup", "narration": "Terima kasih sudah menonton.", "script": "sphere(0.4) | mat(\"paint\", base=(0.6, 0.2, 0.2))\nrender(engine=\"fast\", res=(360, 640), spp=4, strict=false)" }
   ],
   "name": "kisah-desa",
-  "resolution": "640x360",
+  "resolution": "360x640",
   "voice": "F1"
 }"#;
 
@@ -157,6 +157,8 @@ async fn main() {
     let probed = media_codec::probe(&mp4_path).expect("probe the storyboard mp4");
     assert!(probed.has_video, "the storyboard mp4 must carry video");
     assert!(probed.has_audio, "the storyboard mp4 must carry narration");
+    assert_eq!(probed.width, 360, "the storyboard mp4 must be portrait width");
+    assert_eq!(probed.height, 640, "the storyboard mp4 must be portrait height");
     let measured = probed.duration_secs;
     assert!(
         (measured - declared).abs() < 0.5,

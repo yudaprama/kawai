@@ -61,6 +61,7 @@ import { CaptionsSection } from "./captions-generator";
 import { TimelineSection } from "./compose-generator";
 import { EditSection } from "./edit-generator";
 import { VoiceoverSection } from "./voiceover-generator";
+import { AiShortsStudio } from "./ai-shorts-studio";
 import type { VideoGenParams } from "@/generated/api-types";
 import type { SavedVideo, VideoStatusView, VideoTemplatePreset } from "@/lib/api";
 
@@ -673,6 +674,7 @@ export function VideoGenerator() {
       <CaptionsSection />
       {/* Local microphone recording into a Library WAV (the cpal lane). */}
       <VoiceoverSection />
+      <AiShortsStudio />
       <EcoFormLead
         configured={configured}
         ecoGroups={ecoGroups}

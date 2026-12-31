@@ -1655,6 +1655,37 @@ pub async fn manimgx_setup(
     run_streaming(stream_id, on_event, &registry, logic::manimgx::setup_stream(), None, "provisioning the animation runtime").await
 }
 
+/// Load a saved AI Shorts Studio project from the user's Library.
+#[tauri::command]
+pub fn ai_shorts_project_load(
+    file_id: String,
+    session: State<'_, Session>,
+) -> Result<logic::ai_shorts::ProjectFile, String> {
+    let user_id = session_user_id(&session)?;
+    logic::ai_shorts::load(&user_id, &file_id)
+}
+
+/// Validate and save an editable project in the user's Library.
+#[tauri::command]
+pub fn ai_shorts_project_save(
+    project: logic::ai_shorts::StudioProject,
+    file_id: Option<String>,
+    session: State<'_, Session>,
+) -> Result<logic::ai_shorts::ProjectFile, String> {
+    let user_id = session_user_id(&session)?;
+    logic::ai_shorts::save(&user_id, project, file_id.as_deref())
+}
+
+/// Build the canonical storyboard input and frame-budget summary for a project.
+#[tauri::command]
+pub fn ai_shorts_project_build(
+    project: logic::ai_shorts::StudioProject,
+    session: State<'_, Session>,
+) -> Result<logic::ai_shorts::BuiltProject, String> {
+    let user_id = session_user_id(&session)?;
+    logic::ai_shorts::build(&user_id, &project)
+}
+
 /// Encode a storyboard manifest into one MP4. No web route — the lane
 /// composes Library artifacts and runs in-process through `media_codec` on
 /// desktop; on Android the MediaCodec encoder slots in behind the same seam.

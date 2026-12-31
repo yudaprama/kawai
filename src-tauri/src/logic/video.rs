@@ -22,8 +22,8 @@
 
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
 
 use crate::logic::{storyboard, video_encode};
 use kawai_office::store::{self, ArtifactKind};
@@ -33,7 +33,7 @@ use crate::logic::motion;
 pub const DEFAULT_FPS: u32 = 24;
 
 /// One encode request: the storyboard manifest's Library id.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoRequest {
     pub manifest_file_id: String,
@@ -261,7 +261,9 @@ async fn run_video(
         let first = &manifest.shots[0];
         let (w, h) = (first.width, first.height);
         if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 {
-            return Err(format!("resolusi still {w}x{h} tidak sah — encoder butuh dimensi genap"));
+            return Err(format!(
+                "resolusi still {w}x{h} tidak sah — encoder butuh dimensi genap"
+            ));
         }
         if manifest.shots.iter().any(|s| s.width != w || s.height != h) {
             return Err(
@@ -274,7 +276,11 @@ async fn run_video(
 
     // 2. resolve every shot's artifacts to disk paths, rendering a motion
     //    shot's frames into scratch first
-    let fps = request.fps.or(manifest.fps).unwrap_or(DEFAULT_FPS).clamp(8, 60);
+    let fps = request
+        .fps
+        .or(manifest.fps)
+        .unwrap_or(DEFAULT_FPS)
+        .clamp(8, 60);
     let mut inputs = Vec::with_capacity(manifest.shots.len());
     let mut issues: Vec<String> = Vec::new();
     let mut motion_shots = 0_usize;

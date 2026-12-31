@@ -17,7 +17,7 @@
 
 use std::time::Instant;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "jolteon")]
 use crate::logic::jolteon;
@@ -51,7 +51,7 @@ pub const MAX_SHOTS: usize = 8;
 pub const MAX_SHOT_CHARS: usize = 600;
 
 /// One storyboard request: an ordered shot list plus shared knobs.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StoryboardRequest {
     /// Ordered shots. Empty is an error; more than [`MAX_SHOTS`] is an error.
@@ -67,7 +67,7 @@ pub struct StoryboardRequest {
 
 /// One shot: exactly one render source (like `media_3d_render`), one
 /// narration line.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShotRequest {
     /// Shot label; names the artifacts. Defaults to `shot-N`.
@@ -107,7 +107,7 @@ pub struct ShotRequest {
 /// Which movement, and its range. Every kind interpolates across the shot's
 /// narration duration at the encode's fps through the shared frame-source
 /// registry and one set of transforms.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MotionRequest {
     /// `"kenburns"` / `"zoom"` (zoom factors), `"pan"` (-1..=1), `"rotate"`
@@ -265,7 +265,10 @@ pub struct StoryboardOutcome {
 }
 
 /// Compose the storyboard and land every artifact in the office Library.
-pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<StoryboardOutcome, String> {
+pub async fn storyboard(
+    user_id: &str,
+    request: StoryboardRequest,
+) -> Result<StoryboardOutcome, String> {
     if !supported() {
         return Err(UNSUPPORTED_MESSAGE.to_string());
     }
@@ -297,12 +300,7 @@ pub async fn storyboard(user_id: &str, request: StoryboardRequest) -> Result<Sto
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("shot-{:02}", index + 1));
-        let artifact_stem = format!(
-            "{}-{:02}-{}",
-            slug(&title),
-            index + 1,
-            slug(&label)
-        );
+        let artifact_stem = format!("{}-{:02}-{}", slug(&title), index + 1, slug(&label));
         match render_shot(user_id, &request, shot, &label, &artifact_stem).await {
             Ok(outcome) => shots.push(outcome),
             Err(e) => issues.push(format!("{label}: {e}")),
@@ -467,13 +465,7 @@ async fn render_shot(
             let bytes =
                 std::fs::read(&path).map_err(|e| format!("gagal membaca gambar shot: {e}"))?;
             let (width, height) = store::image_dimensions(&bytes)?;
-            (
-                file_id,
-                info.original_name,
-                width,
-                height,
-                None,
-            )
+            (file_id, info.original_name, width, height, None)
         }
         ShotSource::Model { .. } | ShotSource::Script { .. } => {
             #[cfg(not(feature = "jolteon"))]
@@ -634,7 +626,11 @@ pub fn motion_label(motion: &ShotMotion) -> String {
 mod tests {
     use super::*;
 
-    fn shot(image_file_id: Option<&str>, file_id: Option<&str>, script: Option<&str>) -> ShotRequest {
+    fn shot(
+        image_file_id: Option<&str>,
+        file_id: Option<&str>,
+        script: Option<&str>,
+    ) -> ShotRequest {
         ShotRequest {
             narration: "line".to_string(),
             image_file_id: image_file_id.map(str::to_string),

@@ -878,6 +878,20 @@ pub(crate) fn render_system_with_persona(
     out
 }
 
+/// Compose the product-level web research tools (`web_search` / `web_read`)
+/// onto a coding toolset. The tools live in the `webread` crate and are shared
+/// with the supervisor agents; the `code-tools` crate itself stays offline.
+/// Registration mirrors `agent_registry`: only when a fetch engine exists
+/// (the Tauri webview engine is registered at startup, or the Cloudflare
+/// fallback keys are compiled in). `user_id` namespaces the search cache.
+pub(crate) fn with_web_tools(mut set: ToolSet, user_id: &str) -> ToolSet {
+    if webread::any_engine() {
+        set.add_tool(webread::WebReadTool(user_id.to_string()));
+        set.add_tool(webread::WebSearchTool(user_id.to_string()));
+    }
+    set
+}
+
 /// Lift the optional `intent` label out of a call's args before dispatch:
 /// tools see only their schema fields and persisted args stay clean. Bounded
 /// so a runaway string never bloats an event or a stored turn.
@@ -1734,6 +1748,11 @@ async fn run_stream_inner(
     } else {
         code_tools::code_toolset(workspace)
     };
+    // The direct coder can research docs/errors on the web; the Vibe director
+    // gets the same read-only research pair inside its own toolset builder.
+    if !vibe {
+        toolset = with_web_tools(toolset, user_id);
+    }
     let system = if vibe {
         super::code_vibe::director_system(Path::new(&root), toolset.get_tool_definitions(), context_budget)
     } else {
@@ -1764,6 +1783,7 @@ async fn run_stream_inner(
             kawai_paths::user_data_dir(user_id).join("code-isolation"),
             subagent_limits,
             context_budget,
+            user_id.to_string(),
         ));
     }
     let started = Instant::now();
@@ -2442,8 +2462,23 @@ mod tests {
             "code_ast_edit",
             "code_edit",
             "code_write",
+            "code_todo",
         ] {
             assert!(system.contains(&format!("### {name}")), "missing {name}");
+        }
+    }
+
+    #[test]
+    fn web_tools_compose_only_when_an_engine_exists() {
+        let set = ToolSet::default();
+        let before = set.len();
+        let set = with_web_tools(set, "test-user");
+        if webread::any_engine() {
+            assert_eq!(set.len(), before + 2);
+            assert!(set.has_tool("web_read"));
+            assert!(set.has_tool("web_search"));
+        } else {
+            assert_eq!(set.len(), before);
         }
     }
 

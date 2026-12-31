@@ -219,6 +219,10 @@ pub fn run() {
         // The video chain — compiles everywhere like the tts ops; the runtime
         // gate answers per process, like every local lane.
         commands::video_render,
+        commands::ai_shorts_project_load,
+        commands::ai_shorts_project_save,
+        commands::ai_shorts_project_build,
+
         commands::manimgx_generate,
         // Local media engines (vector / mesh / level / world / rig) — the panel
         // faces of the Generator's local lanes. Compile-gated with their crate;

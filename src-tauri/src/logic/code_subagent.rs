@@ -46,6 +46,8 @@ pub struct SubagentTool<M: CodeModel> {
 	/// The parent run's context budget: the child sees the rulebook the same
 	/// way its parent does.
 	context: ContextBudget,
+	/// Owner of the parent run — namespaces the child's web-search cache.
+	user_id: String,
 }
 
 impl<M: CodeModel> SubagentTool<M> {
@@ -55,8 +57,9 @@ impl<M: CodeModel> SubagentTool<M> {
 		scratch: PathBuf,
 		limits: LoopLimits,
 		context: ContextBudget,
+		user_id: String,
 	) -> Self {
-		Self { model, workspace_root, scratch, limits, context }
+		Self { model, workspace_root, scratch, limits, context, user_id }
 	}
 }
 
@@ -111,7 +114,7 @@ impl<M: CodeModel + 'static> AgentTool for SubagentTool<M> {
 		// The child loop: same tools, fresh edit store, no subagent of its own.
 		let outcome = {
 			let workspace = CodeWorkspace::new(merged.clone()).map_err(|e| SubagentError(e))?;
-			let nested = code_tools::code_toolset(workspace);
+			let nested = crate::logic::code_run::with_web_tools(code_tools::code_toolset(workspace), &self.user_id);
 			let system = render_system(&merged, nested.get_tool_definitions(), self.context);
 			// Nobody consumes the child's events: every send in the loop is
 			// best-effort (`let _ =`), so a dropped receiver discards them.
@@ -252,8 +255,14 @@ mod tests {
 				.into(),
 			),
 		});
-		let tool =
-			SubagentTool::new(model, root.clone(), scratch, limits(), ContextBudget::for_tier(true));
+		let tool = SubagentTool::new(
+			model,
+			root.clone(),
+			scratch,
+			limits(),
+			ContextBudget::for_tier(true),
+			"test-user".to_string(),
+		);
 		let output = tool
 			.call(Args { task: "create child.txt".to_string() })
 			.await
@@ -281,6 +290,7 @@ mod tests {
 			dir.path().join("scratch"),
 			limits(),
 			ContextBudget::for_tier(true),
+			"test-user".to_string(),
 		);
 		let err = tool
 			.call(Args { task: "   ".to_string() })

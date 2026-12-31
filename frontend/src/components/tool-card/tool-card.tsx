@@ -41,6 +41,10 @@ export interface ToolCardProps {
    *  via `onOpenChange`. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Echo the raw args JSON at the top of the body. Surfaces whose body
+   *  already renders structured input (the code_* views) turn this off to
+   *  avoid a raw-JSON line above the human view. Defaults to true. */
+  showArgs?: boolean;
   className?: string;
   /** Body content — the registry view (`renderStepReport` output). */
   children?: ReactNode;
@@ -97,6 +101,7 @@ function summaryContent(
         {derived.pattern != null && derived.path != null && <span className="tv-faint"> in </span>}
         {derived.path != null && <PathText from={derived.from} path={derived.path} to={derived.to} />}
         {derived.note != null && <span className="tv-faint"> · {derived.note}</span>}
+        {derived.label != null && <span className="tv-faint">{derived.label}</span>}
       </span>
     );
   }
@@ -119,6 +124,7 @@ export function ToolCard({
   defaultOpen,
   open: controlledOpen,
   onOpenChange,
+  showArgs = true,
   className,
   children,
 }: ToolCardProps): ReactNode {
@@ -169,7 +175,7 @@ export function ToolCard({
       )}
       {open && (
         <div className="tv-body">
-          {argsLine && (
+          {showArgs && argsLine && (
             <div className="tv-faint tv-trunc" title={argsLine}>
               {argsLine}
             </div>

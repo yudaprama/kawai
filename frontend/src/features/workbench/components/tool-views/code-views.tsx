@@ -880,6 +880,86 @@ export function CodeSubagentView({ data }: { data: Record<string, unknown> }) {
 
 /** Kind-checking wrappers for both view registries: foreign payloads return
  *  null (→ heuristic fallback) instead of half-rendering. */
+// ── code_todo ────────────────────────────────────────────────────────────────
+
+interface TodoRow {
+  content: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled" | string;
+  priority: "high" | "medium" | "low" | string;
+}
+
+/** Status glyph for one task row. */
+function TodoStatusIcon({ status }: { status: string }) {
+  if (status === "completed") return <Icon className="text-success mt-0.5 size-4 shrink-0" name="circle-check" />;
+  if (status === "in_progress")
+    return <Icon className="text-primary mt-0.5 size-4 shrink-0 animate-pulse" name="circle-dot" />;
+  if (status === "cancelled") return <Icon className="text-muted-foreground/60 mt-0.5 size-4 shrink-0" name="x" />;
+  return <Icon className="text-muted-foreground/50 mt-0.5 size-4 shrink-0" name="circle" />;
+}
+
+/** code_todo → the agent's plan: progress bar + status rows. The list is the
+ *  whole replacement list, so this card always shows the current plan. */
+export function CodeTodoView({ data }: { data: Record<string, unknown> }) {
+  const todos: TodoRow[] = (Array.isArray(data.todos) ? data.todos : [])
+    .filter(isRecord)
+    .map((t) => ({
+      content: typeof t.content === "string" ? t.content : "",
+      status: typeof t.status === "string" ? t.status : "pending",
+      priority: typeof t.priority === "string" ? t.priority : "medium",
+    }))
+    .filter((t) => t.content !== "");
+  if (todos.length === 0) return null;
+
+  const completed = todos.filter((t) => t.status === "completed").length;
+  const total = todos.length;
+  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <SectionLabel>Tasks</SectionLabel>
+        <span className="text-muted-foreground ml-auto font-mono text-[10.5px] tabular-nums">
+          {completed}/{total} · {pct}%
+        </span>
+      </div>
+      <div className="bg-muted h-1 w-full overflow-hidden rounded-full">
+        <div className="bg-primary h-full rounded-full transition-[width] duration-300" style={{ width: `${pct}%` }} />
+      </div>
+      <ul className="space-y-0.5">
+        {todos.map((todo, i) => {
+          const done = todo.status === "completed";
+          const cancelled = todo.status === "cancelled";
+          return (
+            <li
+              // biome-ignore lint/suspicious/noArrayIndexKey: a todo list has no stable id and rows are replaced wholesale
+              key={i}
+              className="hover:bg-muted/50 flex items-start gap-2 rounded-md px-1.5 py-1"
+            >
+              <TodoStatusIcon status={todo.status} />
+              <span
+                className={`min-w-0 flex-1 text-xs leading-5 ${
+                  done
+                    ? "text-muted-foreground line-through"
+                    : cancelled
+                      ? "text-muted-foreground/70 line-through"
+                      : "text-foreground"
+                }`}
+              >
+                {todo.content}
+              </span>
+              {todo.priority === "high" && !done && !cancelled && <Pill tone="down">high</Pill>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+export function renderCodeTodo(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_todo" ? <CodeTodoView data={parsed} /> : null;
+}
+
 export function renderCodeRead(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_read" ? <CodeReadView data={parsed} /> : null;
 }

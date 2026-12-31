@@ -65,6 +65,29 @@ describe("ToolCard", () => {
     expect(html).not.toContain('tv-intent"');
   });
 
+  it("echoes raw args in the body by default but hides them when showArgs is false", () => {
+    const args = '{"path":"src/app.ts","offset":10}';
+    const withArgs = render(
+      <ToolCard argsText={args} defaultOpen name="code_read">
+        <div>structured view</div>
+      </ToolCard>,
+    );
+    // The raw-args line is the body's faint truncated echo (quotes are
+    // entity-escaped in SSR markup).
+    expect(withArgs).toContain("tv-faint tv-trunc");
+    expect(withArgs).toContain("&quot;path&quot;");
+    const hidden = render(
+      <ToolCard argsText={args} defaultOpen name="code_read" showArgs={false}>
+        <div>structured view</div>
+      </ToolCard>,
+    );
+    expect(hidden).not.toContain("tv-faint tv-trunc");
+    expect(hidden).not.toContain("&quot;path&quot;");
+    // The header summary still derives the path from the same args.
+    expect(hidden).toContain("src/app.ts");
+    expect(hidden).toContain("structured view");
+  });
+
   it("derives status classes: running spins, settled ok, error tints", () => {
     expect(render(<ToolCard name="t" running />)).toContain("tv-spin");
     expect(render(<ToolCard hasResult name="t" />)).toContain("tv-status--ok");

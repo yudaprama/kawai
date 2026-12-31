@@ -739,6 +739,8 @@ pub mod media_fx_tools;
 // Jolteon call is feature-gated inside, the runtime gate answers per process.
 pub mod storyboard;
 pub mod storyboard_tools;
+pub mod ai_shorts;
+
 // The video-encoder seam: in-process `media_codec` on desktop and Android
 // (feature `media-edit`, static arm64 FFmpeg prefix on the phone), behind one
 // `encode` call shape. `video_encode` owns the frame count and motion caps.

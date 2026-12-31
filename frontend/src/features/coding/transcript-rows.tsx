@@ -128,11 +128,14 @@ export function statsRow(
  *  card in the window. */
 export const CodeToolCard = memo(function CodeToolCard({
   cardsExpanded,
+  defaultOpen,
   entry,
   onCardsExpanded,
   previewLabel,
 }: {
   cardsExpanded: CardExpansion;
+  /** Row-builder override (the latest todo card opens to show progress). */
+  defaultOpen?: boolean;
   entry: CodeToolEntry;
   onCardsExpanded: (next: CardExpansion) => void;
   previewLabel: string;
@@ -141,7 +144,7 @@ export const CodeToolCard = memo(function CodeToolCard({
   return (
     <ToolCard
       argsText={entry.args}
-      defaultOpen={entry.state === "failed"}
+      defaultOpen={defaultOpen ?? entry.state === "failed"}
       error={entry.state === "failed"}
       hasResult={entry.state !== "running"}
       intent={entry.intent}
@@ -151,6 +154,7 @@ export const CodeToolCard = memo(function CodeToolCard({
       open={cardsExpanded ?? undefined}
       partial={partialPreviewTail(pendingPreview) ?? undefined}
       running={entry.state === "running"}
+      showArgs={false}
       stub={codeToolStub(entry.tool, entry.output)}
     >
       {/* omp's presenter model while the tool runs: the call IS the
@@ -402,6 +406,17 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
   // omp's gutter labels: "host" for prompts, "agent" for assistant prose.
   const hostGutter = t("coding.gutterHost");
   const agentGutter = t("coding.gutterAgent");
+  // The newest code_todo card opens by default — its progress list is the
+  // point of the card; earlier todo snapshots stay collapsed.
+  let lastTodoId: string | null = null;
+  for (const turn of shownTurns) {
+    turn.tools.forEach((record, i) => {
+      if (record.tool === "code_todo") lastTodoId = `${turn.id}:t${i}`;
+    });
+  }
+  for (const entry of run.tools) {
+    if (entry.tool === "code_todo") lastTodoId = `live:t${entry.id}`;
+  }
   // The session browser's banner sits above the viewed turns; the rows
   // render the SELECTED source (viewed past run, else the live session).
   if (viewing != null) {
@@ -439,6 +454,7 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
           content: (
             <CodeToolCard
               cardsExpanded={cardsExpanded}
+              defaultOpen={entry.tool === "code_todo" ? entry.id === lastTodoId : undefined}
               entry={entry}
               onCardsExpanded={setCardsExpanded}
               previewLabel={t("coding.previewing")}
@@ -527,6 +543,7 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
       content: (
         <CodeToolCard
           cardsExpanded={cardsExpanded}
+          defaultOpen={entry.tool === "code_todo" ? `live:t${entry.id}` === lastTodoId : undefined}
           entry={entry}
           onCardsExpanded={setCardsExpanded}
           previewLabel={t("coding.previewing")}

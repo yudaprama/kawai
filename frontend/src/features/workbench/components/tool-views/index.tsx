@@ -135,6 +135,7 @@ import {
   renderCodeRead,
   renderCodeShell,
   renderCodeSubagent,
+  renderCodeTodo,
   renderCodeWrite,
 } from "./code-views";
 import { renderVibeKill, renderVibeList, renderVibeSend, renderVibeSpawn, renderVibeWait } from "./vibe-views";
@@ -345,6 +346,7 @@ const registry: Record<string, StepView> = {
   code_write: renderCodeWrite,
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
+  code_todo: renderCodeTodo,
   // Vibe director worker controls (flat kind-tagged envelopes)
   vibe_spawn: renderVibeSpawn,
   vibe_send: renderVibeSend,

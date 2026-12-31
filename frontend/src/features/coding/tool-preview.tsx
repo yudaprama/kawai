@@ -37,7 +37,7 @@ export function ToolCallPreview({
   const preview = deriveEditPreview(tool, args);
   if (preview == null) return null;
   return (
-    <ToolCard argsText={args} name={tool} running summary={previewLabel}>
+    <ToolCard argsText={args} name={tool} running showArgs={false} summary={previewLabel}>
       <div className="overflow-hidden rounded border border-border/60">
         {preview.lines.map((line) => (
           <PreviewLine key={line.id} text={line.text} />

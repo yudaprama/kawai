@@ -16,6 +16,8 @@ export interface ToolSummary {
   pattern?: string;
   /** Extra qualifier shown after the anchor ("summary", the glob, …). */
   note?: string;
+  /** Standalone label with no leading separator (e.g. "4 tasks"). */
+  label?: string;
 }
 
 function anchorPath(args: Record<string, unknown>): string | null {
@@ -66,6 +68,15 @@ export function summarizeToolArgs(name: string, args: unknown): ToolSummary | nu
     case "code_edit": {
       const path = anchorPath(args);
       return path == null ? null : { path };
+    }
+    case "code_todo": {
+      const todos = Array.isArray(args.todos) ? args.todos : [];
+      const active = todos.filter((t) => isRecord(t) && t.status === "in_progress").length;
+      return { label: active > 0 ? `${todos.length} tasks · ${active} active` : `${todos.length} tasks` };
+    }
+    case "web_read": {
+      const url = str(args.url);
+      return url == null ? null : { label: truncate(url, 72) };
     }
     case "code_ast_edit": {
       const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [];
