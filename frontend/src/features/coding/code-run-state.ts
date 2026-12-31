@@ -362,6 +362,25 @@ export interface CodeRunSnapshot {
   recap?: string | null;
 }
 
+/** Running → stopping: one in-flight run per page. */
+export type RunPhase = "idle" | "running" | "stopping";
+
+/** A persisted turn plus its page-local id (React key + undo target). */
+export type TurnEntry = CodeRunTurn & { id: string };
+
+export const withId = (turn: CodeRunTurn): TurnEntry => ({ ...turn, id: crypto.randomUUID() });
+
+/** One past run loaded into the transcript for read-only review. */
+export interface ViewingRun {
+  runId: string;
+  goal: string;
+}
+
+/** omp `lib/format.ts::fmtPercent` — "73%", clamped 0–100. */
+export function fmtPercent(p: number): string {
+  return `${Math.round(Math.min(100, Math.max(0, p)))}%`;
+}
+
 /** Compact token count (`71K`, `1.2K`, `842`) for the turn-stats footer. */
 export function formatTokenCount(n: number): string {
   if (n < 1000) return String(n);

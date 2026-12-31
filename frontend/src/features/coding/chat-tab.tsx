@@ -15,6 +15,7 @@ import { ComposerSuggest } from "./composer-suggest";
 import { TranscriptList, type TranscriptRow } from "@/components/transcript/transcript";
 import type { TranscriptScrollController } from "@/components/transcript/use-transcript-scroll";
 import type { ComposerAutocompleteControls } from "./use-composer-autocomplete";
+import { autosizeComposer } from "./composer-autosize";
 import { cn } from "@/lib/utils";
 
 /** One queued follow-up: the draft, its own id (React key + remove target)
@@ -23,20 +24,6 @@ export interface QueuedGoal {
   id: string;
   goal: string;
   mode?: "vibe";
-}
-
-/** omp Composer textarea metrics: line-height 20px + 8px vertical padding
- *  × 2. The height depends on the controlled value through the DOM ref. */
-const LINE_PX = 20;
-const PAD_Y = 16;
-const MAX_ROWS = 8;
-
-function autosize(el: HTMLTextAreaElement | null): void {
-  if (!el) return;
-  el.style.height = "0px";
-  const max = MAX_ROWS * LINE_PX + PAD_Y;
-  el.style.height = `${Math.max(LINE_PX + PAD_Y, Math.min(el.scrollHeight, max))}px`;
-  el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
 }
 
 export interface ChatTabProps {
@@ -96,7 +83,7 @@ export function ChatTab({
   // the dependency analyzer cannot see.
   // biome-ignore lint/correctness/useExhaustiveDependencies: ref-measured autosize
   useLayoutEffect(() => {
-    autosize(textareaRef.current);
+    autosizeComposer(textareaRef.current);
   }, [input]);
 
   return (

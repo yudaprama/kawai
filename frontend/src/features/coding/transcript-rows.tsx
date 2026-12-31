@@ -5,7 +5,7 @@
  *  order, which undo owner) stays with each page; these are the row BODIES.
  */
 
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,11 +20,23 @@ import { ToolCard } from "@/components/tool-card/tool-card";
 import { Badge } from "@/components/tool-card/primitives";
 import { cn } from "@/lib/utils";
 import type { ChangedFile } from "@/features/chat/hooks/supervisor-types";
-import { formatTokenCount, formatTurnDuration, type CodeRunChangedFile, type CodeToolEntry } from "./code-run-state";
+import {
+  codeTurnOutcome,
+  formatTokenCount,
+  formatTurnDuration,
+  type CodeRunChangedFile,
+  type CodeRunOutcome,
+  type CodeRunState,
+  type CodeToolEntry,
+  type TurnEntry,
+  type ViewingRun,
+} from "./code-run-state";
 import { codeToolStub } from "./code-tool-stub";
 import { partialPreviewTail, type CardExpansion } from "./card-controls";
 import { deriveEditPreview } from "./code-edit-preview";
 import { ToolCallPreview } from "./tool-preview";
+import { ThinkingBlock } from "@/components/transcript/thinking-block";
+import { VibeWorkerLiveCard } from "./vibe-console";
 import type { TranscriptRow } from "@/components/transcript/transcript";
 
 /** Assistant prose with the report affordance every generated answer carries. */
@@ -280,4 +292,255 @@ export function ChangedFilesRail({
       </Dialog>
     </>
   );
+}
+
+/** A page-local transcript marker row (slash-command reports, notes). */
+export interface TranscriptNote {
+  id: string;
+  node: ReactNode;
+}
+
+/** Everything the transcript folds into ordered rows — the pages supply the
+ *  state, this module owns the row layout (shared by both Coding skins). */
+export interface TranscriptRowsInput {
+  t: (key: TranslationKey, params?: TranslationParams) => string;
+  /** Viewed past run's turns, else the live session's turns. */
+  shownTurns: TurnEntry[];
+  viewing: ViewingRun | null;
+  continueRun: () => void;
+  exitView: () => void;
+  /** Memoized CodeToolEntry per persisted tool call (`<turnId>:t<i>`). */
+  persistedTools: Map<string, CodeToolEntry>;
+  cardsExpanded: CardExpansion;
+  setCardsExpanded: (expansion: CardExpansion) => void;
+  undoFile: (file: ChangedFile | CodeRunChangedFile, owner: "live" | string) => Promise<void>;
+  undoing: string | null;
+  currentGoal: string | null;
+  run: CodeRunState;
+  preview: CodeRunState["preview"];
+  outcome: CodeRunOutcome | null;
+  recap: string | null;
+  notes: TranscriptNote[];
+}
+
+/** Memoized tool ENTRY objects for the persisted turns — the memo'd
+ *  CodeToolCard re-renders only the row that actually changed. */
+export function buildPersistedTools(shownTurns: TurnEntry[]): Map<string, CodeToolEntry> {
+  const map = new Map<string, CodeToolEntry>();
+  for (const turn of shownTurns) {
+    turn.tools.forEach((record, i) => {
+      map.set(`${turn.id}:t${i}`, {
+        args: record.args,
+        elapsedMs: record.elapsedMs,
+        id: `${turn.id}:t${i}`,
+        ...(record.intent ? { intent: record.intent } : {}),
+        ok: record.ok,
+        output: record.output,
+        state: record.ok ? "completed" : "failed",
+        tool: record.tool,
+      });
+    });
+  }
+  return map;
+}
+
+/** Every surface folds into ordered rows — persisted turns first (oldest
+ *  history), then the live run. TranscriptList owns tail-follow + windowing;
+ *  this builder owns the row order: viewing banner, turn cards, the live
+ *  run's round trace, outcome/stop rows, the recap and page notes. */
+export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[] {
+  const {
+    t,
+    shownTurns,
+    viewing,
+    continueRun,
+    exitView,
+    persistedTools,
+    cardsExpanded,
+    setCardsExpanded,
+    undoFile,
+    undoing,
+    currentGoal,
+    run,
+    preview,
+    outcome,
+    recap,
+    notes,
+  } = input;
+  const out: TranscriptRow[] = [];
+  // The session browser's banner sits above the viewed turns; the rows
+  // render the SELECTED source (viewed past run, else the live session).
+  if (viewing != null) {
+    out.push({
+      content: (
+        <div className="bg-accent/10 flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs">
+          <span className="text-muted-foreground min-w-0 truncate">
+            {t("coding.viewingPast")} · <span className="font-mono">{viewing.goal}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1">
+            <Button className="h-6 px-2 text-[11px]" onClick={continueRun} size="sm" variant="ghost">
+              {t("coding.continueHere")}
+            </Button>
+            <Button className="text-muted-foreground h-6 px-2 text-[11px]" onClick={exitView} size="sm" variant="ghost">
+              {t("coding.backToLive")}
+            </Button>
+          </span>
+        </div>
+      ),
+      id: "viewing:banner",
+      kind: "marker",
+    });
+  }
+  for (const turn of shownTurns) {
+    out.push({ content: turn.goal, id: `${turn.id}:goal`, kind: "user" });
+    for (let i = 0; i < turn.tools.length; i++) {
+      const entry = persistedTools.get(`${turn.id}:t${i}`);
+      if (entry)
+        out.push({
+          content: (
+            <CodeToolCard
+              cardsExpanded={cardsExpanded}
+              entry={entry}
+              onCardsExpanded={setCardsExpanded}
+              previewLabel={t("coding.previewing")}
+            />
+          ),
+          id: entry.id,
+          kind: "tool",
+        });
+    }
+    if (turn.changedFiles.length > 0) {
+      out.push({
+        content: (
+          <ChangedFilesRail
+            files={turn.changedFiles}
+            // A viewed past run is read-only review — no Undo there.
+            onUndo={viewing == null ? (file) => void undoFile(file, turn.id) : undefined}
+            undoing={undoing}
+          />
+        ),
+        id: `${turn.id}:files`,
+        kind: "custom",
+      });
+    }
+    if (turn.answer)
+      out.push({ content: <AnswerWithReport text={turn.answer} />, id: `${turn.id}:answer`, kind: "assistant" });
+    if (turn.thinking) {
+      out.push({
+        content: <ThinkingBlock text={turn.thinking} />,
+        id: `${turn.id}:thinking`,
+        kind: "assistant",
+      });
+    }
+    const turnOutcome = codeTurnOutcome(turn);
+    if (turnOutcome.kind === "failed") {
+      out.push(stopRow(`${turn.id}:outcome`, "err", t("coding.failed"), turnOutcome.message));
+    } else if (turnOutcome.kind === "limit") {
+      out.push(
+        stopRow(
+          `${turn.id}:outcome`,
+          "warn",
+          turnOutcome.reason === "rounds"
+            ? t("coding.limitRounds", { rounds: turnOutcome.rounds })
+            : t("coding.limitTime"),
+        ),
+      );
+    }
+    const stats = statsRow(`${turn.id}:stats`, turn.elapsedMs ?? 0, turn.inputTokens ?? 0, turn.outputTokens ?? 0, t);
+    if (stats) out.push(stats);
+  }
+
+  if (currentGoal) out.push({ content: currentGoal, id: "live:goal", kind: "user" });
+  // Reasoning preview ABOVE what it produced (omp interleave); survives the
+  // round's tool calls, cleared when the next round opens.
+  if (run.thinking) {
+    out.push({
+      content: <ThinkingBlock text={run.thinking} />,
+      id: "live:thinking",
+      kind: "assistant",
+    });
+  }
+  // Live Vibe worker trace (omp's inset worker card): a mini console per
+  // worker — prose tail, current tool, reasoning — replacing dead air while
+  // the worker runs its full loop before the director's toolResult lands.
+  for (const [worker, trace] of Object.entries(run.vibeProgress)) {
+    out.push({
+      content: <VibeWorkerLiveCard key={worker} name={worker} trace={trace} />,
+      id: `live:vibe:${worker}`,
+      kind: "tool",
+    });
+  }
+  for (const entry of run.tools) {
+    out.push({
+      content: (
+        <CodeToolCard
+          cardsExpanded={cardsExpanded}
+          entry={entry}
+          onCardsExpanded={setCardsExpanded}
+          previewLabel={t("coding.previewing")}
+        />
+      ),
+      id: `live:t${entry.id}`,
+      kind: "tool",
+    });
+  }
+  if (run.streamText)
+    out.push({ content: <AnswerWithReport text={run.streamText} />, id: "live:prose", kind: "assistant" });
+  // The streaming call preview (omp parity): a completed fence parsed while
+  // the model was still typing — the pending edit, before dispatch. Cleared
+  // by the real toolCall, so the running card takes over 1:1.
+  if (preview) {
+    out.push({
+      content: <ToolCallPreview args={preview.args} previewLabel={t("coding.previewing")} tool={preview.tool} />,
+      id: "live:preview",
+      kind: "tool",
+    });
+  }
+  if (run.changedFiles.length > 0) {
+    out.push({
+      content: (
+        <ChangedFilesRail files={run.changedFiles} onUndo={(file) => void undoFile(file, "live")} undoing={undoing} />
+      ),
+      id: "live:files",
+      kind: "custom",
+    });
+  }
+  if (run.answer) out.push({ content: <AnswerWithReport text={run.answer} />, id: "live:answer", kind: "assistant" });
+  if (run.compactions > 0) {
+    out.push({
+      content: <div className="tr-divider">{t("coding.compacted", { count: run.compactions })}</div>,
+      id: "live:compacted",
+      kind: "marker",
+    });
+  }
+  if (outcome?.kind === "failed") {
+    out.push(stopRow("live:outcome", "err", t("coding.failed"), outcome.message));
+  } else if (outcome?.kind === "limit") {
+    out.push(
+      stopRow(
+        "live:outcome",
+        "warn",
+        outcome.reason === "rounds" ? t("coding.limitRounds", { rounds: outcome.rounds }) : t("coding.limitTime"),
+      ),
+    );
+  } else if (outcome?.kind === "stopped") {
+    out.push(stopRow("live:outcome", "warn", t("coding.stopped")));
+  }
+  if (run.summary) {
+    const stats = statsRow("live:stats", run.summary.elapsedMs, run.summary.inputTokens, run.summary.outputTokens, t);
+    if (stats) out.push(stats);
+  }
+  if (recap) {
+    out.push({
+      content: (
+        <div className="tr-recap">
+          <span className="tr-recap-mark">※</span> <span className="tr-recap-label">{t("coding.recap")}:</span> {recap}
+        </div>
+      ),
+      id: "recap",
+      kind: "marker",
+    });
+  }
+  for (const note of notes) out.push({ content: note.node, id: note.id, kind: "marker" });
+  return out;
 }
