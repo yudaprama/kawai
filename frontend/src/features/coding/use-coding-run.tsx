@@ -684,7 +684,7 @@ export function useCodingRun(options: CodingRunOptions) {
   }, []);
 
   /** omp `shouldSubmitOnEnter` (plus the autocomplete hook's first claim).
-   *  `submit` is the page's — the vibe routing differs per skin. */
+   *  `submit` is the page's — it owns the Chat/Vibe routing. */
   const onComposerKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>, submit: () => void) => {
       if (ac.handleKeyDown(e)) return;

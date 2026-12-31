@@ -1,4 +1,4 @@
-/** Shared transcript row content for the Coding pages — the tool card, the
+/** Transcript row content for the Coding page — the tool card, the
  *  changed-file review rail, the markdown answer rows and the marker builders
  *  (stats footer, stop chip). Row assembly (which rows, which order, which
  *  undo owner) stays with each page; these are the row BODIES.

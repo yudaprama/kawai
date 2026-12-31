@@ -153,30 +153,30 @@ export function CodingPage({ active }: { active: boolean }) {
    *  worker in the workspace scope and drops their persisted rows — entering
    *  again starts fresh workers. */
   const toggleVibe = useCallback(() => {
-    setVibe((cur) => {
-      const next = !cur;
-      if (next) {
-        pushNote(<span className="tr-recap">{t("coding.noteVibeOn")}</span>);
-      } else {
-        pushNote(<span className="tr-recap">{t("coding.noteVibeOffPending")}</span>);
-        void (async () => {
-          try {
-            const res = await call<{ killed: number }>("vibe_kill_all");
-            const killed = res?.killed ?? 0;
-            pushNote(
-              <span className="tr-recap">
-                {killed > 0 ? t("coding.noteVibeOff", { count: killed }) : t("coding.noteVibeOffNone")}
-              </span>,
-            );
-          } catch (err) {
-            pushNote(<span className="tr-recap text-destructive">{errText(err)}</span>);
-          }
-          void refreshRoster();
-        })();
-      }
-      return next;
-    });
-  }, [pushNote, refreshRoster, t]);
+    // Side effects outside the updater: React StrictMode invokes updaters
+    // twice in dev, which would otherwise double-kill workers and notes.
+    const next = !vibe;
+    setVibe(next);
+    if (next) {
+      pushNote(<span className="tr-recap">{t("coding.noteVibeOn")}</span>);
+    } else {
+      pushNote(<span className="tr-recap">{t("coding.noteVibeOffPending")}</span>);
+      void (async () => {
+        try {
+          const res = await call<{ killed: number }>("vibe_kill_all");
+          const killed = res?.killed ?? 0;
+          pushNote(
+            <span className="tr-recap">
+              {killed > 0 ? t("coding.noteVibeOff", { count: killed }) : t("coding.noteVibeOffNone")}
+            </span>,
+          );
+        } catch (err) {
+          pushNote(<span className="tr-recap text-destructive">{errText(err)}</span>);
+        }
+        void refreshRoster();
+      })();
+    }
+  }, [vibe, pushNote, refreshRoster, t]);
   bareVibeRef.current = toggleVibe;
 
   const openHistory = useCallback(() => {
@@ -256,6 +256,13 @@ export function CodingPage({ active }: { active: boolean }) {
   const onComposerSubmit = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
       onComposerKeyDown(e, submit);
+      // WebKit dispatches the confirming Enter AFTER compositionend with
+      // nativeEvent.isComposing=false. Our IME guard still holds for a tick;
+      // swallow that key so PromptInputTextarea's implicit form submit can't
+      // send an IME confirmation as a prompt.
+      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.defaultPrevented) {
+        e.preventDefault();
+      }
     },
     [onComposerKeyDown, submit],
   );
@@ -517,7 +524,7 @@ export function CodingPage({ active }: { active: boolean }) {
                   <p className="text-muted-foreground text-sm">{t("coding.noWorkspaceHint")}</p>
                   <Button onClick={() => setWsMenuOpen(true)} size="sm">
                     <Icon className="size-3.5" name="folder-open" />
-                    {t("coding.pickFolder")}
+                    {t("coding.pickWorkspace")}
                   </Button>
                 </div>
               </div>
@@ -584,36 +591,6 @@ export function CodingPage({ active }: { active: boolean }) {
                       })}
                     </ul>
                   )}
-                </div>
-              )}
-              {settingsOpen && (
-                <div className="bg-background flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border p-2 text-xs shadow-sm">
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      checked={settings.recap}
-                      className="accent-primary size-3.5"
-                      onChange={(e) => update({ recap: e.target.checked })}
-                      type="checkbox"
-                    />
-                    {t("coding.recapEnabled")}
-                  </label>
-                  <span className={cn("flex items-center gap-1.5", !settings.recap && "opacity-50")}>
-                    {t("coding.recapIdleSeconds")}
-                    <Input
-                      aria-label={t("coding.recapIdleSeconds")}
-                      className="h-6 w-16 text-xs"
-                      defaultValue={settings.recapIdleSeconds}
-                      disabled={!settings.recap}
-                      key={settings.recapIdleSeconds}
-                      max={RECAP_IDLE_MAX_SECONDS}
-                      min={RECAP_IDLE_MIN_SECONDS}
-                      onBlur={(e) => update({ recapIdleSeconds: Number(e.target.value) })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                      }}
-                      type="number"
-                    />
-                  </span>
                 </div>
               )}
               <VibeOnboarding workspacePath={ws.workspacePath} />
