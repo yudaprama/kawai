@@ -30,8 +30,8 @@ function pillClass(active: boolean): string {
  * so assistive tech can never be told two modes are current.
  *
  * Labels render at `lg+` only — below that the pills collapse to icons
- * (accessible name + tooltip stay), so the six-pill track always fits between
- * the brand and the account cluster and the bar never scrolls.
+ * (accessible name + tooltip stay), so the mode track fits between the brand
+ * and the account cluster.
  * `lg` not `md` because the labeled track is wide: at the old `md`
  * cutoff the leftover space was exactly the track width, and Inter's metrics
  * (wider than the measured fallback font) tipped it into overflow. At `lg`
@@ -42,6 +42,7 @@ function pillClass(active: boolean): string {
 export function ModePills({
   active,
   codingAvailable,
+  editorAvailable,
   onSelect,
 }: {
   active: AppMode | null;
@@ -49,6 +50,7 @@ export function ModePills({
    *  true`) — release builds without the `code` feature must not light the
    *  Coding pill over a dead surface. */
   codingAvailable: boolean;
+  editorAvailable?: boolean;
   onSelect: (mode: AppMode) => void;
 }) {
   const { t } = useI18n();
@@ -64,7 +66,7 @@ export function ModePills({
           gap-2 above reclaims the rest of the sub-lg width budget. */}
       <nav aria-label={t("modeBar.modes")} className="overflow-x-auto py-2 pr-1.5" ref={ref}>
         <div className={TRACK}>
-          {visibleAppModes(codingAvailable).map((mode) => {
+          {visibleAppModes(codingAvailable, undefined, editorAvailable).map((mode) => {
             const label = t(MODE_LABEL[mode]);
             return mode === active ? (
               <span aria-current="page" className={cn(pillClass(true), "pointer-events-none")} key={mode}>
@@ -97,7 +99,7 @@ export function ModePills({
 }
 
 /**
- * The app's global top bar — brand, the six modes, and the account cluster
+ * The app's global top bar — brand, the available modes, and the account cluster
  * (Saldo chip + avatar dropdown carrying assets, theme, language, sign-out).
  *
  * Modes replace the per-page lane tabs that used to sit inside every generator
@@ -109,6 +111,7 @@ export function ModeBar({
   assetView = null,
   codegraphAvailable = false,
   codingAvailable,
+  editorAvailable,
   onLogout,
   onSelect,
   onSelectAsset,
@@ -124,6 +127,7 @@ export function ModeBar({
   /** The backend catalog carries an enabled coder agent — gates the Coding
    *  pill (release builds without the `code` feature hide it). */
   codingAvailable: boolean;
+  editorAvailable?: boolean;
   onLogout: () => void;
   onSelect: (mode: AppMode) => void;
   onSelectAsset: (id: AssetViewId) => void;
@@ -136,7 +140,12 @@ export function ModeBar({
         <LogoMark className="text-brand size-5" />
         <span className="hidden sm:inline">kawai</span>
       </span>
-      <ModePills active={active} codingAvailable={codingAvailable} onSelect={onSelect} />
+      <ModePills
+        active={active}
+        codingAvailable={codingAvailable}
+        editorAvailable={editorAvailable}
+        onSelect={onSelect}
+      />
       <ProfileControls
         assetView={assetView}
         codegraphAvailable={codegraphAvailable}

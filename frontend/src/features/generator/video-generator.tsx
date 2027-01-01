@@ -58,7 +58,6 @@ import {
 } from "./generator-shell";
 import { EcoFormLead, ModelChoiceChips, ResultsGrid, ResultsPaneHeader, useGeneratorResultsPane } from "./shared";
 import { CaptionsSection } from "./captions-generator";
-import { TimelineSection } from "./compose-generator";
 import { EditSection } from "./edit-generator";
 import { VoiceoverSection } from "./voiceover-generator";
 import { AiShortsStudio } from "./ai-shorts-studio";
@@ -666,8 +665,6 @@ export function VideoGenerator() {
 
   const form = (
     <div className="flex flex-col gap-3 p-3 max-lg:px-0">
-      {/* Local timeline NLE over Library clips (the concat compositor lane). */}
-      <TimelineSection />
       {/* Local trim/join over Library clips (the in-process FFmpeg lane). */}
       <EditSection />
       {/* Local captions over Library audio/video (the on-device Omni lane). */}

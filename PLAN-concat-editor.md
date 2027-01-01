@@ -22,17 +22,18 @@ di-vendor: glue session/document/preview-nya ditulis ulang di seam
 `media-compose` (referensi baca-saja di
 `concat/src/crates/concat-host/src/media.rs`).
 
-**Keputusan yang menunggu user (gerbang fase):** apakah targetnya
-*editor penuh* (timeline + preview GPU) atau *kemampuan edit lanjutan* di
-lane Generator (trim/split/merge, captions, voice isolation, title). Plan ini
-menyusun fase sehingga jalur incremental lebih dulu dan preview GPU terakhir.
+**Keputusan scope:** targetnya editor penuh (timeline + preview GPU) plus
+kemampuan edit lanjutan. Timeline NLE berada di mode **Editor** tingkat atas
+pada aplikasi desktop, terpisah dari lane Video Generator; kemampuan edit
+sederhana lain tetap tersedia di lane Generator yang sesuai.
 
 **Status (2026-12-28):** Fase 1–5 ✅ terpasang — jalur incremental sudah hidup
 (`media_edit`, `media_caption`, `media_cutout`/`media_enhance`/`media_isolate`,
 `media_title`, `media_voiceover`, `media_chroma_key`, `media_denoise`) dan NLE
 penuh (vendor sepuluh crate compile-green, seam `crates/engines/media-compose`,
-lane `src-tauri/src/logic/media_compose.rs` dengan op + streaming render, panel
-React `compose-generator.tsx`, editor efek `compose-effects.tsx` atas 158 paket
+lane `src-tauri/src/logic/media_compose.rs` dengan op + streaming render,
+mode Editor desktop tingkat atas (`compose-generator.tsx`), editor efek
+`compose-effects.tsx` atas 158 paket
 `concat-effects` — rantai visual, transisi cut-in, filter audio + knob majemuk;
 bukti end-to-end `media_compose_smoke`, `media_edit_smoke`, `media_fx_smoke`,
 `frame_source_smoke`). Satu registry `FrameSource` (`logic/frame_source.rs`)

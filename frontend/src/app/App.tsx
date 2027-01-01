@@ -26,6 +26,7 @@ import { CredentialsPage } from "@/features/credentials/credentials-page";
 import { OPEN_TOPUP_EVENT } from "@/features/topup/open-topup";
 import { TopupPage } from "@/features/topup/topup-page";
 import { GeneratorPage } from "@/features/generator/generator-page";
+import { TimelineSection } from "@/features/generator/compose-generator";
 import { CodingMode } from "@/features/coding/coding-entry";
 import { ModeBar } from "@/app/mode-bar";
 import { type AppMode, isMediaMode } from "@/app/modes";
@@ -63,6 +64,7 @@ export default function App() {
   // carries `builtin.coder` as an unavailable placeholder (`tools: false`),
   // and the Coding pill/pane stay hidden instead of opening a dead surface.
   const codingAvailable = agents.some((a) => a.id === "builtin.coder" && a.tools);
+  const editorAvailable = platform.target === "desktop";
   // Workbench publishes its selectSession here (App owns the dialog; the
   // workbench keeps its own session state separate from the chat hook).
   const workbenchSelectRef = useRef<((id: number) => void) | null>(null);
@@ -171,6 +173,7 @@ export default function App() {
    *  landing on a dead surface. */
   const selectMode = (next: AppMode) => {
     if (next === "coding" && !codingAvailable) return;
+    if (next === "editor" && !editorAvailable) return;
     setMode(next);
     setView(null);
   };
@@ -343,14 +346,16 @@ export default function App() {
 
   // Which pane owns the center. The workbench keeps its mount in every case
   // (see the center-pane block below) — this only decides what is VISIBLE.
-  const centerPane: "asset" | "coding" | "media" | "workbench" =
+  const centerPane: "asset" | "coding" | "media" | "editor" | "workbench" =
     assetWorkspace != null
       ? "asset"
-      : isMediaMode(mode)
-        ? "media"
-        : mode === "coding" && codingAvailable
-          ? "coding"
-          : "workbench";
+      : mode === "editor" && editorAvailable
+        ? "editor"
+        : isMediaMode(mode)
+          ? "media"
+          : mode === "coding" && codingAvailable
+            ? "coding"
+            : "workbench";
 
   return (
     <div className="bg-background text-foreground safe-t safe-b safe-x flex h-dvh w-full flex-col overflow-clip">
@@ -359,6 +364,7 @@ export default function App() {
         assetView={view}
         codegraphAvailable={codegraphAvailable}
         codingAvailable={codingAvailable}
+        editorAvailable={editorAvailable}
         onLogout={() => void chat.logout()}
         onSelect={selectMode}
         onSelectAsset={(id) => {
@@ -398,7 +404,11 @@ export default function App() {
         <div className={centerPane === "coding" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
           <CodingMode active={centerPane === "coding"} />
         </div>
-        {centerPane === "asset" ? (
+        {centerPane === "editor" ? (
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 lg:p-4">
+            <TimelineSection standalone />
+          </div>
+        ) : centerPane === "asset" ? (
           <AssetChromeContext.Provider value={assetChrome}>{assetWorkspace}</AssetChromeContext.Provider>
         ) : centerPane === "media" && isMediaMode(mode) ? (
           // Lanes come and go with the bar, so the shell re-mounts per lane —

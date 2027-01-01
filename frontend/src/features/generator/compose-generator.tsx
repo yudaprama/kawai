@@ -1,4 +1,4 @@
-//! The video lane's local timeline section: the `media_compose` ops as a
+//! The dedicated desktop editor surface: the `media_compose` ops as a
 //! mini-NLE. A project is the concat-doc document text this component owns
 //! (the seam is stateless — every op takes the text and answers new text plus
 //! an inspection), so the whole editor state is one string plus its projection.
@@ -19,7 +19,7 @@
 //! inspection stays the single source of truth.
 //!
 //! Desktop only: the backend's `supported()` refuses web and mobile, and the
-//! section hides itself where the lane cannot run.
+//! surface hides itself where the editor cannot run.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -241,31 +241,44 @@ function SectionShell({
   info,
   onOpenChange,
   open,
+  standalone = false,
   t,
 }: {
   children?: React.ReactNode;
   info: { width: number; height: number; fps: number } | null;
   onOpenChange: (next: boolean) => void;
   open: boolean;
+  standalone?: boolean;
   t: (key: "composeGenerator.title") => string;
 }) {
+  const heading = (
+    <div
+      className={`flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[0.8125rem] font-medium ${standalone ? "text-base" : ""}`}
+    >
+      <span className="flex items-center gap-2">
+        <Icon name="clapperboard" className="size-4" />
+        {t("composeGenerator.title")}
+        {info && (
+          <span className="text-muted-foreground text-[0.625rem] font-normal">
+            {info.width}×{info.height} · {Math.round(info.fps)}fps
+          </span>
+        )}
+      </span>
+      {!standalone && <Icon name={open ? "chevron-up" : "chevron-down"} className="size-4 opacity-60" />}
+    </div>
+  );
+  if (standalone)
+    return (
+      <section className="flex flex-col gap-3">
+        {heading}
+        {children}
+      </section>
+    );
   return (
     <Collapsible onOpenChange={onOpenChange} open={open}>
       <CollapsibleTrigger asChild>
-        <button
-          className="flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[0.8125rem] font-medium"
-          type="button"
-        >
-          <span className="flex items-center gap-2">
-            <Icon name="clapperboard" className="size-4" />
-            {t("composeGenerator.title")}
-            {info && (
-              <span className="text-muted-foreground text-[0.625rem] font-normal">
-                {info.width}×{info.height} · {Math.round(info.fps)}fps
-              </span>
-            )}
-          </span>
-          <Icon name={open ? "chevron-up" : "chevron-down"} className="size-4 opacity-60" />
+        <button className="w-full text-left" type="button">
+          {heading}
         </button>
       </CollapsibleTrigger>
       {children}
@@ -277,15 +290,15 @@ function SectionShell({
  * The timeline editor. Rendered inside the video lane's form column; hides
  * itself on every non-desktop host (the backend refuses those too).
  */
-export function TimelineSection() {
+export function TimelineSection({ standalone = false }: { standalone?: boolean } = {}) {
   if (platform.target !== "desktop") return null;
-  return <TimelineEditor />;
+  return <TimelineEditor standalone={standalone} />;
 }
 
-function TimelineEditor() {
+function TimelineEditor({ standalone }: { standalone: boolean }) {
   const { t } = useI18n();
   const { files, loaded: mediaLoaded, unavailable: mediaUnavailable } = useKnowledgeFiles(true);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(standalone);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [projectDialog, setProjectDialog] = useState(false);
   const [exportDialog, setExportDialog] = useState(false);
@@ -1083,6 +1096,7 @@ function TimelineEditor() {
     (clip.kind === "media" && clip.media != null && info?.media.find((m) => m.id === clip.media)?.kind !== "audio");
 
   const showTransform = selectedClip != null && isPicturable(selectedClip);
+  const Content: React.ElementType = standalone ? "div" : CollapsibleContent;
 
   /** The clip's keyframes as strip markers: one per moment, first field
    *  named. Empty when the placement is constant. */
@@ -1101,9 +1115,10 @@ function TimelineEditor() {
       info={info ? { width: info.width, height: info.height, fps: info.fps } : null}
       onOpenChange={setOpen}
       open={open}
+      standalone={standalone}
       t={t}
     >
-      <CollapsibleContent className="flex flex-col gap-3 pt-3">
+      <Content className="flex flex-col gap-3 pt-3">
         <p className="text-muted-foreground text-xs">{t("composeGenerator.hint")}</p>
         {supported === false && <p className="text-muted-foreground text-xs">{t("composeGenerator.unsupported")}</p>}
 
@@ -2095,7 +2110,7 @@ function TimelineEditor() {
         )}
 
         {error && <p className="text-destructive text-xs">{error}</p>}
-      </CollapsibleContent>
+      </Content>
     </SectionShell>
   );
 }

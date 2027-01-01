@@ -968,7 +968,8 @@ const CodeComponent = ({
               </div>
             </div>
           ) : null}
-          <div className={cn("rounded-md border border-border bg-background")}>
+          {/* kawai: no inner border — the mermaid block already has an outer frame. */}
+          <div className={cn("rounded-md bg-background")}>
             <Mermaid
               chart={code}
               config={mermaidContext?.config}

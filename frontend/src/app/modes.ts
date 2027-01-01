@@ -5,12 +5,12 @@ import { platform } from "@/platform";
  * The app's top-level surfaces — the `ModeBar` row every screen carries.
  *
  * One axis, not two: `text` IS the Workbench (goal composer + deliverable),
- * `coding` is the vibe-coding page (workspace picker + agent chat), and the
- * other five are the media generation lanes. Assets (Wiki, Wallet, Top Up,
+ *  `coding` is the vibe-coding page (workspace picker + agent chat), the media
+ *  modes are generation lanes, and `editor` is the desktop timeline. Assets (Wiki, Wallet, Top Up,
  * Connections…) are a separate, deeper layer reached from the account
  * cluster — they are deliberately NOT modes.
  */
-export const APP_MODES = ["text", "coding", "image", "video", "animation", "audio", "model3d"] as const;
+export const APP_MODES = ["text", "coding", "image", "video", "editor", "animation", "audio", "model3d"] as const;
 export type AppMode = (typeof APP_MODES)[number];
 
 /** The animation lane renders with a local Python runtime, which only the
@@ -26,14 +26,20 @@ export const animationAvailable = (): boolean => platform.target === "desktop";
 export const visibleAppModes = (
   codingAvailable: boolean,
   animationsAvailable: boolean = animationAvailable(),
+  editorAvailable: boolean = platform.target === "desktop",
 ): readonly AppMode[] =>
-  APP_MODES.filter((mode) => (mode !== "coding" || codingAvailable) && (mode !== "animation" || animationsAvailable));
+  APP_MODES.filter(
+    (mode) =>
+      (mode !== "coding" || codingAvailable) &&
+      (mode !== "animation" || animationsAvailable) &&
+      (mode !== "editor" || editorAvailable),
+  );
 
 /** The five generation lanes — `AppMode` minus the Workbench and Coding. */
 export const MEDIA_MODES = ["image", "video", "animation", "audio", "model3d"] as const;
 export type MediaMode = (typeof MEDIA_MODES)[number];
 
-export const isMediaMode = (mode: AppMode): mode is MediaMode => mode !== "text" && mode !== "coding";
+export const isMediaMode = (mode: AppMode): mode is MediaMode => (MEDIA_MODES as readonly string[]).includes(mode);
 
 /** Lucide icon per mode. */
 export const MODE_ICON: Record<AppMode, string> = {
@@ -41,6 +47,7 @@ export const MODE_ICON: Record<AppMode, string> = {
   coding: "code",
   image: "image",
   video: "video",
+  editor: "film",
   animation: "clapperboard",
   audio: "music",
   model3d: "box",
@@ -57,6 +64,7 @@ export const MODE_LABEL: Record<AppMode, TranslationKey> = {
   coding: "modeBar.coding",
   image: "modeBar.image",
   video: "modeBar.video",
+  editor: "modeBar.editor",
   animation: "modeBar.animation",
   audio: "modeBar.audio",
   model3d: "modeBar.model3d",

@@ -294,3 +294,75 @@ pub async fn codegraph_init(
         Err(CodegraphError::FeatureDisabled)
     }
 }
+
+// ---- Coding-agent wrapper (workspace-pinned) -------------------------------
+//
+// The shared `codegraph` AgentTool lets the model pass any `project_path` and
+// otherwise falls back to the process CWD — wrong for the Coding agent, whose
+// workspace is user-picked and may differ from the app's CWD. This wrapper
+// pins every explore call to that workspace root and returns the SAME sidecar
+// output, so the frontend's `CodeGraphView` renders it unchanged.
+
+#[cfg(feature = "codegraph")]
+pub mod coding_tool {
+    use kawai_tools::{AgentTool, ToolError};
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+
+    #[derive(Debug, Deserialize)]
+    pub struct CodingCodegraphArgs {
+        /// Natural-language question or bag of symbol/file names.
+        pub query: String,
+    }
+
+    /// `codegraph_explore` pinned to the Coding workspace root.
+    pub struct CodingCodegraphTool {
+        root: String,
+    }
+
+    impl CodingCodegraphTool {
+        pub fn new(root: impl Into<String>) -> Self {
+            Self { root: root.into() }
+        }
+    }
+
+    impl AgentTool for CodingCodegraphTool {
+        const NAME: &'static str = "codegraph_explore";
+        type Args = CodingCodegraphArgs;
+        type Output = String;
+        type Error = ToolError;
+
+        fn description(&self) -> String {
+            "Answer almost any code question in the OPEN WORKSPACE in one call — how does X \
+             work, how does X reach Y, or survey an area — returning relevant symbols' verbatim \
+             source grouped by file, plus call paths (including dynamic-dispatch hops grep \
+             can't follow) and blast radius. Name a file or symbol to read its source. Treat \
+             returned source as already Read — do not re-Read it. Uses the workspace's \
+             `.codegraph` index; if missing, the result explains how to index."
+                .to_owned()
+        }
+
+        fn parameters(&self) -> Value {
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Symbol names, file path, or natural-language question spanning the flow."
+                    }
+                },
+                "required": ["query"]
+            })
+        }
+
+        async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+            let query = args.query.trim().to_owned();
+            if query.is_empty() {
+                return Err(ToolError("query must be non-empty".to_owned()));
+            }
+            ::codegraph::explore_with_cache(query, Some(self.root.clone()))
+                .await
+                .map_err(ToolError)
+        }
+    }
+}

@@ -899,6 +899,17 @@ pub(crate) fn with_web_tools(mut set: ToolSet, user_id: &str) -> ToolSet {
     set
 }
 
+/// Compose the workspace-pinned `codegraph_explore` semantic search tool when
+/// the opt-in `codegraph` feature is compiled. The sidecar itself reports
+/// "not indexed" guidance for workspaces without a `.codegraph/` index.
+#[cfg(feature = "codegraph")]
+pub(crate) fn with_codegraph(mut set: ToolSet, workspace_root: &str) -> ToolSet {
+    set.add_tool(crate::logic::codegraph::coding_tool::CodingCodegraphTool::new(
+        workspace_root.to_string(),
+    ));
+    set
+}
+
 /// Lift the optional `intent` label out of a call's args before dispatch:
 /// tools see only their schema fields and persisted args stay clean. Bounded
 /// so a runaway string never bloats an event or a stored turn.
@@ -1761,6 +1772,10 @@ async fn run_stream_inner(
     if !vibe {
         toolset = with_web_tools(toolset, user_id);
         toolset.add_tool(crate::logic::code_ask::CodeAskTool::new(tx.clone()));
+        #[cfg(feature = "codegraph")]
+        {
+            toolset = with_codegraph(toolset, &root);
+        }
     }
     let system = if vibe {
         super::code_vibe::director_system(Path::new(&root), toolset.get_tool_definitions(), context_budget)

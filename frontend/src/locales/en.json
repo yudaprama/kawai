@@ -366,6 +366,7 @@
     "coding": "Coding",
     "image": "Image",
     "video": "Video",
+    "editor": "Editor",
     "audio": "Audio",
     "model3d": "3D Model",
     "animation": "Animation"

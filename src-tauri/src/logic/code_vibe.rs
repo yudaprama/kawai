@@ -350,10 +350,14 @@ async fn run_worker_turn(
 	history: &str,
 ) -> WorkerRun {
 	let started = std::time::Instant::now();
-	let tools = crate::logic::code_run::with_web_tools(
+	let mut tools = crate::logic::code_run::with_web_tools(
 		code_tools::code_toolset(ctx.workspace.clone()),
 		&ctx.user_id,
 	);
+	#[cfg(feature = "codegraph")]
+	{
+		tools = crate::logic::code_run::with_codegraph(tools, &ctx.root.display().to_string());
+	}
 	let mut limits = ctx.limits;
 	if tier == "fast" {
 		limits.max_rounds = limits.max_rounds.min(FAST_MAX_ROUNDS);
@@ -484,6 +488,10 @@ pub(crate) fn build_director_toolset(ctx: Arc<VibeContext>) -> ToolSet {
 	let mut set = code_tools::code_read_toolset(ctx.workspace.clone());
 	// Read-only research pair for the director (docs, error lookups).
 	set = crate::logic::code_run::with_web_tools(set, &ctx.user_id);
+	#[cfg(feature = "codegraph")]
+	{
+		set = crate::logic::code_run::with_codegraph(set, &ctx.root.display().to_string());
+	}
 	set.add_tool(VibeSpawnTool(Arc::clone(&ctx)));
 	set.add_tool(VibeSendTool(Arc::clone(&ctx)));
 	set.add_tool(VibeWaitTool(Arc::clone(&ctx)));

@@ -537,10 +537,11 @@ export function CodingPage({ active }: { active: boolean }) {
         </div>
       </header>
 
-      {/* Inset panel: the transcript column + docked composer, framed on the
-       * page background (omp's chat layout, kawai's design system). */}
+      {/* Inset panel: the transcript column + docked composer on the card
+       * surface (omp's chat layout, kawai's design system); no outer border
+       * so the composer's border is the only frame around the input. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 pt-0">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-sm">
           <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
             {!hasWorkspace ? (
               <div className="flex flex-1 items-center justify-center p-6">

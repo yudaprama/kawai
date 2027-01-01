@@ -12,13 +12,20 @@ import { visibleAppModes } from "./modes";
  * renders inert, so a click on it can never re-enter the mode it is already in.
  */
 
-const bar = (active: Parameters<typeof ModePills>[0]["active"], codingAvailable = true) =>
-  renderToStaticMarkup(<ModePills active={active} codingAvailable={codingAvailable} onSelect={() => {}} />);
+const bar = (active: Parameters<typeof ModePills>[0]["active"], codingAvailable = true, editorAvailable = true) =>
+  renderToStaticMarkup(
+    <ModePills
+      active={active}
+      codingAvailable={codingAvailable}
+      editorAvailable={editorAvailable}
+      onSelect={() => {}}
+    />,
+  );
 
 describe("ModePills", () => {
-  it("names all six modes so none can go missing from the switcher", () => {
+  it("names the app modes so none can go missing from the switcher", () => {
     const html = bar("text");
-    for (const label of ["Text", "Coding", "Image", "Video", "Audio", "3D Model"]) {
+    for (const label of ["Text", "Coding", "Image", "Video", "Editor", "Audio", "3D Model"]) {
       expect(html).toContain(`>${label}</span>`);
     }
   });
@@ -29,8 +36,8 @@ describe("ModePills", () => {
     const html = bar("text", false);
     expect(html).not.toContain(">Coding</span>");
     expect(html).not.toContain('aria-label="Coding"');
-    // The other five modes stay.
-    for (const label of ["Text", "Image", "Video", "Audio", "3D Model"]) {
+    // The other modes, including the desktop-only Editor, stay when available.
+    for (const label of ["Text", "Image", "Video", "Editor", "Audio", "3D Model"]) {
       expect(html).toContain(`>${label}</span>`);
     }
   });
@@ -64,10 +71,18 @@ describe("ModePills", () => {
     // default argument is the live platform check, so jsdom (target "web")
     // must drop the pill with no second argument.
     expect(visibleAppModes(true, true)).toContain("animation");
+    expect(visibleAppModes(true, true, true)).toContain("editor");
+    expect(visibleAppModes(true, true, false)).not.toContain("editor");
     expect(visibleAppModes(true, false)).not.toContain("animation");
     expect(visibleAppModes(true)).not.toContain("animation");
     // Gating one lane never hides another.
-    expect(visibleAppModes(false, false)).toEqual(["text", "image", "video", "audio", "model3d"]);
+    expect(visibleAppModes(false, false, false)).toEqual(["text", "image", "video", "audio", "model3d"]);
+  });
+
+  it("keeps the desktop-only Editor out of the rendered web bar", () => {
+    const html = bar("text", true, false);
+    expect(html).not.toContain(">Editor</span>");
+    expect(html).not.toContain('aria-label="Editor"');
   });
 
   it("keeps Animation out of the rendered web bar", () => {

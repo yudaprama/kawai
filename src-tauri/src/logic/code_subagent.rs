@@ -114,7 +114,17 @@ impl<M: CodeModel + 'static> AgentTool for SubagentTool<M> {
 		// The child loop: same tools, fresh edit store, no subagent of its own.
 		let outcome = {
 			let workspace = CodeWorkspace::new(merged.clone()).map_err(|e| SubagentError(e))?;
-			let nested = crate::logic::code_run::with_web_tools(code_tools::code_toolset(workspace), &self.user_id);
+			let mut nested =
+				crate::logic::code_run::with_web_tools(code_tools::code_toolset(workspace), &self.user_id);
+			// Semantic code search reads the REAL parent workspace — the
+			// isolated clone has no `.codegraph` index.
+			#[cfg(feature = "codegraph")]
+			{
+				nested = crate::logic::code_run::with_codegraph(
+					nested,
+					&self.workspace_root.display().to_string(),
+				);
+			}
 			let system = render_system(&merged, nested.get_tool_definitions(), self.context);
 			// Nobody consumes the child's events: every send in the loop is
 			// best-effort (`let _ =`), so a dropped receiver discards them.
