@@ -144,6 +144,10 @@ export function codeToolStub(tool: string, output: string | undefined): string |
       const parts = [chars != null ? `${chars} chars` : null, engine].filter(Boolean);
       return parts.length > 0 ? parts.join(" · ") : null;
     }
+    case "code_ask": {
+      const answer = str(envelope.answer);
+      return answer ? `“${answer.length > 80 ? `${answer.slice(0, 79)}…` : answer}”` : null;
+    }
     case "code_todo": {
       const todos = Array.isArray(envelope.todos) ? envelope.todos : [];
       if (todos.length === 0) return null;

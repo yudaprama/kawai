@@ -66,7 +66,8 @@ export interface ProjectClip {
   audioFilters: ClipEffect[];
 }
 
-type PickerKind = "visual" | "transition" | "audio";
+/** Which package list the picker offers. */
+export type PickerKind = "visual" | "transition" | "audio";
 
 const PACKAGE_KINDS: Record<PickerKind, string[]> = {
   visual: ["effect", "filter"],
@@ -267,7 +268,49 @@ function ParamControls({
             </div>
           );
         }
-        if (param.kind === "point") return null;
+        if (param.kind === "point") {
+          const x = compoundValue(params, draft, `${param.key}.x`, 0.5);
+          const y = compoundValue(params, draft, `${param.key}.y`, 0.5);
+          const move = (e: React.PointerEvent<HTMLDivElement>) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+            const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+            set({ [`${param.key}.x`]: nx, [`${param.key}.y`]: ny });
+          };
+          return (
+            <div className="flex flex-col gap-1" key={param.key}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground text-[0.6875rem]">{param.label}</span>
+                <span className="text-muted-foreground font-mono text-[0.625rem]">
+                  {x.toFixed(2)}, {y.toFixed(2)}
+                </span>
+              </div>
+              <div
+                aria-label={param.label}
+                aria-valuemax={1}
+                aria-valuemin={0}
+                aria-valuenow={Number(x.toFixed(2))}
+                aria-valuetext={`${x.toFixed(2)}, ${y.toFixed(2)}`}
+                className={`bg-muted/40 relative h-16 w-full touch-none rounded border ${disabled ? "opacity-50" : "cursor-crosshair"}`}
+                onPointerDown={(e) => {
+                  if (disabled) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  move(e);
+                }}
+                onPointerMove={(e) => {
+                  if (!disabled && e.buttons === 1) move(e);
+                }}
+                role="slider"
+                tabIndex={disabled ? -1 : 0}
+              >
+                <div
+                  className="bg-primary pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                  style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                />
+              </div>
+            </div>
+          );
+        }
         if (param.kind === "bool") {
           return (
             <div className="flex items-center justify-between gap-2" key={param.key}>
@@ -331,7 +374,7 @@ function ParamControls({
 }
 
 /** One editable effect chain (visual effects or audio filters). */
-function EffectChain({
+export function EffectChainEditor({
   effects,
   catalog,
   busy,
@@ -472,33 +515,24 @@ function EffectChain({
   );
 }
 
-/** The panel for one selected clip's three effect chains + package picker. */
-export function EffectsPanel({
+/** The cut-in transition editor for one clip. */
+export function TransitionEditor({
   clip,
   catalog,
   busy,
-  onVisual,
-  onTransition,
-  onAudio,
-  onClose,
+  onChange,
 }: {
   clip: ProjectClip;
   catalog: EffectPackageInfo[];
   busy: boolean;
-  onVisual: (effects: ClipEffect[]) => void;
-  onTransition: (transition: ClipTransition | null) => void;
-  onAudio: (filters: ClipEffect[]) => void;
-  onClose: () => void;
+  onChange: (transition: ClipTransition | null) => void;
 }) {
   const { t } = useI18n();
-  const [pickerKind, setPickerKind] = useState<PickerKind>("visual");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const draftsRef = useRef(drafts);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onTransitionRef = useRef(onTransition);
-  onTransitionRef.current = onTransition;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(
     () => () => {
@@ -507,32 +541,10 @@ export function EffectsPanel({
     [],
   );
 
-  const byId = new Map(catalog.map((pkg) => [pkg.id, pkg]));
-  const kindPackages = catalog.filter((pkg) => PACKAGE_KINDS[pickerKind].includes(pkg.kind));
-  const categories = Array.from(new Set(kindPackages.map((pkg) => pkg.category))).sort((a, b) => a.localeCompare(b));
-  const lowered = query.trim().toLowerCase();
-  const filtered = kindPackages
-    .filter(
-      (pkg) =>
-        (!category || pkg.category === category) &&
-        (!lowered ||
-          pkg.name.toLowerCase().includes(lowered) ||
-          pkg.id.toLowerCase().includes(lowered) ||
-          pkg.category.toLowerCase().includes(lowered)),
-    )
-    .slice(0, 60);
-
-  const add = (pkg: EffectPackageInfo) => {
-    const fresh: ClipEffect = { id: "", package: pkg.id, enabled: true, params: {} };
-    if (pickerKind === "visual") onVisual([...clip.effects, fresh]);
-    else if (pickerKind === "audio") onAudio([...clip.audioFilters, fresh]);
-    else onTransition({ ...fresh, seconds: 0.5 });
-  };
-
   const transition = clip.transition;
-  const transitionPkg = transition ? byId.get(transition.package) : undefined;
+  const transitionPkg = transition ? catalog.find((pkg) => pkg.id === transition.package) : undefined;
   const commitTransition = (next: ClipTransition) => {
-    onTransitionRef.current(next);
+    onChangeRef.current(next);
     draftsRef.current = {};
     setDrafts({});
   };
@@ -550,113 +562,154 @@ export function EffectsPanel({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-[8px] border p-2">
-      <div className="flex items-center justify-between gap-2">
-        <Label className="text-[0.8125rem] font-medium">
-          {t("composeGenerator.effects")}{" "}
-          <span className="text-muted-foreground font-normal">({clip.name || clip.id})</span>
-        </Label>
-        <Button
-          aria-label={t("composeGenerator.closeEffects")}
-          onClick={onClose}
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <Icon name="x" className="size-3.5" />
-        </Button>
-      </div>
-      <p className="text-muted-foreground text-xs">{t("composeGenerator.effectsHint")}</p>
-
-      {/* ── cut-in transition ── */}
-      <div className="flex flex-col gap-1.5">
-        <Label className="text-muted-foreground text-[0.8125rem] font-medium">{t("composeGenerator.transition")}</Label>
-        {!transition ? (
-          <p className="text-muted-foreground text-xs">{t("composeGenerator.noTransition")}</p>
-        ) : (
-          <div className="flex flex-col gap-2 rounded-[6px] border px-2 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-xs font-medium">{transitionPkg?.name ?? transition.package}</span>
-                {transitionPkg?.description && (
-                  <p className="text-muted-foreground text-[0.6875rem] leading-snug">{transitionPkg.description}</p>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Switch
-                  aria-label={t("composeGenerator.effectEnabled")}
-                  checked={transition.enabled}
-                  disabled={busy}
-                  onCheckedChange={(checked) => commitTransition({ ...transition, enabled: checked })}
-                />
-                <Button
-                  aria-label={t("composeGenerator.removeEffect")}
-                  disabled={busy}
-                  onClick={() => onTransition(null)}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Icon name="trash-2" className="size-3.5" />
-                </Button>
-              </div>
+    <div className="flex flex-col gap-1.5">
+      <Label className="text-muted-foreground text-[0.8125rem] font-medium">{t("composeGenerator.transition")}</Label>
+      {!transition ? (
+        <p className="text-muted-foreground text-xs">{t("composeGenerator.noTransition")}</p>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-[6px] border px-2 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-xs font-medium">{transitionPkg?.name ?? transition.package}</span>
+              {transitionPkg?.description && (
+                <p className="text-muted-foreground text-[0.6875rem] leading-snug">{transitionPkg.description}</p>
+              )}
             </div>
-            <div className="flex flex-col gap-0.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground text-[0.6875rem]">
-                  {t("composeGenerator.transitionSeconds")}
-                </span>
-                <span className="font-mono text-[0.6875rem]">{transition.seconds.toFixed(2)}s</span>
-              </div>
-              <input
-                aria-label={t("composeGenerator.transitionSeconds")}
-                className="h-1.5 w-full accent-primary"
-                max={10}
-                min={0.05}
-                onChange={(e) => commitTransition({ ...transition, seconds: Number(e.target.value) })}
-                step={0.05}
-                type="range"
-                value={transition.seconds}
+            <div className="flex shrink-0 items-center gap-1">
+              <Switch
+                aria-label={t("composeGenerator.effectEnabled")}
+                checked={transition.enabled}
+                disabled={busy}
+                onCheckedChange={(checked) => commitTransition({ ...transition, enabled: checked })}
               />
+              <Button
+                aria-label={t("composeGenerator.removeEffect")}
+                disabled={busy}
+                onClick={() => onChange(null)}
+                size="icon"
+                type="button"
+                variant="ghost"
+              >
+                <Icon name="trash-2" className="size-3.5" />
+              </Button>
             </div>
-            <ParamControls
-              disabled={busy}
-              draft={drafts}
-              onValues={changeTransitionParam}
-              params={transition.params}
-              pkg={transitionPkg}
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground text-[0.6875rem]">{t("composeGenerator.transitionSeconds")}</span>
+              <span className="font-mono text-[0.6875rem]">{transition.seconds.toFixed(2)}s</span>
+            </div>
+            <input
+              aria-label={t("composeGenerator.transitionSeconds")}
+              className="h-1.5 w-full accent-primary"
+              max={10}
+              min={0.05}
+              onChange={(e) => commitTransition({ ...transition, seconds: Number(e.target.value) })}
+              step={0.05}
+              type="range"
+              value={transition.seconds}
             />
           </div>
-        )}
-      </div>
+          <ParamControls
+            disabled={busy}
+            draft={drafts}
+            onValues={changeTransitionParam}
+            params={transition.params}
+            pkg={transitionPkg}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
-      <EffectChain
-        busy={busy}
-        catalog={catalog}
-        effects={clip.effects}
-        label={t("composeGenerator.visualEffects")}
-        onChange={onVisual}
-      />
-      <EffectChain
-        busy={busy}
-        catalog={catalog}
-        effects={clip.audioFilters}
-        label={t("composeGenerator.audioFilters")}
-        onChange={onAudio}
-      />
+const FAVOURITES_KEY = "kawai-compose-favourites";
 
-      {/* ── catalogue picker ── */}
-      <div className="flex flex-col gap-1.5 border-t pt-2">
+function readFavourites(): string[] {
+  try {
+    const raw = window.localStorage.getItem(FAVOURITES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFavourites(ids: string[]): void {
+  try {
+    window.localStorage.setItem(FAVOURITES_KEY, JSON.stringify(ids));
+  } catch {
+    // Storage unavailable (private mode) — favourites stay in memory.
+  }
+}
+
+/** Catalogue picker: kind tabs (when more than one kind applies), search,
+ *  category / shelf filters and persisted favourites; `onPick` reports the
+ *  package and the kind it was picked from. */
+export function EffectPicker({
+  catalog,
+  kinds,
+  busy,
+  onPick,
+}: {
+  catalog: EffectPackageInfo[];
+  kinds: PickerKind[];
+  busy: boolean;
+  onPick: (pkg: EffectPackageInfo, kind: PickerKind) => void;
+}) {
+  const { t } = useI18n();
+  const [pickerKind, setPickerKind] = useState<PickerKind>(kinds[0]);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [shelf, setShelf] = useState("");
+  const [onlyFavourites, setOnlyFavourites] = useState(false);
+  const [favourites, setFavourites] = useState<string[]>(readFavourites);
+
+  const activeKind = kinds.includes(pickerKind) ? pickerKind : kinds[0];
+  const kindPackages = catalog.filter((pkg) => PACKAGE_KINDS[activeKind].includes(pkg.kind));
+  const categories = Array.from(new Set(kindPackages.map((pkg) => pkg.category))).sort((a, b) => a.localeCompare(b));
+  const shelves = Array.from(new Set(kindPackages.flatMap((pkg) => pkg.shelves ?? []))).sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const lowered = query.trim().toLowerCase();
+  const filtered = kindPackages
+    .filter((pkg) => {
+      if (category && pkg.category !== category) return false;
+      if (shelf && !(pkg.shelves ?? []).includes(shelf)) return false;
+      if (onlyFavourites && !favourites.includes(pkg.id)) return false;
+      if (!lowered) return true;
+      return (
+        pkg.name.toLowerCase().includes(lowered) ||
+        pkg.id.toLowerCase().includes(lowered) ||
+        pkg.category.toLowerCase().includes(lowered) ||
+        (pkg.description ?? "").toLowerCase().includes(lowered)
+      );
+    })
+    .sort((a, b) => Number(favourites.includes(b.id)) - Number(favourites.includes(a.id)))
+    .slice(0, 60);
+
+  const toggleFavourite = (id: string) => {
+    setFavourites((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      writeFavourites(next);
+      return next;
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t pt-2">
+      {kinds.length > 1 && (
         <div className="flex gap-1">
-          {(["visual", "transition", "audio"] as PickerKind[]).map((kind) => (
+          {kinds.map((kind) => (
             <button
               className={`flex-1 rounded-[6px] border px-2 py-1 text-xs ${
-                pickerKind === kind ? "border-primary font-medium" : "text-muted-foreground"
+                activeKind === kind ? "border-primary font-medium" : "text-muted-foreground"
               }`}
               key={kind}
               onClick={() => {
                 setPickerKind(kind);
                 setCategory("");
+                setShelf("");
               }}
               type="button"
             >
@@ -664,50 +717,90 @@ export function EffectsPanel({
             </button>
           ))}
         </div>
+      )}
+      <div className="flex gap-2">
+        <Input
+          className="h-8 flex-1 rounded-[8px] text-xs"
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("composeGenerator.searchEffects")}
+          value={query}
+        />
+        <Select onValueChange={(next) => setCategory(next === "__all" ? "" : next)} value={category || "__all"}>
+          <SelectTrigger className="h-8 w-32 rounded-[8px] text-xs">
+            <span className="truncate">{category || t("composeGenerator.allCategories")}</span>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all">{t("composeGenerator.allCategories")}</SelectItem>
+            {categories.map((item) => (
+              <SelectItem key={item} value={item}>
+                {item}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {(shelves.length > 0 || favourites.length > 0) && (
         <div className="flex gap-2">
-          <Input
-            className="h-8 flex-1 rounded-[8px] text-xs"
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("composeGenerator.searchEffects")}
-            value={query}
-          />
-          <Select onValueChange={(next) => setCategory(next === "__all" ? "" : next)} value={category || "__all"}>
-            <SelectTrigger className="h-8 w-32 rounded-[8px] text-xs">
-              <span className="truncate">{category || t("composeGenerator.allCategories")}</span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all">{t("composeGenerator.allCategories")}</SelectItem>
-              {categories.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-[6px] border p-1">
-          {catalog.length === 0 ? (
-            <p className="text-muted-foreground px-1 py-2 text-xs">{t("composeGenerator.noMatchingEffects")}</p>
-          ) : filtered.length === 0 ? (
-            <p className="text-muted-foreground px-1 py-2 text-xs">{t("composeGenerator.noMatchingEffects")}</p>
-          ) : (
-            filtered.map((pkg) => (
-              <button
-                className="flex flex-col items-start rounded-[4px] px-2 py-1 text-left hover:bg-accent"
-                key={pkg.id}
-                onClick={() => add(pkg)}
-                type="button"
-              >
-                <span className="text-xs font-medium">
-                  {pkg.name} <span className="text-muted-foreground text-[0.625rem] font-normal">{pkg.category}</span>
-                </span>
-                {pkg.description && (
-                  <span className="text-muted-foreground line-clamp-2 text-[0.6875rem]">{pkg.description}</span>
-                )}
-              </button>
-            ))
+          {shelves.length > 0 && (
+            <Select onValueChange={(next) => setShelf(next === "__all" ? "" : next)} value={shelf || "__all"}>
+              <SelectTrigger className="h-8 flex-1 rounded-[8px] text-xs">
+                <span className="truncate">{shelf || t("composeGenerator.allShelves")}</span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all">{t("composeGenerator.allShelves")}</SelectItem>
+                {shelves.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {item}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
+          <button
+            aria-pressed={onlyFavourites}
+            className={`rounded-[6px] border px-2 py-1 text-xs ${
+              onlyFavourites ? "border-primary font-medium" : "text-muted-foreground"
+            }`}
+            onClick={() => setOnlyFavourites((value) => !value)}
+            type="button"
+          >
+            ★ {t("composeGenerator.favourites")}
+          </button>
         </div>
+      )}
+      <div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto rounded-[6px] border p-1">
+        {filtered.length === 0 ? (
+          <p className="text-muted-foreground px-1 py-2 text-xs">{t("composeGenerator.noMatchingEffects")}</p>
+        ) : (
+          filtered.map((pkg) => {
+            const favourite = favourites.includes(pkg.id);
+            return (
+              <div className="flex items-start gap-1" key={pkg.id}>
+                <button
+                  className="flex flex-1 flex-col items-start rounded-[4px] px-2 py-1 text-left hover:bg-accent disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => onPick(pkg, activeKind)}
+                  type="button"
+                >
+                  <span className="text-xs font-medium">
+                    {pkg.name} <span className="text-muted-foreground text-[0.625rem] font-normal">{pkg.category}</span>
+                  </span>
+                  {pkg.description && (
+                    <span className="text-muted-foreground line-clamp-2 text-[0.6875rem]">{pkg.description}</span>
+                  )}
+                </button>
+                <button
+                  aria-label={favourite ? t("composeGenerator.unfavourite") : t("composeGenerator.favourite")}
+                  className={`px-1 text-xs ${favourite ? "text-accent" : "text-muted-foreground hover:text-foreground"}`}
+                  onClick={() => toggleFavourite(pkg.id)}
+                  type="button"
+                >
+                  {favourite ? "★" : "☆"}
+                </button>
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

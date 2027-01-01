@@ -69,6 +69,7 @@ import {
 import { renderSpeechAudio } from "./speech";
 import { renderNeurosploitAudit } from "./neurosploit";
 import {
+  renderCodeAsk,
   renderCodeAstEdit,
   renderCodeAstGrep,
   renderCodeEdit,
@@ -261,6 +262,7 @@ const registry: Record<string, ToolRenderer> = {
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
   code_todo: renderCodeTodo,
+  code_ask: renderCodeAsk,
   vibe_spawn: renderVibeSpawn,
   vibe_send: renderVibeSend,
   vibe_list: renderVibeList,

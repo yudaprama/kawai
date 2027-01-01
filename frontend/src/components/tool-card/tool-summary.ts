@@ -78,6 +78,10 @@ export function summarizeToolArgs(name: string, args: unknown): ToolSummary | nu
       const url = str(args.url);
       return url == null ? null : { label: truncate(url, 72) };
     }
+    case "code_ask": {
+      const question = str(args.question);
+      return { label: question ? truncate(question, 72) : "clarification" };
+    }
     case "code_ast_edit": {
       const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [];
       const ops = Array.isArray(args.ops)

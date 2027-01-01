@@ -126,6 +126,7 @@ import {
 // ── family views — one file per tool family ─────────────────────────────────
 import { KeyValueView } from "./atoms";
 import {
+  renderCodeAsk,
   renderCodeAstEdit,
   renderCodeAstGrep,
   renderCodeEdit,
@@ -347,6 +348,7 @@ const registry: Record<string, StepView> = {
   code_shell: renderCodeShell,
   code_subagent: renderCodeSubagent,
   code_todo: renderCodeTodo,
+  code_ask: renderCodeAsk,
   // Vibe director worker controls (flat kind-tagged envelopes)
   vibe_spawn: renderVibeSpawn,
   vibe_send: renderVibeSend,

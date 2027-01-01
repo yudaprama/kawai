@@ -45,6 +45,10 @@ export interface ToolCardProps {
    *  already renders structured input (the code_* views) turn this off to
    *  avoid a raw-JSON line above the human view. Defaults to true. */
   showArgs?: boolean;
+  /** Always-visible region between the head and the collapsible body — for
+   *  an interactive surface (e.g. the pending `code_ask` card) that must not
+   *  depend on the card being expanded. */
+  banner?: ReactNode;
   className?: string;
   /** Body content — the registry view (`renderStepReport` output). */
   children?: ReactNode;
@@ -125,6 +129,7 @@ export function ToolCard({
   open: controlledOpen,
   onOpenChange,
   showArgs = true,
+  banner,
   className,
   children,
 }: ToolCardProps): ReactNode {
@@ -165,6 +170,7 @@ export function ToolCard({
         </span>
         <span aria-hidden="true" className="tv-chev" />
       </button>
+      {banner ? <div className="tv-banner">{banner}</div> : null}
       {!open && stub && (
         <div className="tv-stub">
           <span aria-hidden="true" className="tv-stub-mark">

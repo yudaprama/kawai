@@ -27,6 +27,7 @@ export type CodeRunEvent =
       maxContextChars: number;
     }
   | { type: "toolResult"; id: string; tool: string; ok: boolean; elapsedMs: number; output: string }
+  | { type: "ask"; askId: string; question: string; options: string[] }
   | { type: "answer"; text: string }
   | { type: "compacted"; summarized: number }
   | {
@@ -45,6 +46,13 @@ export type CodeRunEvent =
  *  settled (normal completion, or a user Stop with no terminal frame). */
 export type CodeRunAction = CodeRunEvent | { type: "streamDone" };
 
+/** A pending `code_ask` question, attached to its running tool card. */
+export interface AskRequest {
+  askId: string;
+  question: string;
+  options: string[];
+}
+
 export interface CodeToolEntry {
   id: string;
   tool: string;
@@ -55,6 +63,8 @@ export interface CodeToolEntry {
   ok?: boolean;
   elapsedMs?: number;
   output?: string;
+  /** The live clarification request while `code_ask` is awaiting an answer. */
+  ask?: AskRequest;
 }
 
 export interface CodeRunSummary {
@@ -252,6 +262,7 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction, now: 
         ok: action.ok,
         elapsedMs: action.elapsedMs,
         output: action.output,
+        ...(prior?.ask ? { ask: prior.ask } : {}),
       };
       const tools = [...state.tools];
       if (idx >= 0) {
@@ -265,6 +276,25 @@ export function codeRunReducer(state: CodeRunState, action: CodeRunAction, now: 
         changedFiles: appendChangedFiles(state.changedFiles, action.output),
         ...(action.tool === "vibe_spawn" || action.tool === "vibe_send" ? { vibeProgress: {} } : {}),
       };
+    }
+    case "ask": {
+      // The Ask event is emitted from inside the running `code_ask` tool call
+      // (dispatch is sequential for non-read-only tools), so it pairs with
+      // the newest running code_ask entry.
+      const idx = (() => {
+        for (let i = state.tools.length - 1; i >= 0; i--) {
+          const t = state.tools[i];
+          if (t?.tool === "code_ask" && t.state === "running") return i;
+        }
+        return -1;
+      })();
+      if (idx < 0) return state;
+      const tools = [...state.tools];
+      tools[idx] = {
+        ...tools[idx],
+        ask: { askId: action.askId, question: action.question, options: action.options },
+      };
+      return { ...state, tools };
     }
     case "answer":
       return { ...state, answer: action.text, streamText: "", preview: null };

@@ -5,6 +5,7 @@ import { renderStepReport } from "@/features/workbench/components/tool-views";
 import {
   renderCodeAstGrep,
   renderCodeEdit,
+  renderCodeAsk,
   renderCodeGlob,
   renderCodeGrep,
   renderCodeOutline,
@@ -2576,6 +2577,17 @@ const CODE_TODO = {
   note: "1/4 completed · 1 in progress",
 };
 
+/** The settled `code_ask` envelope, verbatim from
+ *  `src-tauri/src/logic/code_ask.rs`'s `json!` construction. */
+const CODE_ASK = {
+  kind: "code_ask",
+  askId: "ask-abc123",
+  question: "Which test runner should I use?",
+  options: ["vitest", "jest"],
+  answer: "vitest",
+  answered: true,
+};
+
 /** The `code_shell` envelopes, verbatim from
  *  `crates/toolsets/code-tools/src/shell.rs`'s `json!` construction. */
 const CODE_SHELL_OK = {
@@ -2629,6 +2641,7 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_shell", CODE_SHELL_TIMEOUT],
     ["code_subagent", CODE_SUBAGENT],
     ["code_todo", CODE_TODO],
+    ["code_ask", CODE_ASK],
   ])("%s renders a card, never the fallback", (tool, payload) => {
     const node = renderStepReport(tool, JSON.stringify(payload));
     expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
@@ -2740,8 +2753,16 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(html).toContain("high");
   });
 
+  it("the ask card shows the question, options and answer", () => {
+    const html = renderToStaticMarkup(renderStepReport("code_ask", JSON.stringify(CODE_ASK)) as React.ReactElement);
+    expect(html).toContain("Which test runner should I use?");
+    expect(html).toContain("vitest");
+    expect(html).toContain("jest");
+  });
+
   it("renders through the chat registry too", () => {
     expect(renderToolOutput("code_todo", CODE_TODO)).not.toBeNull();
+    expect(renderToolOutput("code_ask", CODE_ASK)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_SUMMARY)).not.toBeNull();
@@ -2768,6 +2789,7 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeShell({ kind: "code_write", stats: {} })).toBeNull();
     expect(renderCodeSubagent({ kind: "code_write", path: "x" })).toBeNull();
     expect(renderCodeTodo({ kind: "code_read", lines: [] })).toBeNull();
+    expect(renderCodeAsk({ kind: "code_todo", todos: [] })).toBeNull();
   });
 });
 

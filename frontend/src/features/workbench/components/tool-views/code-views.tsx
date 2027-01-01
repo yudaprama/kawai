@@ -960,6 +960,39 @@ export function renderCodeTodo(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_todo" ? <CodeTodoView data={parsed} /> : null;
 }
 
+// ── code_ask ─────────────────────────────────────────────────────────────────
+
+/** code_ask settled envelope → the question and the user's answer. */
+export function CodeAskView({ data }: { data: Record<string, unknown> }) {
+  const question = typeof data.question === "string" ? data.question : "";
+  const answer = typeof data.answer === "string" ? data.answer : "";
+  const options = Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === "string") : [];
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-start gap-2">
+        <Icon className="text-primary mt-0.5 size-4 shrink-0" name="message-square-question" />
+        <p className="text-foreground text-sm font-medium whitespace-pre-wrap">{question}</p>
+      </div>
+      {options.length > 0 && (
+        <div className="flex flex-wrap gap-1 pl-6">
+          {options.map((o) => (
+            <Pill key={o}>{o}</Pill>
+          ))}
+        </div>
+      )}
+      {answer && (
+        <div className="border-primary/25 bg-primary/5 ml-6 rounded-md border px-2.5 py-1.5">
+          <p className="text-foreground text-sm whitespace-pre-wrap">{answer}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function renderCodeAsk(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_ask" ? <CodeAskView data={parsed} /> : null;
+}
+
 export function renderCodeRead(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_read" ? <CodeReadView data={parsed} /> : null;
 }

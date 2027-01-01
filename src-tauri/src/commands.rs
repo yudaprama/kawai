@@ -1686,6 +1686,30 @@ pub fn ai_shorts_project_build(
     logic::ai_shorts::build(&user_id, &project)
 }
 
+/// Render one AI Shorts project: validate → storyboard (narration + stills +
+/// motion) → video encode → MP4 in the Library. No web route — the AI Shorts
+/// surface is Tauri-only like the other studio ops.
+#[tauri::command]
+pub async fn ai_shorts_project_render(
+    session: State<'_, Session>,
+    stream_id: String,
+    on_event: Channel<logic::ai_shorts::RenderEvent>,
+    registry: State<'_, StreamRegistry>,
+    project: logic::ai_shorts::StudioProject,
+) -> Result<(), String> {
+    let user_id = session_user_id(&session)?;
+    let token = CancellationToken::new();
+    run_streaming(
+        stream_id,
+        on_event,
+        &registry,
+        logic::ai_shorts::render_stream(&user_id, project, token.clone()),
+        Some(token),
+        "rendering an AI Short",
+    )
+    .await
+}
+
 /// Encode a storyboard manifest into one MP4. No web route — the lane
 /// composes Library artifacts and runs in-process through `media_codec` on
 /// desktop; on Android the MediaCodec encoder slots in behind the same seam.
@@ -3257,6 +3281,15 @@ pub async fn code_run(
         "coding",
     )
     .await
+}
+
+/// Resolve a pending `code_ask` question card. Returns `false` when the ask
+/// is gone (already answered, timed out, or its run was cancelled) — the UI
+/// then disables the card. Tauri-only, same coding surface as `code_run`.
+#[cfg(all(feature = "code", feature = "litert"))]
+#[tauri::command]
+pub async fn code_answer_ask(ask_id: String, answer: String) -> Result<bool, String> {
+    Ok(logic::code_ask::global_broker().answer(&ask_id, answer))
 }
 
 /// Authenticated RPC: the newest persisted coding run for a workspace (the

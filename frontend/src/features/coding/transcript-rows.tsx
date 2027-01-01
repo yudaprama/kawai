@@ -33,6 +33,7 @@ import {
   type TurnEntry,
   type ViewingRun,
 } from "./code-run-state";
+import { AskCard } from "./ask-card";
 import { codeToolStub } from "./code-tool-stub";
 import { partialPreviewTail, type CardExpansion } from "./card-controls";
 import { deriveEditPreview } from "./code-edit-preview";
@@ -155,6 +156,7 @@ export const CodeToolCard = memo(function CodeToolCard({
       partial={partialPreviewTail(pendingPreview) ?? undefined}
       running={entry.state === "running"}
       showArgs={false}
+      banner={entry.state === "running" && entry.ask ? <AskCard ask={entry.ask} /> : undefined}
       stub={codeToolStub(entry.tool, entry.output)}
     >
       {/* omp's presenter model while the tool runs: the call IS the

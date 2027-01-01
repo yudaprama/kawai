@@ -222,6 +222,7 @@ pub fn run() {
         commands::ai_shorts_project_load,
         commands::ai_shorts_project_save,
         commands::ai_shorts_project_build,
+        commands::ai_shorts_project_render,
 
         commands::manimgx_generate,
         // Local media engines (vector / mesh / level / world / rig) — the panel
@@ -351,6 +352,8 @@ pub fn run() {
         commands::code_git_restore,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_run,
+        #[cfg(all(feature = "code", feature = "litert"))]
+        commands::code_answer_ask,
         #[cfg(all(feature = "code", feature = "litert"))]
         commands::code_get_latest_run,
         #[cfg(all(feature = "code", feature = "litert"))]

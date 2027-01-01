@@ -134,6 +134,10 @@
 /* A collapsed settled card still carries its result's headline fact under
  * the head: the head's summary slot is the call's args, the stub is the
  * result. Left inset aligns under the head's text column. */
+.tv-banner {
+	padding: 2px 10px 8px;
+}
+
 .tv-stub {
 	display: flex;
 	gap: 6px;

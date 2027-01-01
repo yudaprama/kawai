@@ -2,11 +2,14 @@
 //!
 //! Project assets are opaque office-library ids; paths never cross this API.
 
+use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use crate::logic::storyboard::{
-    MotionRequest, ShotRequest, StoryboardRequest, MAX_SHOTS, MAX_SHOT_CHARS,
+    self, MotionRequest, ShotRequest, StoryboardRequest, MAX_SHOTS, MAX_SHOT_CHARS,
 };
+use crate::logic::video;
 use kawai_office::store::{self, ArtifactKind};
 
 pub const PROJECT_VERSION: u32 = 1;
@@ -56,6 +59,158 @@ pub struct BuiltProject {
     pub planned_total_seconds: f64,
     /// Conservative ceiling computed from planned duration and fps.
     pub planned_total_frames: u64,
+}
+
+/// `ai_shorts_project_render` stream events: storyboard stage → video lane
+/// events forwarded verbatim → terminal `rendered` / `error`. Same shape as
+/// `video::VideoEvent` plus the storyboard artifact ids the studio links.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum RenderEvent {
+    #[serde(rename_all = "camelCase")]
+    Stage { stage: String, message: String },
+    #[serde(rename_all = "camelCase")]
+    Storyboard {
+        file_id: String,
+        file_name: String,
+        manifest_file_id: String,
+        shots: usize,
+        total_seconds: f64,
+        issues: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Progress {
+        percent: f64,
+        frame: u64,
+        total_frames: u64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Rendered {
+        file_id: String,
+        file_name: String,
+        storyboard_file_id: String,
+        storyboard_file_name: String,
+        manifest_file_id: String,
+        total_seconds: f64,
+        fps: u32,
+        width: u32,
+        height: u32,
+        size_bytes: u64,
+        shots: usize,
+        motion_shots: usize,
+        elapsed_ms: u64,
+        issues: Vec<String>,
+        note: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Error { message: String },
+}
+
+/// Compose one project into a video: validate → `storyboard` (narration,
+/// stills, motion) → `video::render_stream` (in-process encode) → MP4 in the
+/// Library. Cancellation is the caller's token; dropping the stream aborts the
+/// inner video worker (which cancels the encode and sweeps its scratch).
+pub fn render_stream(
+    user_id: &str,
+    project: StudioProject,
+    token: CancellationToken,
+) -> impl Stream<Item = RenderEvent> {
+    let user_id = user_id.to_string();
+    async_stream::stream! {
+        if !video::supported() {
+            yield RenderEvent::Error {
+                message: crate::logic::storyboard::UNSUPPORTED_MESSAGE.to_string(),
+            };
+            return;
+        }
+        let built = match build(&user_id, &project) {
+            Ok(built) => built,
+            Err(message) => {
+                yield RenderEvent::Error { message };
+                return;
+            }
+        };
+        let shot_count = built.storyboard.shots.len();
+        yield RenderEvent::Stage {
+            stage: "storyboard".to_string(),
+            message: format!("menyusun storyboard dan narasi untuk {shot_count} shot"),
+        };
+        let storyboard_result = tokio::select! {
+            result = storyboard::storyboard(&user_id, built.storyboard) => Some(result),
+            _ = token.cancelled() => None,
+        };
+        let Some(storyboard_result) = storyboard_result else {
+            return;
+        };
+        let outcome = match storyboard_result {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                yield RenderEvent::Error { message };
+                return;
+            }
+        };
+        yield RenderEvent::Storyboard {
+            file_id: outcome.file_id.clone(),
+            file_name: outcome.file_name.clone(),
+            manifest_file_id: outcome.manifest_file_id.clone(),
+            shots: outcome.shots.len(),
+            total_seconds: outcome.total_seconds,
+            issues: outcome.issues.clone(),
+        };
+        let request = video::VideoRequest {
+            manifest_file_id: outcome.manifest_file_id.clone(),
+            fps: Some(built.fps),
+        };
+        let inner = video::render_stream(&user_id, request, token.clone());
+        futures_util::pin_mut!(inner);
+        while let Some(event) = inner.next().await {
+            match event {
+                video::VideoEvent::Stage { stage, message } => {
+                    yield RenderEvent::Stage { stage, message };
+                }
+                video::VideoEvent::Progress { percent, frame, total_frames } => {
+                    yield RenderEvent::Progress { percent, frame, total_frames };
+                }
+                video::VideoEvent::Rendered {
+                    file_id,
+                    file_name,
+                    total_seconds,
+                    fps,
+                    width,
+                    height,
+                    size_bytes,
+                    shots,
+                    motion_shots,
+                    elapsed_ms,
+                    issues: encode_issues,
+                    note,
+                } => {
+                    let mut issues = outcome.issues.clone();
+                    issues.extend(encode_issues);
+                    yield RenderEvent::Rendered {
+                        file_id,
+                        file_name,
+                        storyboard_file_id: outcome.file_id.clone(),
+                        storyboard_file_name: outcome.file_name.clone(),
+                        manifest_file_id: outcome.manifest_file_id.clone(),
+                        total_seconds,
+                        fps,
+                        width,
+                        height,
+                        size_bytes,
+                        shots,
+                        motion_shots,
+                        elapsed_ms,
+                        issues,
+                        note,
+                    };
+                }
+                video::VideoEvent::Error { message } => {
+                    yield RenderEvent::Error { message };
+                }
+            }
+        }
+    }
 }
 
 /// Validate project rules and confirm that each asset is an owned image.
@@ -278,6 +433,66 @@ mod tests {
     }
 
     #[test]
+    fn render_events_serialize_as_tagged_camel_case() {
+        let events = vec![
+            RenderEvent::Stage {
+                stage: "storyboard".into(),
+                message: "menyusun storyboard".into(),
+            },
+            RenderEvent::Storyboard {
+                file_id: "doc_1".into(),
+                file_name: "index.md".into(),
+                manifest_file_id: "doc_2".into(),
+                shots: 2,
+                total_seconds: 4.5,
+                issues: vec![],
+            },
+            RenderEvent::Progress {
+                percent: 0.5,
+                frame: 24,
+                total_frames: 48,
+            },
+            RenderEvent::Rendered {
+                file_id: "vid_1".into(),
+                file_name: "launch.mp4".into(),
+                storyboard_file_id: "doc_1".into(),
+                storyboard_file_name: "index.md".into(),
+                manifest_file_id: "doc_2".into(),
+                total_seconds: 4.5,
+                fps: 30,
+                width: 720,
+                height: 1280,
+                size_bytes: 1024,
+                shots: 2,
+                motion_shots: 1,
+                elapsed_ms: 900,
+                issues: vec!["shot 2: gerak gagal".into()],
+                note: None,
+            },
+            RenderEvent::Error {
+                message: "gagal".into(),
+            },
+        ];
+        let json: Vec<serde_json::Value> = events
+            .iter()
+            .map(|event| serde_json::to_value(event).unwrap())
+            .collect();
+        assert_eq!(json[0]["type"], "stage");
+        assert_eq!(json[0]["stage"], "storyboard");
+        assert_eq!(json[1]["type"], "storyboard");
+        assert_eq!(json[1]["manifestFileId"], "doc_2");
+        assert_eq!(json[2]["type"], "progress");
+        assert_eq!(json[2]["totalFrames"], 48);
+        assert_eq!(json[3]["type"], "rendered");
+        assert_eq!(json[3]["storyboardFileId"], "doc_1");
+        assert_eq!(json[3]["storyboardFileName"], "index.md");
+        assert_eq!(json[3]["motionShots"], 1);
+        assert_eq!(json[3]["sizeBytes"], 1024);
+        assert_eq!(json[4]["type"], "error");
+        assert_eq!(json[4]["message"], "gagal");
+    }
+
+    #[test]
     fn invalid_scalar_contracts_are_actionable() {
         let mut project = StudioProject {
             version: PROJECT_VERSION,
@@ -302,6 +517,7 @@ mod tests {
         assert!(validate("user", &project)
             .unwrap_err()
             .contains("duration must be between"));
+        assert!(build("user", &project).is_err());
     }
 
     #[test]

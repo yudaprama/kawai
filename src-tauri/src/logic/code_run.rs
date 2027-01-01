@@ -242,6 +242,13 @@ pub enum CodeRunEvent {
         elapsed_ms: u64,
         output: String,
     },
+    /// The `code_ask` tool is waiting on the user: the UI renders an
+    /// interactive question card and answers via `code_answer_ask`.
+    Ask {
+        ask_id: String,
+        question: String,
+        options: Vec<String>,
+    },
     /// The model's final answer — the run ends right after this.
     Answer { text: String },
     /// Older steps were folded into an LLM summary to keep the transcript
@@ -1748,10 +1755,12 @@ async fn run_stream_inner(
     } else {
         code_tools::code_toolset(workspace)
     };
-    // The direct coder can research docs/errors on the web; the Vibe director
-    // gets the same read-only research pair inside its own toolset builder.
+    // The direct coder can research docs/errors on the web and ask the user
+    // clarifying questions; the Vibe director gets the read-only research
+    // pair inside its own toolset builder (workers never block on the user).
     if !vibe {
         toolset = with_web_tools(toolset, user_id);
+        toolset.add_tool(crate::logic::code_ask::CodeAskTool::new(tx.clone()));
     }
     let system = if vibe {
         super::code_vibe::director_system(Path::new(&root), toolset.get_tool_definitions(), context_budget)

@@ -16,6 +16,7 @@ export interface ClipKey {
   property: string;
   at: number;
   value: number;
+  ease?: { x1: number; y1: number; x2: number; y2: number } | null;
 }
 
 /** The key of one number sitting within the hair of `at`, if any. */
@@ -64,6 +65,11 @@ export function clampTailTrim(dt: number, clip: TrimBounds, sourceSeconds: numbe
 /** A moved clip may not start before zero; overlaps are the engine's call. */
 export function clampMove(start: number, dt: number): number {
   return Math.max(0, start + dt);
+}
+
+/** A dragged keyframe stays inside its clip's shown window (0..seconds). */
+export function clampKeyMove(at: number, dt: number, seconds: number): number {
+  return Math.min(Math.max(seconds, 0), Math.max(0, at + dt));
 }
 
 /** The largest round step keeping roughly a dozen ticks on the ruler. */

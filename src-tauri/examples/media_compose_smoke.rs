@@ -261,6 +261,365 @@ async fn main() {
         "[media_compose_smoke] visual + transition + audio chains ok (preview pixels changed)"
     );
 
+    // 4c. the parity gestures: the static opacity slider (its own edit — the
+    // transform op does not carry opacity), a key's easing, the lane toggles
+    // and the timeline tabs.
+    let lane = effected.info.lanes[0].id.clone();
+    let dimmed = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![
+                serde_json::from_value(serde_json::json!({
+                    "op": "setClipOpacity", "item": video_clip.id, "opacity": 0.5
+                }))
+                .expect("edit parses"),
+                serde_json::from_value(serde_json::json!({
+                    "op": "setClipKey",
+                    "item": video_clip.id,
+                    "property": "scale",
+                    "at": 0.5,
+                    "value": 1.5,
+                    "ease": { "x1": 0.42, "y1": 0.0, "x2": 0.58, "y2": 1.0 }
+                }))
+                .expect("edit parses"),
+            ],
+        },
+    )
+    .expect("apply opacity + eased key");
+    document = dimmed.document;
+    let dimmed_clip = dimmed
+        .info
+        .clips
+        .iter()
+        .find(|clip| clip.id == video_clip.id)
+        .expect("the dimmed clip");
+    assert!(
+        (dimmed_clip.transform.opacity - 0.5).abs() < 1e-6,
+        "static opacity {} ≈ 0.5",
+        dimmed_clip.transform.opacity
+    );
+    let eased = dimmed_clip
+        .transform
+        .keys
+        .iter()
+        .find(|key| key.property == "scale")
+        .expect("the eased key");
+    assert_eq!(
+        eased.ease,
+        Some(media_compose::EaseInfo {
+            x1: 0.42,
+            y1: 0.0,
+            x2: 0.58,
+            y2: 1.0,
+        }),
+        "the key's easing round-trips"
+    );
+    let frame = kawai_lib::logic::media_compose::preview_frame(
+        kawai_lib::logic::media_compose::PreviewRequest {
+            document: document.clone(),
+            time: 0.5,
+            width: Some(160),
+            height: Some(120),
+        },
+    )
+    .await
+    .expect("preview at half opacity");
+    let dimmed_rgba = base64::engine::general_purpose::STANDARD
+        .decode(&frame.rgba)
+        .expect("rgba is base64");
+    assert_ne!(
+        effected_rgba, dimmed_rgba,
+        "half opacity changes the preview pixels"
+    );
+    // Opacity is held to 0..=1, and a control point outside 0..=1 refuses.
+    let clamped = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setClipOpacity", "item": video_clip.id, "opacity": 2.0
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("opacity above one clamps");
+    document = clamped.document;
+    let opaque = clamped
+        .info
+        .clips
+        .iter()
+        .find(|clip| clip.id == video_clip.id)
+        .expect("the restored clip");
+    assert!(
+        (opaque.transform.opacity - 1.0).abs() < 1e-6,
+        "opacity 2.0 clamps to 1.0, got {}",
+        opaque.transform.opacity
+    );
+    let refusal = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setClipKey",
+                "item": video_clip.id,
+                "property": "scale",
+                "at": 2.0,
+                "value": 1.0,
+                "ease": { "x1": 1.5, "y1": 0.0, "x2": 0.58, "y2": 1.0 }
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect_err("a control point past the end of time is refused");
+    assert!(refusal.contains("must be between 0 and 1"), "{refusal}");
+    println!("[media_compose_smoke] opacity + key easing ok (clamped, refused)");
+
+    // Moving a key is one atomic batch: clear the old tick, then set the new
+    // one with the value and easing it carried.
+    let moved = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "batch",
+                "edits": [
+                    { "op": "clearClipKey", "item": video_clip.id, "property": "scale", "at": 0.5 },
+                    {
+                        "op": "setClipKey",
+                        "item": video_clip.id,
+                        "property": "scale",
+                        "at": 1.0,
+                        "value": 1.5,
+                        "ease": { "x1": 0.42, "y1": 0.0, "x2": 0.58, "y2": 1.0 }
+                    }
+                ]
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("batch key move applies");
+    document = moved.document;
+    let moved_keys: Vec<_> = moved
+        .info
+        .clips
+        .iter()
+        .find(|clip| clip.id == video_clip.id)
+        .expect("the moved clip")
+        .transform
+        .keys
+        .iter()
+        .filter(|key| key.property == "scale")
+        .collect();
+    assert_eq!(moved_keys.len(), 1, "the old key is cleared by the batch");
+    assert!(
+        (moved_keys[0].at - 1.0).abs() < 0.01,
+        "the key lands at 1.0s, got {}",
+        moved_keys[0].at
+    );
+    assert_eq!(
+        moved_keys[0].ease,
+        Some(media_compose::EaseInfo {
+            x1: 0.42,
+            y1: 0.0,
+            x2: 0.58,
+            y2: 1.0,
+        }),
+        "the easing survives the move"
+    );
+    println!("[media_compose_smoke] batch key move ok");
+
+    // The lane toggles, put back the way they were so the export below keeps
+    // both the picture and the tone.
+    let toggled = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setLaneFlag", "lane": lane, "flag": "visible", "value": false
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("hide lane");
+    document = toggled.document;
+    assert!(!toggled.info.lanes[0].visible, "the lane is hidden");
+    let toggled = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![
+                serde_json::from_value(serde_json::json!({
+                    "op": "setLaneFlag", "lane": lane, "flag": "muted", "value": true
+                }))
+                .expect("edit parses"),
+                serde_json::from_value(serde_json::json!({
+                    "op": "setLaneFlag", "lane": lane, "flag": "visible", "value": true
+                }))
+                .expect("edit parses"),
+            ],
+        },
+    )
+    .expect("mute lane, show it again");
+    document = toggled.document;
+    assert!(toggled.info.lanes[0].muted, "the lane is muted");
+    assert!(toggled.info.lanes[0].visible, "the lane shows again");
+    let toggled = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setLaneFlag", "lane": lane, "flag": "muted", "value": false
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("unmute lane");
+    document = toggled.document;
+    let lane_count = toggled.info.lanes.len();
+    let added = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "addLane", "bottom": true
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("add a lane");
+    document = added.document;
+    assert_eq!(added.info.lanes.len(), lane_count + 1, "a lane joined");
+    let extra_lane = added
+        .info
+        .lanes
+        .last()
+        .expect("the bottom lane")
+        .id
+        .clone();
+    assert_ne!(extra_lane, lane, "the new lane is its own lane");
+    let removed = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "removeLane", "lane": extra_lane
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("remove the lane");
+    document = removed.document;
+    assert_eq!(removed.info.lanes.len(), lane_count, "the lane is gone");
+    println!("[media_compose_smoke] lane toggles + add/remove ok");
+
+    // The timeline tabs: add, name, frame, show, move, take off — and the
+    // showing timeline ends back on the first one, so the export below still
+    // renders the clips placed in step 3.
+    let first = removed.info.showing.clone().expect("a showing tab");
+    let first_frame = (removed.info.width, removed.info.height);
+    let added = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({ "op": "addTimeline" }))
+                .expect("edit parses")],
+        },
+    )
+    .expect("add a timeline");
+    document = added.document;
+    assert_eq!(added.info.timelines.len(), 2, "two tabs");
+    let second = added.info.showing.clone().expect("the new tab shows");
+    assert_ne!(second, first, "the new tab is the showing one");
+    let renamed = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "renameTimeline", "sequence": second, "name": "Vertical"
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("rename the tab");
+    document = renamed.document;
+    assert!(
+        renamed
+            .info
+            .timelines
+            .iter()
+            .any(|tab| tab.id == second && tab.name == "Vertical"),
+        "the tab carries its new name"
+    );
+    let framed = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "setTimelineVideo",
+                "sequence": second,
+                "width": 1080,
+                "height": 1920,
+                "fps": 24.0
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("frame the tab");
+    document = framed.document;
+    assert_eq!(
+        (framed.info.width, framed.info.height),
+        (1080, 1920),
+        "the showing tab's frame"
+    );
+    assert!((framed.info.fps - 24.0).abs() < 1e-6, "the tab's rate");
+    let selected = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "selectTimeline", "sequence": first
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("select the first tab");
+    document = selected.document;
+    assert_eq!(selected.info.showing.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        (selected.info.width, selected.info.height),
+        first_frame,
+        "each tab keeps its own frame"
+    );
+    let moved = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "moveTimeline", "sequence": first, "index": 1
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("move the tab");
+    document = moved.document;
+    assert_eq!(moved.info.timelines[1].id, first, "the tab moved");
+    let gone = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "removeTimeline", "sequence": second
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect("remove the tab");
+    document = gone.document;
+    assert_eq!(gone.info.timelines.len(), 1, "one tab left");
+    assert_eq!(
+        gone.info.showing.as_deref(),
+        Some(first.as_str()),
+        "the survivor shows"
+    );
+    let refusal = kawai_lib::logic::media_compose::apply(
+        kawai_lib::logic::media_compose::ApplyRequest {
+            document: document.clone(),
+            edits: vec![serde_json::from_value(serde_json::json!({
+                "op": "removeTimeline", "sequence": first
+            }))
+            .expect("edit parses")],
+        },
+    )
+    .expect_err("the last timeline cannot be removed");
+    println!("[media_compose_smoke] timeline tabs ok (add/name/frame/show/move/remove)");
+    let _ = &refusal;
+
     // 5. export — stream progress, then sniff the MP4 back.
     let token = tokio_util::sync::CancellationToken::new();
     let stream = kawai_lib::logic::media_compose::render_stream(
