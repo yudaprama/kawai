@@ -478,13 +478,7 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
         kind: "custom",
       });
     }
-    if (turn.answer)
-      out.push({
-        content: <AnswerWithReport text={turn.answer} />,
-        gutter: agentGutter,
-        id: `${turn.id}:answer`,
-        kind: "assistant",
-      });
+    // Reasoning precedes the answer it produced — same order as the live row.
     if (turn.thinking) {
       out.push({
         content: <TranscriptReasoning label={t("coding.thinking")} text={turn.thinking} />,
@@ -493,6 +487,13 @@ export function buildTranscriptRows(input: TranscriptRowsInput): TranscriptRow[]
         kind: "assistant",
       });
     }
+    if (turn.answer)
+      out.push({
+        content: <AnswerWithReport text={turn.answer} />,
+        gutter: agentGutter,
+        id: `${turn.id}:answer`,
+        kind: "assistant",
+      });
     const turnOutcome = codeTurnOutcome(turn);
     if (turnOutcome.kind === "failed") {
       out.push(stopRow(`${turn.id}:outcome`, "err", t("coding.failed"), turnOutcome.message));
