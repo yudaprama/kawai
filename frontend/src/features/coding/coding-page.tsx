@@ -136,6 +136,7 @@ export function CodingPage({ active }: { active: boolean }) {
     openRun,
     viewing,
     exitView,
+    newSession,
     checkpoints,
     previewCheckpointId,
     setPreviewCheckpointId,
@@ -147,6 +148,7 @@ export function CodingPage({ active }: { active: boolean }) {
     pushNote,
     settings,
     update,
+    commands,
   } = engine;
 
   /** omp's `/vibe`: entering arms the director; leaving KILLS every remaining
@@ -240,6 +242,17 @@ export function CodingPage({ active }: { active: boolean }) {
       }
       return;
     }
+    // Slash-command fallback for the Send button or a dismissed autocomplete
+    // popup: the popup's Enter path runs the same registry directly.
+    const slash = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/i.exec(goal);
+    if (slash) {
+      const command = commands.find((c) => c.name === slash[1].toLowerCase());
+      if (command) {
+        command.run(slash[2] ?? "");
+        setInput("");
+        return;
+      }
+    }
     setInput("");
     // A submit always lands in the live view — an open past-run review
     // closes first.
@@ -251,7 +264,7 @@ export function CodingPage({ active }: { active: boolean }) {
       return;
     }
     startRun(goal);
-  }, [enqueue, exitView, hasWorkspace, idle, input, runVibeDirective, setInput, startRun, toggleVibe]);
+  }, [commands, enqueue, exitView, hasWorkspace, idle, input, runVibeDirective, setInput, startRun, toggleVibe]);
 
   const onComposerSubmit = useCallback(
     (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -437,6 +450,19 @@ export function CodingPage({ active }: { active: boolean }) {
                 variant={cardsExpanded != null ? "secondary" : "ghost"}
               >
                 <Icon className="size-3.5" name="chevrons-up-down" />
+              </Button>
+              <Button
+                aria-label={t("coding.newSession")}
+                disabled={busy}
+                onClick={() => {
+                  newSession();
+                  textareaRef.current?.focus();
+                }}
+                size="icon"
+                title={t("coding.newSession")}
+                variant="ghost"
+              >
+                <Icon className="size-3.5" name="square-pen" />
               </Button>
               <Button
                 aria-expanded={historyOpen}

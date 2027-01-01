@@ -121,6 +121,10 @@ export function useCodingRun(options: CodingRunOptions) {
   const stoppingRef = useRef(false);
   // The run id the next submit continues (null → the backend mints one).
   const runIdRef = useRef<string | null>(null);
+  // True after an explicit New Session: the next snapshot adoption must
+  // match the pinned fresh run id, so a cancelled first turn cannot make
+  // `code_get_latest_run` resurrect the PREVIOUS session's turns.
+  const freshSessionRef = useRef(false);
   // Guard against a stale post-run refresh clobbering a newer submit.
   const runSeqRef = useRef(0);
   const turnsBeforeRunRef = useRef(0);
@@ -286,6 +290,13 @@ export function useCodingRun(options: CodingRunOptions) {
       const snap = await call<CodeRunSnapshot | null>("code_get_latest_run");
       if (seq !== runSeqRef.current) return;
       if (!snap) return;
+      // A fresh session is pinned to its own client-minted id until its row
+      // persists: while the first turn is still unsaved (or was cancelled),
+      // the workspace's latest run is the PREVIOUS session — never adopt it.
+      if (freshSessionRef.current) {
+        if (snap.runId !== runIdRef.current) return;
+        freshSessionRef.current = false;
+      }
       runIdRef.current = snap.runId;
       if (snap.turns.length > turnsBeforeRunRef.current) {
         const adopted = snap.turns.map(withId);
@@ -358,6 +369,7 @@ export function useCodingRun(options: CodingRunOptions) {
       try {
         const snap = await call<CodeRunSnapshot | null>("code_get_latest_run");
         if (cancelled) return;
+        freshSessionRef.current = false;
         runIdRef.current = snap?.runId ?? null;
         setTurns(snap?.turns.map(withId) ?? []);
         setRecap(snap?.recap ?? null);
@@ -467,11 +479,38 @@ export function useCodingRun(options: CodingRunOptions) {
    *  arm here. */
   const continueRun = useCallback(() => {
     if (viewing == null || phaseRef.current !== "idle") return;
+    freshSessionRef.current = false;
     runIdRef.current = viewing.runId;
     turnsBeforeRunRef.current = viewTurns.length;
     exitView();
     pushNote(<span className="tr-recap">{t("coding.noteContinuing", { goal: viewing.goal })}</span>);
   }, [exitView, pushNote, t, viewTurns.length, viewing]);
+
+  /** `/new` + header button: start a fresh session chain for this workspace.
+   *  The old run is NOT deleted — it stays in Past runs (`code_list_runs`).
+   *  A client-minted run id pins the new chain before its first turn persists,
+   *  and the snapshot adoption guard (freshSessionRef) keeps the previous
+   *  session's latest row from being adopted into the cleared transcript. */
+  const newSession = useCallback(() => {
+    if (phaseRef.current !== "idle") return;
+    freshSessionRef.current = true;
+    runIdRef.current = `run-${crypto.randomUUID()}`;
+    runSeqRef.current += 1;
+    setTurns([]);
+    setViewTurns([]);
+    setViewing(null);
+    setRecap(null);
+    setOutcome(null);
+    setCurrentGoal(null);
+    setNotes([]);
+    queueRef.current = [];
+    setQueue([]);
+    setUndoError(null);
+    setInput("");
+    runRef.current = initialCodeRunState();
+    setRun(runRef.current);
+    pushNote(<span className="tr-recap">{t("coding.noteNewSession")}</span>);
+  }, [pushNote, t]);
 
   /** Whole-workspace rollback to a checkpoint. The backend snapshots the
    *  state being discarded first (a safety point on the same chain), so
@@ -612,6 +651,7 @@ export function useCodingRun(options: CodingRunOptions) {
   /** `/help` — list the commands. The names are the fixed registry below. */
   const showHelp = useCallback(() => {
     const rows: Array<[string, string]> = [
+      ["new", t("coding.cmdNew")],
       ["vibe", t("coding.cmdVibe")],
       ["undo", t("coding.cmdUndo")],
       ["diff", t("coding.cmdDiff")],
@@ -640,6 +680,7 @@ export function useCodingRun(options: CodingRunOptions) {
 
   const commands = useMemo<CodeCommand[]>(
     () => [
+      { name: "new", description: t("coding.cmdNew"), run: () => newSession() },
       {
         name: "vibe",
         description: t("coding.cmdVibe"),
@@ -658,7 +699,7 @@ export function useCodingRun(options: CodingRunOptions) {
       { name: "checkpoint", description: t("coding.cmdCheckpoint"), run: () => void makeCheckpoint() },
       { name: "help", description: t("coding.cmdHelp"), run: showHelp },
     ],
-    [forceRecap, makeCheckpoint, options.onBareVibe, showDiff, showHelp, t, undoLastTurn],
+    [forceRecap, makeCheckpoint, newSession, options.onBareVibe, showDiff, showHelp, t, undoLastTurn],
   );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -868,6 +909,7 @@ export function useCodingRun(options: CodingRunOptions) {
     viewing,
     exitView,
     continueRun,
+    newSession,
     // checkpoints
     checkpoints,
     previewCheckpointId,
