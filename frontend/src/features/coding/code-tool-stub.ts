@@ -148,6 +148,18 @@ export function codeToolStub(tool: string, output: string | undefined): string |
       const answer = str(envelope.answer);
       return answer ? `“${answer.length > 80 ? `${answer.slice(0, 79)}…` : answer}”` : null;
     }
+    case "code_checkpoint": {
+      const label = str(envelope.label);
+      const id = str(envelope.id);
+      return label ?? (id ? id.slice(0, 10) : "checkpoint saved");
+    }
+    case "code_rewind": {
+      const files = Array.isArray(envelope.files) ? envelope.files : [];
+      const removed = files.filter((f) => isRecord(f) && f.action === "removed").length;
+      return files.length > 0
+        ? `${files.length} file${files.length === 1 ? "" : "s"} restored${removed > 0 ? ` · ${removed} removed` : ""}`
+        : "workspace rewound";
+    }
     case "code_todo": {
       const todos = Array.isArray(envelope.todos) ? envelope.todos : [];
       if (todos.length === 0) return null;

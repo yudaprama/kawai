@@ -899,6 +899,17 @@ pub(crate) fn with_web_tools(mut set: ToolSet, user_id: &str) -> ToolSet {
     set
 }
 
+/// Compose the cross-session memory tier for the coder: recall stored
+/// preferences/facts/rules and deliberately save new ones (omp's retain/recall
+/// parity). `memory_forget` is intentionally NOT exposed to the autonomous
+/// coding loop — deleting user memories stays on the Memory UI. The frontend
+/// already renders both outputs through the shared memory views.
+pub(crate) fn with_memory_tools(mut set: ToolSet, user_id: &str) -> ToolSet {
+    set.add_tool(kawai_memory::tools::MemorySearchTool(user_id.to_owned()));
+    set.add_tool(kawai_memory::tools::MemorySaveTool(user_id.to_owned()));
+    set
+}
+
 /// Compose the workspace-pinned `codegraph_explore` semantic search tool when
 /// the opt-in `codegraph` feature is compiled. The sidecar itself reports
 /// "not indexed" guidance for workspaces without a `.codegraph/` index.
@@ -1746,6 +1757,9 @@ async fn run_stream_inner(
     let context_budget = super::code_context::ContextBudget::for_tier(remote);
     let model = Arc::new(RemoteCodeModel::new(user_id, None));
     let vibe = mode.as_deref() == Some("vibe");
+    // Ids of checkpoints the agent explicitly creates DURING this run — the
+    // run-scoped allow-list for the `code_rewind` tool.
+    let run_checkpoints = crate::logic::code_checkpoint_tools::RunCheckpoints::new();
     // Vibe mode (`/vibe` adaptation): read-only director + persistent workers
     // on the real workspace. The director never edits or runs commands itself.
     let mut toolset = if vibe {
@@ -1771,7 +1785,16 @@ async fn run_stream_inner(
     // pair inside its own toolset builder (workers never block on the user).
     if !vibe {
         toolset = with_web_tools(toolset, user_id);
+        toolset = with_memory_tools(toolset, user_id);
         toolset.add_tool(crate::logic::code_ask::CodeAskTool::new(tx.clone()));
+        toolset.add_tool(crate::logic::code_checkpoint_tools::CodeCheckpointTool::new(
+            std::path::PathBuf::from(&root),
+            run_checkpoints.clone(),
+        ));
+        toolset.add_tool(crate::logic::code_checkpoint_tools::CodeRewindTool::new(
+            std::path::PathBuf::from(&root),
+            run_checkpoints.clone(),
+        ));
         #[cfg(feature = "codegraph")]
         {
             toolset = with_codegraph(toolset, &root);

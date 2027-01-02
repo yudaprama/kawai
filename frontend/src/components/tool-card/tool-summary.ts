@@ -82,6 +82,20 @@ export function summarizeToolArgs(name: string, args: unknown): ToolSummary | nu
       const question = str(args.question);
       return { label: question ? truncate(question, 72) : "clarification" };
     }
+    case "code_checkpoint": {
+      const label = str(args.label);
+      return { label: label ? truncate(label, 60) : "restore point" };
+    }
+    case "code_rewind":
+      return { label: "rewind workspace" };
+    case "memory_save": {
+      const title = str(args.title);
+      return { label: title ? truncate(title, 72) : "remember" };
+    }
+    case "memory_search": {
+      const query = str(args.query);
+      return { pattern: query ? truncate(query, 72) : undefined };
+    }
     case "code_ast_edit": {
       const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [];
       const ops = Array.isArray(args.ops)

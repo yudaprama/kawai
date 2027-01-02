@@ -129,7 +129,9 @@ import {
   renderCodeAsk,
   renderCodeAstEdit,
   renderCodeAstGrep,
+  renderCodeCheckpoint,
   renderCodeEdit,
+  renderCodeRewind,
   renderCodeGlob,
   renderCodeGrep,
   renderCodeOutline,
@@ -349,6 +351,8 @@ const registry: Record<string, StepView> = {
   code_subagent: renderCodeSubagent,
   code_todo: renderCodeTodo,
   code_ask: renderCodeAsk,
+  code_checkpoint: renderCodeCheckpoint,
+  code_rewind: renderCodeRewind,
   // Vibe director worker controls (flat kind-tagged envelopes)
   vibe_spawn: renderVibeSpawn,
   vibe_send: renderVibeSend,

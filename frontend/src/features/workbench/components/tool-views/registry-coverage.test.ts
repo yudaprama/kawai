@@ -6,6 +6,8 @@ import {
   renderCodeAstGrep,
   renderCodeEdit,
   renderCodeAsk,
+  renderCodeCheckpoint,
+  renderCodeRewind,
   renderCodeGlob,
   renderCodeGrep,
   renderCodeOutline,
@@ -2588,6 +2590,24 @@ const CODE_ASK = {
   answered: true,
 };
 
+/** The `code_checkpoint` / `code_rewind` envelopes, verbatim from
+ *  `src-tauri/src/logic/code_checkpoint_tools.rs`. */
+const CODE_CHECKPOINT = {
+  kind: "code_checkpoint",
+  id: "abc123def456",
+  label: "before auth refactor",
+};
+
+const CODE_REWIND = {
+  kind: "code_rewind",
+  restoredTo: "abc123def456",
+  safetyId: "safety999000",
+  files: [
+    { path: "src/auth.rs", action: "restored" },
+    { path: "src/new_module.rs", action: "removed" },
+  ],
+};
+
 /** The `code_shell` envelopes, verbatim from
  *  `crates/toolsets/code-tools/src/shell.rs`'s `json!` construction. */
 const CODE_SHELL_OK = {
@@ -2642,6 +2662,8 @@ describe("dispatch gate: code tools claim their output", () => {
     ["code_subagent", CODE_SUBAGENT],
     ["code_todo", CODE_TODO],
     ["code_ask", CODE_ASK],
+    ["code_checkpoint", CODE_CHECKPOINT],
+    ["code_rewind", CODE_REWIND],
   ])("%s renders a card, never the fallback", (tool, payload) => {
     const node = renderStepReport(tool, JSON.stringify(payload));
     expect(node, `${tool} fell through to the generic fallback`).not.toBeNull();
@@ -2760,9 +2782,24 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(html).toContain("jest");
   });
 
+  it("the checkpoint and rewind cards show label, target and files", () => {
+    const cp = renderToStaticMarkup(
+      renderStepReport("code_checkpoint", JSON.stringify(CODE_CHECKPOINT)) as React.ReactElement,
+    );
+    expect(cp).toContain("before auth refactor");
+    expect(cp).toContain("abc123def4");
+    const rw = renderToStaticMarkup(renderStepReport("code_rewind", JSON.stringify(CODE_REWIND)) as React.ReactElement);
+    expect(rw).toContain("src/auth.rs");
+    expect(rw).toContain("src/new_module.rs");
+    expect(rw).toContain("removed");
+    expect(rw).toContain("safety999000".slice(0, 10));
+  });
+
   it("renders through the chat registry too", () => {
     expect(renderToolOutput("code_todo", CODE_TODO)).not.toBeNull();
     expect(renderToolOutput("code_ask", CODE_ASK)).not.toBeNull();
+    expect(renderToolOutput("code_checkpoint", CODE_CHECKPOINT)).not.toBeNull();
+    expect(renderToolOutput("code_rewind", CODE_REWIND)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_FILE)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_DIR)).not.toBeNull();
     expect(renderToolOutput("code_read", CODE_READ_SUMMARY)).not.toBeNull();
@@ -2790,6 +2827,8 @@ describe("dispatch gate: code tools claim their output", () => {
     expect(renderCodeSubagent({ kind: "code_write", path: "x" })).toBeNull();
     expect(renderCodeTodo({ kind: "code_read", lines: [] })).toBeNull();
     expect(renderCodeAsk({ kind: "code_todo", todos: [] })).toBeNull();
+    expect(renderCodeCheckpoint({ kind: "code_ask", question: "?" })).toBeNull();
+    expect(renderCodeRewind({ kind: "code_checkpoint", id: "x" })).toBeNull();
   });
 });
 

@@ -640,6 +640,8 @@ pub mod code_git;
 #[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_ask;
 #[cfg(all(feature = "code", feature = "litert"))]
+pub mod code_checkpoint_tools;
+#[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_context;
 #[cfg(all(feature = "code", feature = "litert"))]
 pub mod code_run;

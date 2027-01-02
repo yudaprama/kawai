@@ -993,6 +993,95 @@ export function renderCodeAsk(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_ask" ? <CodeAskView data={parsed} /> : null;
 }
 
+// ── code_checkpoint / code_rewind ─────────────────────────────────────────────
+
+/** Short checkpoint id for cards: git hashes are long; show the first 10. */
+function shortId(id: unknown): string {
+  return typeof id === "string" ? id.slice(0, 10) : "";
+}
+
+/** code_checkpoint → the saved restore point label + short id. */
+export function CodeCheckpointView({ data }: { data: Record<string, unknown> }) {
+  const id = shortId(data.id);
+  const label = typeof data.label === "string" ? data.label : "";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Pill tone="up">
+        <Icon className="mr-1 inline size-3" name="bookmark" />
+        checkpoint
+      </Pill>
+      {label && <span className="text-foreground text-xs font-medium">{label}</span>}
+      {id && <code className="text-muted-foreground font-mono text-[10.5px]">{id}</code>}
+    </div>
+  );
+}
+
+interface RewindFile {
+  path: string;
+  action: string;
+}
+
+/** code_rewind → target, safety point and every restored/removed file. */
+export function CodeRewindView({ data }: { data: Record<string, unknown> }) {
+  const restoredTo = shortId(data.restoredTo);
+  const safetyId = shortId(data.safetyId);
+  const files: RewindFile[] = Array.isArray(data.files)
+    ? data.files
+        .filter(isRecord)
+        .map((f) => ({
+          path: typeof f.path === "string" ? f.path : "",
+          action: typeof f.action === "string" ? f.action : "restored",
+        }))
+        .filter((f) => f.path !== "")
+    : [];
+  const removed = files.filter((f) => f.action === "removed").length;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tone="down">
+          <Icon className="mr-1 inline size-3" name="undo-2" />
+          rewind
+        </Pill>
+        {restoredTo && <code className="text-muted-foreground font-mono text-[10.5px]">→ {restoredTo}</code>}
+        <Pill>
+          {files.length} file{files.length === 1 ? "" : "s"}
+          {removed > 0 ? ` · ${removed} removed` : ""}
+        </Pill>
+        {safetyId && (
+          <span
+            className="text-muted-foreground ml-auto font-mono text-[10px]"
+            title="Safety checkpoint of the discarded state"
+          >
+            safety {safetyId}
+          </span>
+        )}
+      </div>
+      {files.length > 0 && (
+        <ul className={`${CODE_BLOCK} max-h-60 space-y-0.5 overflow-y-auto px-3 py-2`}>
+          {files.map((file) => (
+            <li className="flex items-center gap-2 text-xs" key={file.path}>
+              <Icon
+                className={`size-3.5 shrink-0 ${file.action === "removed" ? "text-destructive" : "text-success"}`}
+                name={file.action === "removed" ? "file-minus" : "history"}
+              />
+              <span className="truncate font-mono">{file.path}</span>
+              <span className="text-muted-foreground ml-auto shrink-0 text-[10px]">{file.action}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function renderCodeCheckpoint(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_checkpoint" ? <CodeCheckpointView data={parsed} /> : null;
+}
+
+export function renderCodeRewind(parsed: unknown): ReactNode {
+  return isRecord(parsed) && parsed.kind === "code_rewind" ? <CodeRewindView data={parsed} /> : null;
+}
+
 export function renderCodeRead(parsed: unknown): ReactNode {
   return isRecord(parsed) && parsed.kind === "code_read" ? <CodeReadView data={parsed} /> : null;
 }
